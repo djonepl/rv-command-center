@@ -41,7 +41,14 @@ The repository is private, so Portainer needs a read-only GitHub token first.
 3. Click **Deploy the stack**. The first deploy builds the images, which takes a few minutes. Afterwards, `rvcc-api-1` should show as *healthy*.
 4. Check it works by opening `http://<server-ip>:8088`.
 
-**Updating:** open the stack and click **Pull and redeploy**, with "Re-pull image and redeploy" on. Migrations run automatically.
+**Updating:** open the stack and click **Pull and redeploy**. Portainer fetches the new code and the stack rebuilds the images (`pull_policy: build`), reusing cached layers so an update takes a minute or two. Migrations run automatically. Check the version under **Account**, which shows the server and app versions. Open browsers and the kiosk tablet reload themselves within about five minutes.
+
+**If an update does not seem to arrive** (the version under Account stays the same):
+
+1. Confirm Portainer pulled the new commit: the stack page shows the current Git commit next to the repository.
+2. Click **Pull and redeploy** again and wait for the build to finish. Then go to Images and check that `rvcc-api:local` and `rvcc-web:local` were created a few minutes ago.
+3. If they are old, delete both images in Portainer (Images, select them, Remove, with Force on) and redeploy. This forces a clean build; your data lives in volumes and is not touched.
+4. On a browser that still shows the old screens, do a hard refresh (Ctrl+Shift+R). In Fully Kiosk Browser, use **Clear cache** in its settings.
 
 ## Option B: command line
 

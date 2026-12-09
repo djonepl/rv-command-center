@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, errorMessage, post } from "../core/api";
 import { useMe, useSystemInfo } from "../core/hooks";
+import { appVersion } from "../core/updates";
 import type { Theme } from "../core/theme";
 
 export function AccountPage({ theme, setTheme }: { theme: Theme; setTheme: (t: Theme) => void }) {
@@ -37,7 +38,9 @@ export function AccountPage({ theme, setTheme }: { theme: Theme; setTheme: (t: T
               <option value="light">Light</option>
             </select>
           </label>
-          <p className="muted small">Version {info.data?.version}</p>
+          <p className="muted small">
+            Server {info.data?.version ?? "…"} · App {appVersion}
+          </p>
         </div>
         <form className="tile settings" onSubmit={submit}>
           <h3>CHANGE PASSWORD</h3>

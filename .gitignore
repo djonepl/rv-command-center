@@ -8,3 +8,4 @@ dist/
 deploy/.env
 backups/
 *.dump
+*.tsbuildinfo
