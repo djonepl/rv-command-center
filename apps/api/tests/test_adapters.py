@@ -270,3 +270,12 @@ async def test_unifi_classic_bad_password():
     with pytest.raises(AdapterError, match="username or password"):
         await c.login()
     await c.aclose()
+
+
+def test_addresses_without_scheme():
+    from rvcc.adapters import normalize_url
+
+    assert normalize_url("10.100.0.254") == "http://10.100.0.254"
+    assert normalize_url(" http://10.100.0.254/rpc ") == "http://10.100.0.254"
+    assert normalize_url("control.example.com:8443/", "https") == "https://control.example.com:8443"
+    assert glinet.GlinetClient("10.100.0.254", "root", "x").url == "http://10.100.0.254/rpc"

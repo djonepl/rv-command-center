@@ -8,7 +8,7 @@ from typing import Any
 
 import httpx
 
-from . import AdapterError
+from . import AdapterError, normalize_url
 
 PREFIXES = ("/proxy/network/integration/v1", "/integration/v1")
 
@@ -16,7 +16,7 @@ PREFIXES = ("/proxy/network/integration/v1", "/integration/v1")
 class UnifiClient:
     def __init__(self, base_url: str, api_key: str, *, verify_tls: bool = False, timeout: float = 10.0,
                  transport: httpx.AsyncBaseTransport | None = None) -> None:
-        self.base = base_url.rstrip("/")
+        self.base = normalize_url(base_url, "https")
         self._http = httpx.AsyncClient(verify=verify_tls, timeout=timeout, transport=transport,
                                        headers={"X-API-KEY": api_key, "Accept": "application/json"})
         self.prefix: str | None = None
@@ -129,7 +129,7 @@ class LegacyUnifiClient:
 
     def __init__(self, base_url: str, username: str, password: str, *, verify_tls: bool = False,
                  timeout: float = 10.0, transport: httpx.AsyncBaseTransport | None = None) -> None:
-        self.base = base_url.rstrip("/")
+        self.base = normalize_url(base_url, "https")
         self.username, self.password = username, password
         self._http = httpx.AsyncClient(verify=verify_tls, timeout=timeout, transport=transport)
 

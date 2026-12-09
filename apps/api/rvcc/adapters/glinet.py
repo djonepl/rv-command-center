@@ -12,7 +12,7 @@ from typing import Any
 import httpx
 from passlib.hash import md5_crypt, sha256_crypt, sha512_crypt
 
-from . import AdapterError
+from . import AdapterError, normalize_url
 
 log = logging.getLogger("rvcc.adapters.glinet")
 
@@ -38,7 +38,7 @@ def login_hash(username: str, crypted: str, nonce: str, method: str = "md5") -> 
 class GlinetClient:
     def __init__(self, base_url: str, username: str, password: str, *, verify_tls: bool = False,
                  timeout: float = 8.0, transport: httpx.AsyncBaseTransport | None = None) -> None:
-        self.url = base_url.rstrip("/") + "/rpc"
+        self.url = normalize_url(base_url) + "/rpc"
         self.username = username
         self.password = password
         self.sid: str | None = None

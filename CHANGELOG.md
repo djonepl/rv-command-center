@@ -4,6 +4,11 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-09
+
+### Fixed
+- Router and UniFi addresses work without `http://` or `https://` (for example `10.100.0.254`). Before, the test failed with "UnsupportedProtocol".
+
 ## [0.4.1] - 2026-12-09
 
 ### Added
