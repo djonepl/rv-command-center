@@ -33,8 +33,9 @@ class NetworkSettings(BaseModel):
     glinet_username: str = Field("root", title="GL.iNet: username")
     glinet_password: SecretStr | None = Field(None, title="GL.iNet: admin password")
     glinet_interfaces: str = Field(
-        "wan=Starlink, modem=Cellular",
-        title="GL.iNet: interface=name pairs, in failover priority order (wan = Ethernet WAN, modem = cellular, wwan = Wi-Fi repeater)")
+        "wan=Starlink, modem=Cellular, wwan=Wi-Fi repeater",
+        title="GL.iNet: interface=name pairs in failover priority order (wan = Ethernet WAN, modem = cellular, "
+              "modem_0001_s1 / _s2 = SIM 1 / SIM 2, wwan = Wi-Fi repeater)")
     poll_seconds: int = Field(15, ge=5, le=3600, title="Update every (seconds)")
 
 
@@ -163,7 +164,7 @@ def _redact(v):
 
 
 manifest = ModuleManifest(
-    id="network", name="Network / internet", version="0.4.0",
+    id="network", name="Network / internet", version="0.4.1",
     description="Active connection, failover, latency, loss, speed, signal and data usage.",
     depends_on=("control_center",), settings_model=NetworkSettings,
     cards=[CardSpec(id="network.card", title="Internet", default_order=40)],

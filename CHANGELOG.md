@@ -4,6 +4,13 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-09
+
+### Added
+- Location from **gpsd**, for the GL-X3000's built-in GPS (no extra hardware). Includes speed and heading from the receiver, a **Test connection** button, and a fallback to the last phone position until the first fix. Setup steps are in docs/CONTROL-CENTER.md.
+- UniFi: sign in with a **view-only admin's username and password**, for classic self-hosted controllers (port 8443) without API keys.
+- Network: name each SIM slot separately (for example AT&T and T-Mobile). The Wi-Fi repeater is in the default list.
+
 ## [0.4.0] - 2026-12-09
 
 Phase 4: real, read-only integrations for this RV's network.

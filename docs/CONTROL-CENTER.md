@@ -31,7 +31,7 @@ The Starlink card shows the state (Connected, Searching, Obstructed…), latency
 1. Under **Modules > Network / internet**, set **Provider** to *glinet*.
 2. **Router address**: the address you open the router's admin page on, for example `http://192.168.8.1`.
 3. **Username** `root` and the router's **admin password**. It is stored as a secret and only used to read status.
-4. **Interface names** map the router's interfaces to names, in your failover priority order. The default `wan=Starlink, modem=Cellular` means the Ethernet WAN (where Starlink is plugged in) is primary and the 5G modem is the backup. Add `wwan=Campground Wi-Fi` if you use the repeater.
+4. **Interface names** map the router's interfaces to names, in your failover priority order. The default `wan=Starlink, modem=Cellular, wwan=Wi-Fi repeater` means the Ethernet WAN (where Starlink is plugged in) is primary, then the 5G modem, then the repeater. With two SIMs, name each slot: `modem_0001_s1=AT&T, modem_0001_s2=T-Mobile`. Only one SIM is active at a time, and the card shows the carrier actually in use.
 5. Click **Test connection**.
 
 The Internet card then shows which connection is in use, a **Failover** badge when the backup is active, the carrier, network type and signal bars, and Starlink's latency and speed for the Starlink line. "Using backup internet" also appears under Alerts.
@@ -40,8 +40,10 @@ If a value looks wrong, click **Show raw device data** in the module settings an
 
 ### Wi-Fi: UniFi (module "Wi-Fi (UniFi)")
 
-1. On the UniFi controller (UniFi Network 9.0 or later), create an API key: **Settings > Control Plane > Integrations**. A key from a view-only admin is enough.
-2. Under **Modules > Wi-Fi (UniFi)**, set **Provider** to *controller*, enter the **controller address** (for example `https://unifi.example.com:8443`), the **API key** and the **site** name (usually `default`). Leave certificate checking off for a self-signed controller.
+1. Choose how to sign in:
+   - **API key** (UniFi Network 9.0 or later): create one under **Settings > Control Plane > Integrations**.
+   - **Username and password** (works on every self-hosted controller, including the classic ones on port 8443): create a local admin with the **View Only** role under **Settings > Admins & Users** and use that account. Avoid an account with two-factor sign-in.
+2. Under **Modules > Wi-Fi (UniFi)**, set **Provider** to *controller*, enter the **controller address** (for example `https://unifi.example.com:8443`), pick **Sign in with**, fill in the key or the username and password, and the **site** name (usually `default`). Leave certificate checking off for a self-signed controller.
 3. Click **Test connection**.
 
 The Wi-Fi card shows how many devices are connected and each access point's state and clients. An access point that goes offline raises an alert. Your controller is off-site, so it is only reachable while the RV has internet; during an outage the card shows **Stale** with the last values.
@@ -50,11 +52,46 @@ The Wi-Fi card shows how many devices are connected and each access point's stat
 
 Under **Modules > Location**, choose the **Provider**:
 
+- **gpsd** (recommended with a GL-X3000): the router's built-in GPS, see below. If there is no fix yet, the last phone position is used.
 - **starlink**: the dish's GPS, updated continuously, with "moving" detected from the change in position. If the dish has no GPS yet, the last phone position is used.
 - **phone**: the position last sent with **Use this phone's location** on the Location card. Adults and admins see the button. Phones only share their position with HTTPS pages, so open the app at `https://control.home` for this.
 - **manual**: coordinates typed into the settings.
 
 Set the **Time zone** and an optional **Place name** there too.
+
+Starlink no longer offers "Allow access on local network" in every app version, so its GPS may not be available.
+
+#### GPS from the GL-X3000
+
+The X3000's 5G modem has a GNSS receiver that uses the regular cellular antennas, so no extra GPS hardware is needed. It is off by default and has no switch in the admin panel. Set it up once:
+
+1. **Turn the receiver on.** In the router's admin page, open the cellular modem's **AT command** tool (under the modem/cellular settings) and send, one at a time:
+   - `AT+QGPSCFG="autogps",1` (start GPS automatically after a reboot)
+   - `AT+QGPS=1` (start it now; `+CME ERROR: 504` means it is already running)
+2. **Install gpsd.** Under **Applications > Plug-ins**, install `gpsd` (and `gpsd-clients` if you want to check it).
+3. **Point gpsd at the modem and let the LAN use it.** Connect with SSH (`ssh root@<router address>`, same password as the admin page) and run:
+   ```sh
+   uci set gpsd.core.device='/dev/mhi_LOOPBACK'
+   uci set gpsd.core.listen_globally='1'
+   uci set gpsd.core.enabled='1'
+   uci commit gpsd
+   /etc/init.d/gpsd enable
+   /etc/init.d/gpsd restart
+   ```
+   Check with `gpspipe -w -n 5`. Lines with `"class":"TPV"` and `"mode":3` mean there is a position. The first fix can take a few minutes outdoors.
+4. Under **Modules > Location**, set **Provider** to *gpsd*, **gpsd address** to `<router address>:2947`, and click **Test connection**.
+
+gpsd only serves the LAN side of the router. The guides this is based on are on the [GL.iNet forum](https://forum.gl-inet.com/t/howto-gl-x3000-gps-configuration-guide/30260).
+
+### Example: this RV's settings
+
+| Module | Setting | Value |
+| --- | --- | --- |
+| Network / internet | Router address | `http://10.100.0.254` |
+| Network / internet | Interface names | `wan=Starlink, modem_0001_s1=AT&T, modem_0001_s2=T-Mobile, wwan=Wi-Fi repeater` (check the SIM slots under **Show raw device data**) |
+| Location | gpsd address | `10.100.0.254:2947` |
+| Wi-Fi (UniFi) | Controller address | `https://control.ctswifi.com:8443` |
+| Starlink | Dish address | `192.168.100.1:9200` (default) |
 
 ## Setting up equipment
 

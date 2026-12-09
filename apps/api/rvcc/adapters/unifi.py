@@ -119,3 +119,72 @@ def summarize(devices: list[dict], clients: list[dict], stats: dict[str, dict]) 
         "aps_online": sum(1 for d in out if d["is_ap"] and d["state"] == "online"),
         "aps_total": sum(1 for d in out if d["is_ap"]),
     }
+
+
+class LegacyUnifiClient:
+    """Username/password session API of classic self-hosted controllers (the ones on port 8443).
+
+    Use a local, view-only admin account. Paths: /api/login, /api/s/<site>/stat/device, /stat/sta.
+    """
+
+    def __init__(self, base_url: str, username: str, password: str, *, verify_tls: bool = False,
+                 timeout: float = 10.0, transport: httpx.AsyncBaseTransport | None = None) -> None:
+        self.base = base_url.rstrip("/")
+        self.username, self.password = username, password
+        self._http = httpx.AsyncClient(verify=verify_tls, timeout=timeout, transport=transport)
+
+    async def aclose(self) -> None:
+        try:
+            await self._http.post(self.base + "/api/logout")
+        except httpx.HTTPError:
+            pass
+        await self._http.aclose()
+
+    async def _req(self, method: str, path: str, **kw) -> Any:
+        try:
+            r = await self._http.request(method, self.base + path, **kw)
+        except httpx.HTTPError as exc:
+            raise AdapterError(f"UniFi controller not reachable at {self.base} ({exc.__class__.__name__}). "
+                               "It is off-site, so it needs the internet connection.") from exc
+        if r.status_code in (400, 401, 403):
+            raise AdapterError("UniFi controller rejected the username or password.")
+        if r.status_code >= 400:
+            raise AdapterError(f"UniFi controller answered HTTP {r.status_code} for {path}.")
+        return r.json()
+
+    async def login(self) -> None:
+        await self._req("POST", "/api/login", json={"username": self.username, "password": self.password, "remember": False})
+
+    async def devices(self, site: str) -> list[dict]:
+        return _items(await self._req("GET", f"/api/s/{site}/stat/device"))
+
+    async def clients(self, site: str) -> list[dict]:
+        return _items(await self._req("GET", f"/api/s/{site}/stat/sta"))
+
+
+LEGACY_STATE = {1: "online", 0: "offline", 4: "updating", 5: "provisioning", 7: "adopting"}
+
+
+def summarize_legacy(devices: list[dict], clients: list[dict]) -> dict:
+    """Classic stat/device + stat/sta -> the same shape as summarize()."""
+    per_ap: dict[str, int] = {}
+    for c in clients:
+        if not c.get("is_wired") and c.get("ap_mac"):
+            per_ap[c["ap_mac"]] = per_ap.get(c["ap_mac"], 0) + 1
+    out = []
+    for d in devices:
+        is_ap = d.get("type") == "uap"
+        state = LEGACY_STATE.get(d.get("state"), "offline")
+        out.append({
+            "id": d.get("_id") or d.get("mac"), "name": d.get("name") or d.get("model") or d.get("mac"),
+            "model": d.get("model"), "state": state, "is_ap": is_ap,
+            "clients": per_ap.get(d.get("mac"), d.get("num_sta", 0) or 0),
+            "uptime_s": d.get("uptime"), "cpu_pct": None, "firmware": d.get("version"),
+        })
+    out.sort(key=lambda x: (not x["is_ap"], str(x["name"])))
+    wireless = sum(1 for c in clients if not c.get("is_wired"))
+    return {
+        "devices": out, "clients_total": len(clients), "clients_wireless": wireless,
+        "aps_online": sum(1 for d in out if d["is_ap"] and d["state"] == "online"),
+        "aps_total": sum(1 for d in out if d["is_ap"]),
+    }

@@ -26,7 +26,11 @@ ENTITY = "unifi.status"
 class UnifiSettings(BaseModel):
     provider: Literal["simulated", "controller"] = Field("simulated", title="Provider")
     url: str = Field("", title="Controller address (e.g. https://unifi.example.com:8443)")
-    api_key: SecretStr | None = Field(None, title="API key (read-only)")
+    auth: Literal["api_key", "password"] = Field(
+        "api_key", title="Sign in with (API key on UniFi Network 9+, or a view-only admin's username and password)")
+    api_key: SecretStr | None = Field(None, title="API key")
+    username: str = Field("", title="Username (view-only admin)")
+    password: SecretStr | None = Field(None, title="Password")
     site: str = Field("default", title="Site name")
     verify_tls: bool = Field(False, title="Check the controller's certificate (turn off for self-signed)")
     poll_seconds: int = Field(60, ge=15, le=3600, title="Update every (seconds)")
@@ -44,8 +48,12 @@ def _simulated() -> dict:
 
 
 async def read_controller(s: UnifiSettings) -> dict:
-    if not s.url or not s.api_key or not s.api_key.get_secret_value():
-        raise NotConfigured("enter the controller address and API key under Modules > Wi-Fi (UniFi)")
+    if not s.url:
+        raise NotConfigured("enter the controller address under Modules > Wi-Fi (UniFi)")
+    if s.auth == "password":
+        return await _read_legacy(s)
+    if not s.api_key or not s.api_key.get_secret_value():
+        raise NotConfigured("enter the API key (or choose username and password) under Modules > Wi-Fi (UniFi)")
     c = api.UnifiClient(s.url, s.api_key.get_secret_value(), verify_tls=s.verify_tls)
     try:
         site = api.pick_site(await c.sites(), s.site)
@@ -55,6 +63,19 @@ async def read_controller(s: UnifiSettings) -> dict:
     finally:
         await c.aclose()
     return api.summarize(devices, clients, stats) | {"site": site.get("name")}
+
+
+async def _read_legacy(s: UnifiSettings) -> dict:
+    if not s.username or not s.password or not s.password.get_secret_value():
+        raise NotConfigured("enter the view-only admin's username and password under Modules > Wi-Fi (UniFi)")
+    site = (s.site or "default").strip()
+    c = api.LegacyUnifiClient(s.url, s.username, s.password.get_secret_value(), verify_tls=s.verify_tls)
+    try:
+        await c.login()
+        devices, clients = await c.devices(site), await c.clients(site)
+    finally:
+        await c.aclose()
+    return api.summarize_legacy(devices, clients) | {"site": site}
 
 
 async def poll(ctx: JobContext, _: AsyncSession) -> list[telemetry.Reading]:
@@ -88,7 +109,7 @@ async def current(_=Depends(current_user), db: AsyncSession = Depends(get_db)) -
 
 
 manifest = ModuleManifest(
-    id="unifi", name="Wi-Fi (UniFi)", version="0.4.0",
+    id="unifi", name="Wi-Fi (UniFi)", version="0.4.1",
     description="Access points online, clients per access point and uptime, from a UniFi controller.",
     depends_on=("control_center",), settings_model=UnifiSettings,
     cards=[CardSpec(id="unifi.card", title="Wi-Fi", default_order=42)],
