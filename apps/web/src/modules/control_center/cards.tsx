@@ -1,13 +1,13 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { post } from "../../core/api";
+import { errorMessage, post } from "../../core/api";
 import { useMe } from "../../core/hooks";
 import { atLeast } from "../../core/types";
 import { DataBadge, worstStatus } from "./DataBadge";
 import { countdown, dateShort, speed, temp, timeIn, watts, type Units } from "./format";
 import {
-  useAlerts, useChecklistStatus, useLocationNow, useNetwork, usePower, useSensors, useStayStatus, useWeather,
+  useAlerts, useChecklistStatus, useLocationNow, useNetwork, usePower, useSensors, useStarlink, useStayStatus, useUnifi, useWeather,
 } from "./data";
 import type { DataStatus, EquipmentWithReading } from "./types";
 
@@ -164,20 +164,60 @@ export function ClimateCard({ units }: CardProps) {
 }
 
 // ---- Location ------------------------------------------------------------------------
-export function LocationCard({ units }: CardProps) {
+const SOURCE_LABEL: Record<string, string> = { starlink: "from Starlink GPS", phone: "set from a phone", manual: "entered by hand" };
+
+export function LocationCard({ units, kiosk }: CardProps) {
   const q = useLocationNow();
   const d = q.data;
+  const me = useMe().data;
+  const has = d && (d.status === "live" || d.status === "demo" || d.status === "stale");
   return (
     <Card title="Location" status={d?.status} observedAt={d?.observed_at}>
-      {!d || d.status === "unconfigured" || d.status === "offline" ? <Empty>No location yet.</Empty> : (
+      {!has ? <Empty>No location yet.</Empty> : (
         <>
-          <div className="cc-mid">{d.place ?? "Unknown place"}</div>
+          <div className="cc-mid">{d.place ?? (d.moving ? "On the road" : "Parked")}</div>
           <p className="muted small">
             {d.latitude?.toFixed(4)}, {d.longitude?.toFixed(4)} · {d.moving ? `Moving ${speed(d.speed_kph, units)}` : "Parked"}
+            {d.source && SOURCE_LABEL[d.source] ? ` · ${SOURCE_LABEL[d.source]}` : ""}
           </p>
         </>
       )}
+      {!kiosk && me && atLeast(me.role, "adult") && <PhoneLocationButton />}
     </Card>
+  );
+}
+
+/** Sends this device's position. Browsers only allow this on HTTPS pages. */
+export function PhoneLocationButton() {
+  const qc = useQueryClient();
+  const [msg, setMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  if (!window.isSecureContext || !("geolocation" in navigator)) {
+    return <p className="muted tiny">Open the app over HTTPS (https://control.home) to set the location from this phone.</p>;
+  }
+  const send = () => {
+    setBusy(true);
+    setMsg(null);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        try {
+          await post("/api/location/phone", { latitude: pos.coords.latitude, longitude: pos.coords.longitude, accuracy_m: Math.round(pos.coords.accuracy) });
+          qc.invalidateQueries({ queryKey: ["cc", "location"] });
+          setMsg("Location updated.");
+        } catch (err) {
+          setMsg(errorMessage(err));
+        }
+        setBusy(false);
+      },
+      (err) => { setMsg(err.code === err.PERMISSION_DENIED ? "Location permission was refused." : "Could not get a position."); setBusy(false); },
+      { enableHighAccuracy: true, timeout: 20000 },
+    );
+  };
+  return (
+    <div className="row">
+      <button disabled={busy} onClick={send}>{busy ? "Getting position…" : "Use this phone's location"}</button>
+      {msg && <span className="small muted">{msg}</span>}
+    </div>
   );
 }
 
@@ -237,9 +277,86 @@ export function NetworkCard(_: CardProps) {
             </div>
           )}
           <p className="muted small">
-            {(d.wans ?? []).map((w) => `${w.name} ${w.state === "up" ? "up" : "DOWN"}`).join(" · ")}
+            {(d.wans ?? []).map((w) => `${w.name} ${WAN_STATE[w.state] ?? w.state}`).join(" · ")}
             {d.usage_gb_month !== undefined && ` · ${d.usage_gb_month} GB this month`}
           </p>
+          {d.cellular && (
+            <p className="small">
+              Cellular: {d.cellular.carrier ?? "unknown carrier"}{d.cellular.technology ? ` ${d.cellular.technology}` : ""}
+              {d.cellular.bars !== null && <> · <SignalBars bars={d.cellular.bars} /></>}
+              {d.cellular.signal_dbm !== null && ` · ${d.cellular.signal_dbm} dBm`}
+              {d.cellular_gb !== undefined && ` · ${d.cellular_gb} GB used`}
+            </p>
+          )}
+        </>
+      )}
+    </Card>
+  );
+}
+
+const WAN_STATE: Record<string, string> = { up: "up", down: "DOWN", no_internet: "no internet", unknown: "not found" };
+
+function SignalBars({ bars }: { bars: number }) {
+  return (
+    <span className="signal-bars" aria-label={`${bars} of 5 bars`}>
+      {[1, 2, 3, 4, 5].map((b) => <i key={b} className={b <= bars ? "on" : ""} style={{ height: `${b * 3 + 2}px` }} />)}
+    </span>
+  );
+}
+
+// ---- Starlink ------------------------------------------------------------------------
+const STARLINK_STATE: Record<string, string> = {
+  CONNECTED: "Connected", SEARCHING: "Searching", BOOTING: "Starting up", STOWED: "Stowed", OBSTRUCTED: "Obstructed",
+  THERMAL_SHUTDOWN: "Too hot", NO_DOWNLINK: "No signal", NO_PINGS: "No connection",
+};
+
+export function StarlinkCard(_: CardProps) {
+  const q = useStarlink();
+  const d = q.data;
+  const ok = d && (d.status === "live" || d.status === "demo" || d.status === "stale");
+  return (
+    <Card title="Starlink" status={d?.status} observedAt={d?.observed_at}>
+      {!ok ? <Empty>No dish data.</Empty> : (
+        <>
+          <div className={`cc-big ${d.connected ? "" : "lvl-warning"}`}>{STARLINK_STATE[d.state ?? ""] ?? d.state ?? "Unknown"}</div>
+          <div className="cc-stats">
+            <div><span className="muted small">Latency</span><strong>{d.latency_ms ?? "—"} ms</strong></div>
+            <div><span className="muted small">Down / up</span><strong>{d.down_mbps ?? "—"} / {d.up_mbps ?? "—"}</strong></div>
+            <div><span className="muted small">Obstructed</span><strong className={(d.obstructed_pct ?? 0) >= 5 ? "lvl-warning" : ""}>{d.obstructed_pct ?? "—"}%</strong></div>
+          </div>
+          {(d.alerts ?? []).length > 0 && (
+            <div className="cc-alert sev-warning small">{(d.alerts ?? []).map((a) => a.replace(/_/g, " ")).join(", ")}</div>
+          )}
+          {d.update_pending && <p className="muted small">Firmware update waiting for a reboot.</p>}
+        </>
+      )}
+    </Card>
+  );
+}
+
+// ---- Wi-Fi ---------------------------------------------------------------------------
+export function WifiCard(_: CardProps) {
+  const q = useUnifi();
+  const d = q.data;
+  const ok = d && (d.status === "live" || d.status === "demo" || d.status === "stale");
+  const aps = (d?.devices ?? []).filter((x) => x.is_ap);
+  return (
+    <Card title="Wi-Fi" status={d?.status} observedAt={d?.observed_at}>
+      {!ok ? <Empty>No Wi-Fi data.</Empty> : (
+        <>
+          <div className="row">
+            <span className="cc-big grow">{d.clients_total ?? 0}<span className="small muted"> devices</span></span>
+            <span className={d.aps_online === d.aps_total ? "lvl-ok cc-mid" : "lvl-warning cc-mid"}>{d.aps_online}/{d.aps_total} APs</span>
+          </div>
+          <ul className="cc-sensors">
+            {aps.map((ap) => (
+              <li key={ap.id} className={ap.state === "online" ? "" : "lvl-critical"}>
+                <span className="grow">{ap.name}</span>
+                <strong>{ap.state === "online" ? `${ap.clients} clients` : ap.state}</strong>
+              </li>
+            ))}
+          </ul>
+          {d.status === "stale" && <p className="muted tiny">The controller is off-site and needs the internet connection.</p>}
         </>
       )}
     </Card>
@@ -337,6 +454,8 @@ export const CARDS: Record<string, (p: CardProps) => ReactNode> = {
   "location.card": LocationCard,
   "weather.card": WeatherCard,
   "network.card": NetworkCard,
+  "starlink.card": StarlinkCard,
+  "unifi.card": WifiCard,
   "reservations.card": StayCard,
   "checklist.progress": ChecklistCard,
 };

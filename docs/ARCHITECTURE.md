@@ -45,13 +45,17 @@ Events published: `checklist.cycle.started`, `checklist.task.updated`, `checklis
 | --- | --- | --- |
 | `power` | Batteries, solar, shore, loads, voltage, inverter state | Simulated |
 | `rv_sensors` | Tanks, temperatures, humidity, leak and door sensors | Simulated |
-| `location` | Position, place name, time zone | Simulated or manual |
+| `location` | Position, moving or parked, time zone | Simulated, manual, Starlink GPS, or a phone |
 | `weather` | Conditions, wind, 3-day forecast, weather alerts | Simulated |
-| `network` | Active WAN, failover, latency, loss, speed, usage | Simulated |
-| `alerts` | Raises and clears alerts from equipment thresholds and weather | Built in |
+| `network` | Active WAN, failover, cellular signal, latency, speed, usage | Simulated, or GL.iNet 4.x router |
+| `starlink` | Dish state, latency, speed, obstructions, alerts, GPS | Simulated, or the dish's local gRPC API |
+| `unifi` | Wi-Fi access points and clients | Simulated, or a UniFi controller (API key) |
+| `alerts` | Raises and clears alerts from thresholds, weather, internet failover, Starlink and Wi-Fi | Built in |
 | `reservations` | Campground stays, nights and countdowns | Entered by hand |
 
 **Telemetry contract.** Every reading has `entity_id`, `value`, `unit`, `observed_at`, `received_at`, `quality`, `source` and `freshness_seconds`. The latest value per entity is kept in `cc_readings`, and numeric values keep 7 days of history in `cc_reading_history`. Canonical units are °C, %, W and V; screens convert to the household's display units.
+
+**Real devices** are read through clients in `rvcc/adapters/` (`glinet.py`, `starlink.py`, `unifi.py`). They only call read methods and never change device settings. Passwords and API keys are module settings of type `SecretStr`: stored apart, never returned by the API, and passed only to the module's own polling job. A real provider that is selected but not set up reports "Not set up yet" as module health instead of an error.
 
 **Equipment is data.** Tanks, batteries and sensors are rows in `cc_equipment`, managed under Control Center > Equipment. Nothing about a particular RV is in the code. Each row's `source_key` will tell a real adapter where to read it (Phase 4).
 

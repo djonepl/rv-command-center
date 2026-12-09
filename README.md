@@ -7,7 +7,7 @@ A self-hosted, local-first platform for running an RV. It has two applications t
 
 Everything runs on one Linux machine in the RV and works without internet. Each feature is a module that an admin can turn on or off at runtime, and turning a module off keeps its data.
 
-> **Status:** Phases 1 to 3 are done: the foundation, the Checklist, and the Control Center with simulated data and a wall-tablet display. Real read-only integrations (GPS, weather service, router, Victron, Home Assistant) are next (Phase 4). See [CHANGELOG.md](CHANGELOG.md).
+> **Status:** Phases 1 to 4 are done: the foundation, the Checklist, the Control Center with a wall-tablet display, and read-only integrations for Starlink, GL.iNet routers and UniFi Wi-Fi. Other equipment (power, tanks, sensors) still uses simulators until its hardware is connected. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Quick start (on the RV server)
 

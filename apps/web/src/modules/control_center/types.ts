@@ -78,7 +78,7 @@ export interface WeatherNow extends Envelope {
 export interface Wan {
   name: string;
   priority: number;
-  state: "up" | "down";
+  state: "up" | "down" | "no_internet" | "unknown";
   latency_ms: number | null;
   loss_pct: number | null;
   down_mbps: number | null;
@@ -91,6 +91,42 @@ export interface NetworkNow extends Envelope {
   failover_active?: boolean;
   wans?: Wan[];
   usage_gb_month?: number;
+  cellular_gb?: number;
+  cellular?: { carrier: string | null; technology: string | null; bars: number | null; signal_dbm: number | null } | null;
+}
+
+export interface StarlinkNow extends Envelope {
+  state?: string;
+  connected?: boolean;
+  latency_ms?: number | null;
+  drop_rate?: number | null;
+  down_mbps?: number | null;
+  up_mbps?: number | null;
+  obstructed_pct?: number | null;
+  currently_obstructed?: boolean;
+  uptime_s?: number | null;
+  software_version?: string;
+  gps_sats?: number | null;
+  alerts?: string[];
+  update_pending?: boolean;
+}
+
+export interface WifiDevice {
+  id: string;
+  name: string;
+  model: string | null;
+  state: string;
+  is_ap: boolean;
+  clients: number;
+  uptime_s: number | null;
+}
+
+export interface UnifiNow extends Envelope {
+  devices?: WifiDevice[];
+  clients_total?: number;
+  aps_online?: number;
+  aps_total?: number;
+  site?: string;
 }
 
 export interface Alert {

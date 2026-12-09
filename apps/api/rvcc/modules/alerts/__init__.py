@@ -92,10 +92,34 @@ def weather_conditions(v: telemetry.ReadingView) -> list[Condition]:
     return out
 
 
+def connectivity_conditions(views: dict[str, telemetry.ReadingView]) -> list[Condition]:
+    """Internet failover, Starlink dish alerts and Wi-Fi access points that dropped off."""
+    out: list[Condition] = []
+    net = views.get("network.status")
+    if net and net.status in ("live", "demo") and isinstance(net.value, dict):
+        if net.value.get("active_wan") is None and net.value.get("wans"):
+            out.append(Condition("network:offline", "warning", "No internet connection", "", "network", "network.status"))
+        elif net.value.get("failover_active"):
+            out.append(Condition("network:failover", "info", f"Using backup internet: {net.value.get('active_wan')}",
+                                 "The primary connection is down.", "network", "network.status"))
+    sl = views.get("starlink.status")
+    if sl and sl.status in ("live", "demo") and isinstance(sl.value, dict):
+        for a in sl.value.get("alerts") or []:
+            out.append(Condition(f"starlink:{a}", "warning", f"Starlink: {a.replace('_', ' ')}", "", "starlink", "starlink.status"))
+    wifi = views.get("unifi.status")
+    if wifi and wifi.status in ("live", "demo") and isinstance(wifi.value, dict):
+        for d in wifi.value.get("devices") or []:
+            if d.get("is_ap") and d.get("state") not in ("online", None):
+                out.append(Condition(f"unifi:{d.get('id')}", "warning", f"Wi-Fi access point offline: {d.get('name')}",
+                                     "", "unifi", "unifi.status"))
+    return out
+
+
 async def evaluate(session: AsyncSession, registry, settings: AlertSettings) -> None:
     equipment = (await session.execute(select(Equipment).where(Equipment.enabled.is_(True)))).scalars().all()
     equipment = [e for e in equipment if registry is None or registry.is_enabled(e.module)]
-    ids = [e.id for e in equipment] + ["weather.current"]
+    extra = ["weather.current", "network.status", "starlink.status", "unifi.status"]
+    ids = [e.id for e in equipment] + extra
     rows = await telemetry.latest(session, ids)
     at = telemetry.now()
     found: dict[str, Condition] = {}
@@ -103,6 +127,10 @@ async def evaluate(session: AsyncSession, registry, settings: AlertSettings) -> 
     for e in equipment:
         for c in equipment_conditions(e, telemetry.view(e.id, rows.get(e.id), at), imperial):
             found[c.key] = c
+    views = {k: telemetry.view(k, rows.get(k), at) for k in extra[1:]
+             if registry is None or registry.is_enabled(k.split(".")[0])}
+    for c in connectivity_conditions(views):
+        found[c.key] = c
     if settings.weather_alerts and (registry is None or registry.is_enabled("weather")):
         for c in weather_conditions(telemetry.view("weather.current", rows.get("weather.current"), at)):
             found[c.key] = c
@@ -191,8 +219,8 @@ async def evaluate_now(request: Request, _: User = Depends(require_role(Role.adm
 
 
 manifest = ModuleManifest(
-    id="alerts", name="Alerts", version="0.3.0",
-    description="Raises and clears alerts from equipment thresholds and weather warnings.",
+    id="alerts", name="Alerts", version="0.4.0",
+    description="Raises and clears alerts from equipment thresholds, weather warnings, internet failover, Starlink and Wi-Fi.",
     depends_on=("control_center",), settings_model=AlertSettings,
     cards=[CardSpec(id="alerts.card", title="Alerts", default_order=5)],
     router=router,

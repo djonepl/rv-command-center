@@ -14,6 +14,48 @@ Until real integrations arrive (Phase 4), the values come from **simulators**. E
 
 A missing value is never shown as zero, and alerts are never raised from stale or missing values.
 
+## Connecting real devices
+
+Each integration is a module with a **Provider** setting. It starts on *simulated*; switch it to the real device under **Modules**, fill in the address and password or key, then click **Test connection**. Everything is read-only: nothing on your devices is changed.
+
+### Starlink (module "Starlink")
+
+1. The RV server must be able to reach the dish at `192.168.100.1`. This works when the Starlink router is in **bypass mode** and plugged into the GL-X3000's WAN port. Check by opening http://192.168.100.1 from a laptop on the RV network.
+2. In the Starlink app, open **Settings > Advanced > Debug data** and turn on **Allow access on local network** near the bottom. Without it, the dish does not share its GPS position (everything else still works).
+3. Under **Modules > Starlink**, set **Provider** to *dish* and click **Test connection**. It reports the dish state, latency and whether GPS is shared.
+
+The Starlink card shows the state (Connected, Searching, Obstructed…), latency, speed, obstruction percentage and dish alerts. Dish alerts also appear under Alerts.
+
+### Internet and failover: GL.iNet GL-X3000 (module "Network / internet")
+
+1. Under **Modules > Network / internet**, set **Provider** to *glinet*.
+2. **Router address**: the address you open the router's admin page on, for example `http://192.168.8.1`.
+3. **Username** `root` and the router's **admin password**. It is stored as a secret and only used to read status.
+4. **Interface names** map the router's interfaces to names, in your failover priority order. The default `wan=Starlink, modem=Cellular` means the Ethernet WAN (where Starlink is plugged in) is primary and the 5G modem is the backup. Add `wwan=Campground Wi-Fi` if you use the repeater.
+5. Click **Test connection**.
+
+The Internet card then shows which connection is in use, a **Failover** badge when the backup is active, the carrier, network type and signal bars, and Starlink's latency and speed for the Starlink line. "Using backup internet" also appears under Alerts.
+
+If a value looks wrong, click **Show raw device data** in the module settings and send me the output. SIM, phone and MAC details are hidden from it.
+
+### Wi-Fi: UniFi (module "Wi-Fi (UniFi)")
+
+1. On the UniFi controller (UniFi Network 9.0 or later), create an API key: **Settings > Control Plane > Integrations**. A key from a view-only admin is enough.
+2. Under **Modules > Wi-Fi (UniFi)**, set **Provider** to *controller*, enter the **controller address** (for example `https://unifi.example.com:8443`), the **API key** and the **site** name (usually `default`). Leave certificate checking off for a self-signed controller.
+3. Click **Test connection**.
+
+The Wi-Fi card shows how many devices are connected and each access point's state and clients. An access point that goes offline raises an alert. Your controller is off-site, so it is only reachable while the RV has internet; during an outage the card shows **Stale** with the last values.
+
+### Location
+
+Under **Modules > Location**, choose the **Provider**:
+
+- **starlink**: the dish's GPS, updated continuously, with "moving" detected from the change in position. If the dish has no GPS yet, the last phone position is used.
+- **phone**: the position last sent with **Use this phone's location** on the Location card. Adults and admins see the button. Phones only share their position with HTTPS pages, so open the app at `https://control.home` for this.
+- **manual**: coordinates typed into the settings.
+
+Set the **Time zone** and an optional **Place name** there too.
+
 ## Setting up equipment
 
 Admins open **Control Center > Equipment**. Nothing about your RV is built in: add only the tanks, batteries and sensors you have.
