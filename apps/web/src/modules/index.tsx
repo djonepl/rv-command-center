@@ -1,0 +1,13 @@
+import type { ReactNode } from "react";
+import { ChecklistHome } from "./checklist/ChecklistHome";
+import { ControlCenterHome } from "./control_center/ControlCenterHome";
+
+/**
+ * Front-end half of the module contract: which pages each module id provides.
+ * The server decides whether a module is enabled; the shell only renders pages for
+ * enabled modules and shows a "turned off" notice otherwise.
+ */
+export const modulePages: Record<string, { path: string; element: ReactNode }[]> = {
+  control_center: [{ path: "/control-center", element: <ControlCenterHome /> }],
+  checklist: [{ path: "/checklist", element: <ChecklistHome /> }],
+};
