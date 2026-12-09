@@ -181,3 +181,92 @@ def test_unifi_site_choice():
     assert unifi.pick_site(sites, "default")["id"] == "a"
     with pytest.raises(AdapterError, match="No site"):
         unifi.pick_site(sites, "cabin")
+
+
+# ---- gpsd -------------------------------------------------------------------------------
+import asyncio  # noqa: E402
+
+from rvcc.adapters import gpsd  # noqa: E402
+
+TPV_NOFIX = {"class": "TPV", "mode": 1}
+TPV_FIX = {"class": "TPV", "mode": 3, "lat": 44.4280, "lon": -110.5885, "altMSL": 2240.0, "speed": 25.0,
+           "track": 92.5, "epx": 3.0, "epy": 4.0, "time": "2026-12-09T20:00:00.000Z"}
+
+
+async def fake_gpsd(lines):
+    async def handle(reader, writer):
+        await reader.readline()  # ?WATCH
+        for line in lines:
+            writer.write((json.dumps(line) + "\n").encode())
+            await writer.drain()
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.2)
+        writer.close()
+
+    server = await asyncio.start_server(handle, "127.0.0.1", 0)
+    return server, f"127.0.0.1:{server.sockets[0].getsockname()[1]}"
+
+
+async def test_gpsd_fix():
+    server, target = await fake_gpsd([{"class": "VERSION"}, TPV_NOFIX, TPV_FIX])
+    async with server:
+        fix = await gpsd.read_fix(target, timeout=3)
+    assert (fix["latitude"], fix["longitude"], fix["mode"]) == (44.428, -110.5885, 3)
+    assert fix["speed_kph"] == 90.0 and fix["accuracy_m"] == 5.0 and fix["heading"] == 92.5
+
+
+async def test_gpsd_no_fix_and_unreachable():
+    server, target = await fake_gpsd([TPV_NOFIX, TPV_NOFIX])
+    async with server:
+        with pytest.raises(AdapterError, match="no position fix"):
+            await gpsd.read_fix(target, timeout=1)
+    with pytest.raises(AdapterError, match="not reachable"):
+        await gpsd.read_fix("127.0.0.1:1", timeout=1)
+
+
+def test_gpsd_target_parsing():
+    assert gpsd.parse_target("10.100.0.254") == ("10.100.0.254", 2947)
+    assert gpsd.parse_target("10.100.0.254:5555") == ("10.100.0.254", 5555)
+
+
+# ---- UniFi classic (username/password) --------------------------------------------------
+def fake_classic_controller():
+    def handler(request: httpx.Request) -> httpx.Response:
+        p = request.url.path
+        if p == "/api/login":
+            ok = json.loads(request.content) == {"username": "viewer", "password": "pw", "remember": False}
+            return httpx.Response(200 if ok else 400, json={"meta": {"rc": "ok" if ok else "error"}, "data": []},
+                                  headers={"set-cookie": "unifises=abc; Path=/"} if ok else {})
+        if p == "/api/logout":
+            return httpx.Response(200, json={"data": []})
+        if request.headers.get("cookie") != "unifises=abc":
+            return httpx.Response(401)
+        if p == "/api/s/default/stat/device":
+            return httpx.Response(200, json={"meta": {"rc": "ok"}, "data": [
+                {"_id": "a1", "mac": "aa", "name": "Front AP", "model": "U6IW", "type": "uap", "state": 1, "uptime": 99, "num_sta": 2},
+                {"_id": "a2", "mac": "bb", "name": "Rear AP", "model": "U6IW", "type": "uap", "state": 0},
+            ]})
+        if p == "/api/s/default/stat/sta":
+            return httpx.Response(200, json={"meta": {"rc": "ok"}, "data": [
+                {"mac": "c1", "ap_mac": "aa", "is_wired": False}, {"mac": "c2", "ap_mac": "aa", "is_wired": False},
+                {"mac": "c3", "is_wired": True},
+            ]})
+        return httpx.Response(404)
+
+    return httpx.MockTransport(handler)
+
+
+async def test_unifi_classic_login():
+    c = unifi.LegacyUnifiClient("https://ctl:8443", "viewer", "pw", transport=fake_classic_controller())
+    await c.login()
+    v = unifi.summarize_legacy(await c.devices("default"), await c.clients("default"))
+    await c.aclose()
+    assert (v["aps_online"], v["aps_total"], v["clients_total"], v["clients_wireless"]) == (1, 2, 3, 2)
+    assert v["devices"][0]["clients"] == 2 and v["devices"][1]["state"] == "offline"
+
+
+async def test_unifi_classic_bad_password():
+    c = unifi.LegacyUnifiClient("https://ctl:8443", "viewer", "nope", transport=fake_classic_controller())
+    with pytest.raises(AdapterError, match="username or password"):
+        await c.login()
+    await c.aclose()

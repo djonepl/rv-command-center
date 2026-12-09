@@ -3,6 +3,7 @@
 Providers:
   simulated  a fictional spot (demo)
   manual     coordinates typed in settings
+  gpsd       a gpsd server, e.g. the GL-X3000 router's built-in GNSS; falls back to the last phone fix
   starlink   the Starlink dish's GPS (needs the starlink module and "Allow access on local
              network" in the Starlink app); falls back to the last phone fix
   phone      the last position sent from a phone with "Use this phone's location"
@@ -16,8 +17,10 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from rvcc.adapters import AdapterError
+from rvcc.adapters import gpsd
 from rvcc.core import audit
-from rvcc.core.contract import CardSpec, JobContext, ModuleManifest
+from rvcc.core.contract import CardSpec, JobContext, ModuleManifest, TestResult
 from rvcc.core.deps import current_user, require_role
 from rvcc.core.models import Role, User
 from rvcc.db import get_db
@@ -32,7 +35,8 @@ MOVING_KPH = 5
 
 
 class LocationSettings(BaseModel):
-    provider: Literal["simulated", "manual", "starlink", "phone"] = Field("simulated", title="Provider")
+    provider: Literal["simulated", "manual", "gpsd", "starlink", "phone"] = Field("simulated", title="Provider")
+    gpsd_address: str = Field("192.168.8.1:2947", title="gpsd: address (router IP:port)")
     manual_place: str = Field("", title="Place name shown on the card (e.g. City, State)")
     manual_latitude: float | None = Field(None, ge=-90, le=90, title="Manual: latitude")
     manual_longitude: float | None = Field(None, ge=-180, le=180, title="Manual: longitude")
@@ -59,7 +63,7 @@ def _motion(prev, lat: float, lon: float, at) -> tuple[bool, float | None]:
 def _fix(s: LocationSettings, lat: float, lon: float, *, source: str, fresh: int, accuracy=None, prev=None,
          observed_at=None, place=None) -> telemetry.Reading:
     at = observed_at or telemetry.now()
-    moving, kph = _motion(prev, lat, lon, at) if source == "starlink" else (False, None)
+    moving, kph = _motion(prev, lat, lon, at) if source in ("starlink", "gpsd") else (False, None)
     return telemetry.Reading(ENTITY, {
         "latitude": round(lat, 6), "longitude": round(lon, 6), "place": place or s.manual_place or None,
         "moving": moving, "speed_kph": kph if moving else 0, "heading": None, "timezone": s.timezone,
@@ -67,13 +71,20 @@ def _fix(s: LocationSettings, lat: float, lon: float, *, source: str, fresh: int
     }, source=source, freshness_seconds=fresh, observed_at=at)
 
 
-async def compute(s: LocationSettings, db: AsyncSession) -> list[telemetry.Reading]:
+async def compute(s: LocationSettings, db: AsyncSession, gps_fix: dict | None = None) -> list[telemetry.Reading]:
     rows = await telemetry.latest(db, [ENTITY, PHONE, STARLINK])
+    if s.provider == "gpsd" and gps_fix:
+        r = _fix(s, gps_fix["latitude"], gps_fix["longitude"], source="gpsd", fresh=max(120, s.poll_seconds * 4),
+                 accuracy=gps_fix.get("accuracy_m"), prev=rows.get(ENTITY))
+        if gps_fix.get("speed_kph") is not None:  # the receiver's own speed beats our estimate
+            r.value.update(moving=gps_fix["speed_kph"] >= MOVING_KPH, speed_kph=gps_fix["speed_kph"],
+                           heading=gps_fix.get("heading"))
+        return [r]
     if s.provider == "manual":
         if s.manual_latitude is None or s.manual_longitude is None:
             return []  # unconfigured until coordinates are entered
         return [_fix(s, s.manual_latitude, s.manual_longitude, source="manual", fresh=10 * 365 * 86400)]
-    if s.provider in ("starlink", "phone"):
+    if s.provider in ("starlink", "phone", "gpsd"):
         dish = rows.get(STARLINK)
         if s.provider == "starlink" and dish and telemetry.status_of(dish) == "live":
             v = dish.value
@@ -95,7 +106,31 @@ async def compute(s: LocationSettings, db: AsyncSession) -> list[telemetry.Readi
 
 
 async def poll(ctx: JobContext, db: AsyncSession) -> list[telemetry.Reading]:
-    return await compute(LocationSettings.model_validate(ctx.settings), db)
+    s = LocationSettings.model_validate(ctx.settings)
+    fix = None
+    if s.provider == "gpsd":
+        try:
+            fix = await gpsd.read_fix(s.gpsd_address)
+        except AdapterError:
+            # No fix now. A recent GPS fix is left to go stale on its own (the card shows its age);
+            # with no GPS fix yet, use the last phone position. The problem shows as module health.
+            current = (await telemetry.latest(db, [ENTITY])).get(ENTITY)
+            if current is None or current.source != "gpsd":
+                await telemetry.write(db, "location", await compute(s, db))
+            raise
+    return await compute(s, db, fix)
+
+
+async def test_connection(settings: dict) -> TestResult:
+    s = LocationSettings.model_validate(settings)
+    if s.provider != "gpsd":
+        return TestResult(True, f"Provider {s.provider}: nothing to connect to. Choose gpsd to test a GPS receiver.")
+    try:
+        fix = await gpsd.read_fix(s.gpsd_address, timeout=15)
+    except AdapterError as exc:
+        return TestResult(False, str(exc))
+    acc = f", ±{fix['accuracy_m']} m" if fix.get("accuracy_m") else ""
+    return TestResult(True, f"{'3D' if fix['mode'] == 3 else '2D'} fix at {fix['latitude']:.5f}, {fix['longitude']:.5f}{acc}.")
 
 
 router = APIRouter(prefix="/api/location", tags=["location"])
@@ -123,14 +158,16 @@ async def set_from_phone(body: PhoneFix, request: Request, user: User = Depends(
     audit.record(db, "location.phone_fix", actor_id=user.id, target="location")
     await db.commit()
     s = LocationSettings.model_validate(request.app.state.registry.settings_for("location"))
-    if s.provider in ("phone", "starlink"):
-        await telemetry.write(db, "location", await compute(s, db))
+    if s.provider in ("phone", "starlink", "gpsd"):
+        current = (await telemetry.latest(db, [ENTITY])).get(ENTITY)
+        if s.provider == "phone" or current is None or telemetry.status_of(current) != "live" or current.source == "phone":
+            await telemetry.write(db, "location", await compute(s, db))
 
 
 manifest = ModuleManifest(
-    id="location", name="Location", version="0.4.0",
-    description="Position from Starlink, a phone or typed coordinates; moving or parked; time zone.",
+    id="location", name="Location", version="0.4.1",
+    description="Position from the router's GPS (gpsd), Starlink, a phone or typed coordinates; moving or parked.",
     depends_on=("control_center",), settings_model=LocationSettings,
     cards=[CardSpec(id="location.card", title="Location", default_order=10)],
-    router=router, jobs=[polling_job("location", poll, 30)],
+    router=router, jobs=[polling_job("location", poll, 30)], test_connection=test_connection,
 )

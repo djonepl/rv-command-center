@@ -150,3 +150,39 @@ async def test_connectivity_alerts(admin):
     await admin.post("/api/alerts/evaluate")
     titles = sorted(a["title"] for a in (await admin.get("/api/alerts")).json())
     assert titles == ["Starlink: thermal throttle", "Using backup internet: Cellular", "Wi-Fi access point offline: Rear AP"]
+
+
+async def test_gpsd_location_with_phone_fallback(admin, app, monkeypatch):
+    from rvcc.adapters import AdapterError, gpsd
+
+    fix = {"latitude": 44.43, "longitude": -110.59, "speed_kph": 0.4, "heading": None, "accuracy_m": 5.0, "mode": 3}
+    state = {"fail": True}
+
+    async def fake_read(target, timeout=10):
+        if state["fail"]:
+            raise AdapterError("gpsd is running but has no position fix yet")
+        return fix
+
+    monkeypatch.setattr(gpsd, "read_fix", fake_read)
+    await admin.put("/api/modules/location/settings", json={"provider": "gpsd", "gpsd_address": "10.100.0.254:2947"})
+    await admin.post("/api/location/phone", json={"latitude": 40.0, "longitude": -105.0})
+    await _run(app, "location")  # no fix yet: the phone position is used, health shows the problem
+    loc = (await admin.get("/api/location/current")).json()
+    assert loc["source"] == "phone"
+    assert (await _health(admin, "location"))["health"] == "error"
+
+    state["fail"] = False
+    await _run(app, "location")
+    loc = (await admin.get("/api/location/current")).json()
+    assert (loc["source"], loc["latitude"], loc["moving"]) == ("gpsd", 44.43, False)
+    assert (await admin.post("/api/modules/location/test")).json()["ok"] is True
+
+    state["fail"] = True  # fix lost: the GPS position stays (and goes stale), the phone does not replace it
+    await _run(app, "location")
+    assert (await admin.get("/api/location/current")).json()["source"] == "gpsd"
+
+
+async def test_unifi_password_mode_needs_credentials(admin, app):
+    await admin.put("/api/modules/unifi/settings", json={"provider": "controller", "url": "https://ctl:8443", "auth": "password"})
+    r = (await admin.post("/api/modules/unifi/test")).json()
+    assert r["ok"] is False and "username and password" in r["detail"]

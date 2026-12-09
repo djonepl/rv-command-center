@@ -164,7 +164,7 @@ export function ClimateCard({ units }: CardProps) {
 }
 
 // ---- Location ------------------------------------------------------------------------
-const SOURCE_LABEL: Record<string, string> = { starlink: "from Starlink GPS", phone: "set from a phone", manual: "entered by hand" };
+const SOURCE_LABEL: Record<string, string> = { gpsd: "from the router GPS", starlink: "from Starlink GPS", phone: "set from a phone", manual: "entered by hand" };
 
 export function LocationCard({ units, kiosk }: CardProps) {
   const q = useLocationNow();
