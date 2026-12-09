@@ -7,10 +7,17 @@ Providers:
   starlink   the Starlink dish's GPS (needs the starlink module and "Allow access on local
              network" in the Starlink app); falls back to the last phone fix
   phone      the last position sent from a phone with "Use this phone's location"
+
+With internet, each new position is looked up once (adapters/geocode.py): place name, road,
+county and state, local time zone, elevation, sunrise and sunset. The answer is cached in the
+telemetry store and reused until the RV has moved, so the card keeps a nearby place name offline.
 """
 
+import logging
 import math
 import random
+import time
+from datetime import timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Request
@@ -18,7 +25,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from rvcc.adapters import AdapterError
-from rvcc.adapters import gpsd
+from rvcc.adapters import geocode, gpsd
 from rvcc.core import audit
 from rvcc.core.contract import CardSpec, JobContext, ModuleManifest, TestResult
 from rvcc.core.deps import current_user, require_role
@@ -27,20 +34,38 @@ from rvcc.db import get_db
 from rvcc.modules.control_center import telemetry
 from rvcc.modules.control_center.providers import polling_job
 
+log = logging.getLogger("rvcc.location")
+
 ENTITY = "location.fix"
+PLACE = "location.place"  # cache of the last online place lookup
 PHONE = "location.phone"
 STARLINK = "starlink.location"  # written by the starlink module
 PHONE_FRESH_S = 30 * 86400  # a phone fix stays valid while parked; the card shows its age
 MOVING_KPH = 5
+PLACE_MAX_AGE = timedelta(days=30)  # look up again after this, even when parked
+NEAR_FACTOR = 10  # a cached place within lookup_after_km x this is still shown, as "near"
+LOOKUP_MIN_S = 60  # at most one lookup a minute (the public Nominatim allows one a second)
+RETRY_AFTER_FAIL_S = 300
+
+MAP_LINKS = {
+    "google": "https://www.google.com/maps/search/?api=1&query={lat},{lon}",
+    "apple": "https://maps.apple.com/?ll={lat},{lon}&q={lat},{lon}",
+    "openstreetmap": "https://www.openstreetmap.org/?mlat={lat}&mlon={lon}#map=14/{lat}/{lon}",
+}
 
 
 class LocationSettings(BaseModel):
     provider: Literal["simulated", "manual", "gpsd", "starlink", "phone"] = Field("simulated", title="Provider")
     gpsd_address: str = Field("192.168.8.1:2947", title="gpsd: address (router IP:port)")
-    manual_place: str = Field("", title="Place name shown on the card (e.g. City, State)")
+    manual_place: str = Field("", title="Place name shown on the card (leave empty to look it up)")
     manual_latitude: float | None = Field(None, ge=-90, le=90, title="Manual: latitude")
     manual_longitude: float | None = Field(None, ge=-180, le=180, title="Manual: longitude")
-    timezone: str = Field("America/Chicago", title="Time zone (IANA name)")
+    place_lookup: bool = Field(True, title="Look up place name, time zone and elevation online")
+    lookup_after_km: float = Field(1.0, ge=0.1, le=50, title="Look up again after moving (km)")
+    nominatim_url: str = Field(geocode.NOMINATIM_URL, title="Place lookup server (Nominatim)")
+    timezone_from_location: bool = Field(True, title="Set the time zone from the position")
+    timezone: str = Field("America/Chicago", title="Time zone when it can't be looked up (IANA name)")
+    map_link: Literal["google", "apple", "openstreetmap"] = Field("google", title="Map link opens")
     poll_seconds: int = Field(30, ge=5, le=3600, title="Update every (seconds)")
 
 
@@ -76,6 +101,8 @@ async def compute(s: LocationSettings, db: AsyncSession, gps_fix: dict | None = 
     if s.provider == "gpsd" and gps_fix:
         r = _fix(s, gps_fix["latitude"], gps_fix["longitude"], source="gpsd", fresh=max(120, s.poll_seconds * 4),
                  accuracy=gps_fix.get("accuracy_m"), prev=rows.get(ENTITY))
+        if isinstance(gps_fix.get("altitude"), (int, float)):
+            r.value.update(elevation_m=round(gps_fix["altitude"]), elevation_source="gps")
         if gps_fix.get("speed_kph") is not None:  # the receiver's own speed beats our estimate
             r.value.update(moving=gps_fix["speed_kph"] >= MOVING_KPH, speed_kph=gps_fix["speed_kph"],
                            heading=gps_fix.get("heading"))
@@ -105,6 +132,76 @@ async def compute(s: LocationSettings, db: AsyncSession, gps_fix: dict | None = 
     }, freshness_seconds=max(120, s.poll_seconds * 4))]
 
 
+def map_url(kind: str, lat: float, lon: float) -> str:
+    return MAP_LINKS.get(kind, MAP_LINKS["google"]).format(lat=f"{lat:.6f}", lon=f"{lon:.6f}")
+
+
+_lookup = {"at": 0.0, "failed": False}  # throttle for online lookups (per process)
+
+
+async def _look_up(s: LocationSettings, lat: float, lon: float, previous: dict | None) -> dict | None:
+    """Ask the internet services about a position. None when neither answered."""
+    _lookup["at"] = time.monotonic()
+    place = ctx = None
+    try:
+        place = await geocode.reverse(lat, lon, base_url=s.nominatim_url)
+    except Exception as exc:  # noqa: BLE001 - a place name is an extra; never fail the GPS reading for it
+        log.info("place lookup failed: %s", exc)
+    try:
+        ctx = await geocode.context(lat, lon)
+    except Exception as exc:  # noqa: BLE001
+        log.info("time zone lookup failed: %s", exc)
+    _lookup["failed"] = place is None or ctx is None
+    if place is None and ctx is None:
+        return None
+    previous = previous or {}
+    return {"latitude": lat, "longitude": lon,
+            # Keep the other half of an older answer only when that answer was for this same spot.
+            "place": place if place is not None else (previous.get("place") if previous.get("_same") else None),
+            "context": ctx if ctx is not None else (previous.get("context") if previous.get("_same") else None)}
+
+
+async def enrich(s: LocationSettings, db: AsyncSession, readings: list[telemetry.Reading]) -> list[telemetry.Reading]:
+    """Add the map link, and the cached (or freshly looked up) place name, time zone and elevation."""
+    fix = next((r for r in readings if r.entity_id == ENTITY and isinstance(r.value, dict)), None)
+    if fix is None:
+        return readings
+    v = fix.value
+    lat, lon = v["latitude"], v["longitude"]
+    v["maps_url"] = map_url(s.map_link, lat, lon)
+    if fix.source == telemetry.SIMULATED or not s.place_lookup:
+        return readings
+
+    row = (await telemetry.latest(db, [PLACE])).get(PLACE)
+    cached = row.value if row is not None and isinstance(row.value, dict) else None
+    dist = haversine_km(cached, v) if cached else None
+    expired = row is None or telemetry.now() - row.observed_at > PLACE_MAX_AGE
+    wait = RETRY_AFTER_FAIL_S if _lookup["failed"] else LOOKUP_MIN_S
+    if (dist is None or dist >= s.lookup_after_km or expired) and time.monotonic() - _lookup["at"] >= wait:
+        fresh = await _look_up(s, lat, lon, {**(cached or {}), "_same": dist is not None and dist < s.lookup_after_km})
+        if fresh is not None:
+            await telemetry.write(db, "location", [telemetry.Reading(
+                PLACE, fresh, source="geocode", freshness_seconds=int(PLACE_MAX_AGE.total_seconds()))], broadcast=False)
+            cached, dist = fresh, 0.0
+
+    if not cached or dist is None or dist > s.lookup_after_km * NEAR_FACTOR:
+        return readings  # nothing known about this area (yet): coordinates only
+    place, ctx = cached.get("place") or {}, cached.get("context") or {}
+    if place and not s.manual_place:
+        v["place"] = place.get("spot") or place.get("label")
+        v["address"] = {k: place.get(k) for k in (
+            "label", "spot", "road", "locality", "county", "state", "state_code", "postcode", "country", "country_code")}
+        v["place_near"] = dist >= s.lookup_after_km  # an older answer from a short distance away
+    if ctx:
+        if s.timezone_from_location and ctx.get("timezone"):
+            v["timezone"] = ctx["timezone"]
+            v["timezone_abbreviation"] = ctx.get("timezone_abbreviation")
+        if v.get("elevation_m") is None and isinstance(ctx.get("elevation_m"), (int, float)):
+            v.update(elevation_m=round(ctx["elevation_m"]), elevation_source="terrain")
+        v["sunrise"], v["sunset"] = ctx.get("sunrise"), ctx.get("sunset")
+    return readings
+
+
 async def poll(ctx: JobContext, db: AsyncSession) -> list[telemetry.Reading]:
     s = LocationSettings.model_validate(ctx.settings)
     fix = None
@@ -116,9 +213,9 @@ async def poll(ctx: JobContext, db: AsyncSession) -> list[telemetry.Reading]:
             # with no GPS fix yet, use the last phone position. The problem shows as module health.
             current = (await telemetry.latest(db, [ENTITY])).get(ENTITY)
             if current is None or current.source != "gpsd":
-                await telemetry.write(db, "location", await compute(s, db))
+                await telemetry.write(db, "location", await enrich(s, db, await compute(s, db)))
             raise
-    return await compute(s, db, fix)
+    return await enrich(s, db, await compute(s, db, fix))
 
 
 async def test_connection(settings: dict) -> TestResult:
@@ -130,7 +227,14 @@ async def test_connection(settings: dict) -> TestResult:
     except AdapterError as exc:
         return TestResult(False, str(exc))
     acc = f", ±{fix['accuracy_m']} m" if fix.get("accuracy_m") else ""
-    return TestResult(True, f"{'3D' if fix['mode'] == 3 else '2D'} fix at {fix['latitude']:.5f}, {fix['longitude']:.5f}{acc}.")
+    msg = f"{'3D' if fix['mode'] == 3 else '2D'} fix at {fix['latitude']:.5f}, {fix['longitude']:.5f}{acc}."
+    if s.place_lookup:
+        try:
+            place = await geocode.reverse(fix["latitude"], fix["longitude"], base_url=s.nominatim_url)
+            msg += f" Place: {place.get('spot') or place.get('label')}."
+        except Exception as exc:  # noqa: BLE001
+            msg += f" Place lookup failed: {exc}"
+    return TestResult(True, msg)
 
 
 router = APIRouter(prefix="/api/location", tags=["location"])
@@ -161,12 +265,12 @@ async def set_from_phone(body: PhoneFix, request: Request, user: User = Depends(
     if s.provider in ("phone", "starlink", "gpsd"):
         current = (await telemetry.latest(db, [ENTITY])).get(ENTITY)
         if s.provider == "phone" or current is None or telemetry.status_of(current) != "live" or current.source == "phone":
-            await telemetry.write(db, "location", await compute(s, db))
+            await telemetry.write(db, "location", await enrich(s, db, await compute(s, db)))
 
 
 manifest = ModuleManifest(
-    id="location", name="Location", version="0.4.1",
-    description="Position from the router's GPS (gpsd), Starlink, a phone or typed coordinates; moving or parked.",
+    id="location", name="Location", version="0.5.0",
+    description="Position from the router's GPS (gpsd), Starlink, a phone or typed coordinates; place name, time zone, map link.",
     depends_on=("control_center",), settings_model=LocationSettings,
     cards=[CardSpec(id="location.card", title="Location", default_order=10)],
     router=router, jobs=[polling_job("location", poll, 30)], test_connection=test_connection,

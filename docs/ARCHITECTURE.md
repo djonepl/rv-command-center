@@ -45,8 +45,8 @@ Events published: `checklist.cycle.started`, `checklist.task.updated`, `checklis
 | --- | --- | --- |
 | `power` | Batteries, solar, shore, loads, voltage, inverter state | Simulated |
 | `rv_sensors` | Tanks, temperatures, humidity, leak and door sensors | Simulated |
-| `location` | Position, moving or parked, time zone | Simulated, manual, Starlink GPS, or a phone |
-| `weather` | Conditions, wind, 3-day forecast, weather alerts | Simulated |
+| `location` | Position, place name, moving or parked, time zone, elevation, map link | Simulated, manual, router GPS (gpsd), Starlink GPS, or a phone; place lookup via OpenStreetMap Nominatim and Open-Meteo (cached) |
+| `weather` | Conditions, wind, 3-day forecast, weather alerts | Simulated, or Open-Meteo at the current position with weather.gov alerts (cached) |
 | `network` | Active WAN, failover, cellular signal, latency, speed, usage | Simulated, or GL.iNet 4.x router |
 | `starlink` | Dish state, latency, speed, obstructions, alerts, GPS | Simulated, or the dish's local gRPC API |
 | `unifi` | Wi-Fi access points and clients | Simulated, or a UniFi controller (API key) |

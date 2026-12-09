@@ -4,6 +4,15 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-09
+
+### Added
+- **Place names for the GPS position**: the Location card shows the town and state (or the campground or park you're in), the road and county, elevation, local time, and sunrise and sunset, from OpenStreetMap and Open-Meteo. Lookups are cached and only repeated after the RV moves, so the card keeps a nearby place name offline.
+- **Open in Google Maps** link on the Location card (Apple Maps or OpenStreetMap are options).
+- The **time zone follows the RV**, looked up from the position.
+- **Real weather from Open-Meteo** at the RV's current position: conditions, feels-like, humidity, wind direction and gusts, today's high and low, and a three-day forecast. Kept on the card with its age when offline.
+- **weather.gov severe weather alerts** for the current position (US), shown on the Weather card with their instructions and raised as Control Center alerts.
+
 ## [0.4.1] - 2026-12-09
 
 ### Added

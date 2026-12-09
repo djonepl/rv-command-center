@@ -60,3 +60,31 @@ export function inWindow(hour: number, start: number, end: number): boolean {
   if (start === end) return false;
   return start < end ? hour >= start && hour < end : hour >= start || hour < end;
 }
+
+export function elevation(m: number | null | undefined, units: Units): string {
+  if (m === null || m === undefined) return "—";
+  return units === "imperial" ? `${Math.round(m * 3.28084).toLocaleString()} ft` : `${Math.round(m).toLocaleString()} m`;
+}
+
+/** A local wall-clock time as sent by Open-Meteo ("2026-12-09T07:16") -> "7:16 AM", no zone conversion. */
+export function wallClock(local: string | null | undefined): string {
+  const m = local?.match(/T(\d{2}):(\d{2})/);
+  if (!m) return "—";
+  return new Date(2000, 0, 1, Number(m[1]), Number(m[2])).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
+/** The current time in an IANA zone, e.g. "3:45 PM CST"; empty when the zone is unknown. */
+export function clockIn(tz: string | null | undefined, now = new Date()): string {
+  if (!tz) return "";
+  try {
+    return now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", timeZone: tz, timeZoneName: "short" });
+  } catch {
+    return "";
+  }
+}
+
+/** 0-360 degrees -> compass point. */
+export function compass(deg: number | null | undefined): string {
+  if (deg === null || deg === undefined) return "";
+  return ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(((deg % 360) + 360) % 360 / 45) % 8];
+}

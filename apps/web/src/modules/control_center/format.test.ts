@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { countdown, inWindow, temp, tempOut, watts } from "./format";
+import { clockIn, compass, elevation, wallClock, countdown, inWindow, temp, tempOut, watts } from "./format";
 
 describe("format", () => {
   it("converts temperatures without inventing values", () => {
@@ -19,5 +19,15 @@ describe("format", () => {
     expect(inWindow(3, 22, 7)).toBe(true);
     expect(inWindow(12, 22, 7)).toBe(false);
     expect(inWindow(12, 8, 8)).toBe(false);
+  });
+  it("formats elevation, wall-clock times and wind direction", () => {
+    expect(elevation(230, "imperial")).toBe("755 ft");
+    expect(elevation(230, "metric")).toBe("230 m");
+    expect(elevation(null, "metric")).toBe("—");
+    expect(wallClock("2026-12-09T17:31")).toMatch(/5:31/);
+    expect(wallClock(undefined)).toBe("—");
+    expect(compass(190)).toBe("S");
+    expect(compass(350)).toBe("N");
+    expect(clockIn("Not/AZone")).toBe("");
   });
 });

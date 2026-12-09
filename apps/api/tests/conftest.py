@@ -76,6 +76,21 @@ async def clean_tables():
     yield
 
 
+@pytest.fixture(autouse=True)
+def no_internet_lookups(monkeypatch):
+    """Tests never call the internet weather and place services; tests that need them fake them."""
+    from rvcc.adapters import AdapterError, geocode, weather
+    from rvcc.modules import location
+
+    async def offline(*a, **k):
+        raise AdapterError("offline in tests")
+
+    for mod, names in ((geocode, ("reverse", "context")), (weather, ("forecast", "alerts"))):
+        for name in names:
+            monkeypatch.setattr(mod, name, offline)
+    monkeypatch.setattr(location, "_lookup", {"at": -1e9, "failed": False})
+
+
 @pytest.fixture
 async def app():
     application = create_app(all_manifests(), run_background=False)
