@@ -55,9 +55,9 @@ make ps
 
 **Updating:** `git pull && make backup && make up`.
 
-## Hostnames and HTTPS with Pi-hole and Nginx Proxy Manager
+## Hostnames and HTTPS with local DNS and Nginx Proxy Manager
 
-The suggested naming scheme gives each service on the RV LAN a `.home` name, all pointing at the Docker server. Nginx Proxy Manager then sends each name to the right service:
+The suggested naming scheme gives each service on the RV LAN a `.home` name, all pointing at the Docker server. It works with AdGuard Home or Pi-hole as the local DNS. Nginx Proxy Manager then sends each name to the right service:
 
 | Name | Goes to |
 | --- | --- |
@@ -65,17 +65,18 @@ The suggested naming scheme gives each service on the RV LAN a `.home` name, all
 | `nas.home` | NAS web interface |
 | `pihole.home`, `npm.home`, `portainer.home` … | the other admin tools, if you want them |
 
-The hostname is not built into the app, so you can use any name. `.home` is not a public internet domain, so it only works through Pi-hole. If you would rather use the officially reserved private suffix, `.internal` (for example `control.internal`) works the same way.
+The hostname is not built into the app, so you can use any name. `.home` is not a public internet domain, so it only works through your local DNS. If you would rather use the officially reserved private suffix, `.internal` (for example `control.internal`) works the same way.
 
-1. **Pi-hole: point every `.home` name at the server.** This is a one-time wildcard, so new names need no further DNS changes.
-   - Pi-hole v6: go to Settings > All settings > Miscellaneous, find `misc.dnsmasq_lines` and add the line below, then save.
-   - Pi-hole v5: put the same line in `/etc/dnsmasq.d/02-home.conf` inside the Pi-hole container, then restart it.
+1. **DNS: point every `.home` name at the server.** This is a one-time wildcard, so new names need no further DNS changes. Set it on whichever DNS server your router hands out. If the router hands out two servers, set it on both, because devices may ask either one.
+   - **AdGuard Home:** go to Filters > DNS rewrites > Add DNS rewrite. Set the domain to `*.home` and the answer to the server's LAN IP.
+   - **Pi-hole v6:** go to Settings > All settings and switch the toggle at the top right from Basic to **Expert**, otherwise the option is hidden. Then, under Miscellaneous, add the line below to `misc.dnsmasq_lines` and save.
+   - **Pi-hole v5:** put the same line in `/etc/dnsmasq.d/02-home.conf` inside the Pi-hole container, then restart it.
 
    ```
    address=/home/<server-ip>
    ```
 
-   Make sure the RV router hands out Pi-hole as the only DNS server. On Android phones, also set Settings > Network > Private DNS to **Off**, otherwise the phone bypasses Pi-hole.
+   Check it from any device: `nslookup control.home` should return the server's IP. On Android phones, set Settings > Network > Private DNS to **Off**, otherwise the phone bypasses your DNS.
 2. **Nginx Proxy Manager proxy host.** Go to Hosts > Proxy Hosts > Add Proxy Host:
    - **Domain names:** `control.home`
    - **Scheme / Forward host / Port:** `http`, the server's LAN IP, `8088`
@@ -154,6 +155,6 @@ docker cp rvcc-web-1:/data/caddy/pki/authorities/local/root.crt ./rvcc-root.crt
 | Page loads but stays "Connecting…" or "Disconnected" | Turn on **Websockets Support** on the NPM proxy host. |
 | Signed out immediately after signing in | Leave `RVCC_COOKIE_SECURE` on `auto`. |
 | Certificate warning | Install `home-ca.crt` on that device (step 4). |
-| `control.home` opens a web search | Type `https://control.home`, and check that the device uses Pi-hole for DNS. |
+| `control.home` opens a web search | Type `https://control.home`, and check that `nslookup control.home` returns the server's IP. |
 | Port 8088 already used | Set `RVCC_HTTP_PORT` to another free port and update the NPM forward port. |
 | Forgot the only admin password | `docker exec -it rvcc-api-1 python -m rvcc.cli create-admin rescue` creates another admin. |
