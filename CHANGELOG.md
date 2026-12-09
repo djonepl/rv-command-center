@@ -17,7 +17,8 @@ Phase 1: shared foundation.
 - Typed events with a transactional outbox, retries and idempotent delivery.
 - Live updates over WebSocket, with a connection indicator and a "server unreachable, nothing saved" banner.
 - A responsive web app (PWA): sidebar on desktop and tablet, bottom navigation on phones, and dark, light or device theme.
-- Docker Compose deployment (Postgres, API, Caddy with local HTTPS) and an optional MQTT profile.
+- Docker Compose deployment (Postgres, API, web) that publishes a single HTTP port (default 8088), so it fits behind an existing reverse proxy such as Nginx Proxy Manager. It can be deployed as a Portainer stack straight from the repository. Standalone HTTPS with Caddy's local CA is optional. There is also an optional MQTT profile.
+- Sign-in cookies are marked Secure automatically when the browser uses HTTPS, including behind a reverse proxy.
 - `make backup` and `make restore`, plus a demo user seed.
 - Backend tests (pytest), front-end tests (Vitest) and a GitHub Actions CI workflow.
 - Documentation: architecture, modules, deployment, development and decision records.

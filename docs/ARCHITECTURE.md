@@ -4,8 +4,10 @@ RV Command Center is a **modular monolith**: one backend process, one database a
 
 ```
 Browser (PWA: desktop, wall tablet, phone)
-   │  REST + WebSocket  (/api, /api/ws)
-Caddy (HTTPS, static web app)
+   │  HTTPS
+Your reverse proxy (e.g. Nginx Proxy Manager: hostname + certificate)
+   │  HTTP, one port (default 8088); REST + WebSocket (/api, /api/ws)
+web container: Caddy (static web app, passes /api through)
    │
 FastAPI process ──────────────────────────────────────────────
    │  Shared core (always on)          Modules (switchable)

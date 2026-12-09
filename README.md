@@ -11,14 +11,16 @@ Everything runs on one Linux machine in the RV and works without internet. Each 
 
 ## Quick start (on the RV server)
 
+The stack publishes one HTTP port (default `8088`) and is meant to sit behind an existing reverse proxy such as Nginx Proxy Manager. Deploy it as a **Portainer stack** from this repository (compose path `deploy/docker-compose.yml`), or from the command line:
+
 ```bash
 git clone https://github.com/djonepl/rv-command-center.git
 cd rv-command-center
-cp deploy/env.example deploy/.env      # then edit POSTGRES_PASSWORD and the hostname
+cp deploy/env.example deploy/.env      # then set POSTGRES_PASSWORD
 make up
 ```
 
-Open `https://rv.home.arpa` (or the hostname you chose). The first visit asks you to create the admin account. Full instructions, including how to trust the local HTTPS certificate on phones and tablets, are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+Open `http://<server-ip>:8088`. The first visit asks you to create the admin account. [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) covers the Portainer steps, a Pi-hole hostname, HTTPS through Nginx Proxy Manager, and backups.
 
 ## Common commands
 

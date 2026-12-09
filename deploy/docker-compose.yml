@@ -1,3 +1,5 @@
+# RV Command Center. Works with `make up` (reads deploy/.env) or as a Portainer
+# stack (set the variables in Portainer's "Environment variables" section).
 name: rvcc
 
 services:
@@ -7,7 +9,7 @@ services:
     environment:
       POSTGRES_DB: rvcc
       POSTGRES_USER: rvcc
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/.env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
     volumes:
       - db_data:/var/lib/postgresql/data
     healthcheck:
@@ -24,23 +26,23 @@ services:
         condition: service_healthy
     environment:
       RVCC_DATABASE_URL: postgresql+asyncpg://rvcc:${POSTGRES_PASSWORD}@db:5432/rvcc
-      RVCC_COOKIE_SECURE: ${RVCC_COOKIE_SECURE:-true}
+      # auto = secure cookies whenever the browser reached us over HTTPS.
+      RVCC_COOKIE_SECURE: ${RVCC_COOKIE_SECURE:-auto}
       RVCC_DEMO_MODE: ${RVCC_DEMO_MODE:-true}
       RVCC_LOG_LEVEL: ${RVCC_LOG_LEVEL:-INFO}
       TZ: ${TZ:-UTC}
 
-  proxy:
+  web:
     build: ../apps/web
     restart: unless-stopped
     depends_on:
       - api
+    # The only published port. Point your reverse proxy (or browser) here.
     ports:
-      - "${HTTP_PORT:-80}:80"
-      - "${HTTPS_PORT:-443}:443"
+      - "${RVCC_HTTP_PORT:-8088}:80"
     environment:
-      RVCC_SITE_ADDRESS: ${RVCC_SITE_ADDRESS:-rv.home.arpa}
+      RVCC_SITE_ADDRESS: ${RVCC_SITE_ADDRESS:-http://}
     volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
 
@@ -50,9 +52,10 @@ services:
     profiles: ["mqtt"]
     restart: unless-stopped
     ports:
-      - "1883:1883"
+      - "${RVCC_MQTT_PORT:-1883}:1883"
+    # LAN-only, no authentication yet. Add a password file before connecting real devices.
+    command: mosquitto -c /mosquitto-no-auth.conf
     volumes:
-      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
       - mqtt_data:/mosquitto/data
 
 volumes:

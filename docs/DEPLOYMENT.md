@@ -1,110 +1,131 @@
 # Deployment
 
-RV Command Center runs as a Docker Compose stack on one Linux machine in the RV. The reference server is an Intel x86-64 mini PC. Any amd64 Linux host with Docker works.
+RV Command Center runs as a Docker Compose stack on one Linux machine in the RV, for example a VM with Docker on an x86-64 host.
+
+The stack publishes **one HTTP port** (default `8088`) and is designed to sit behind a reverse proxy you already run, such as Nginx Proxy Manager. That proxy owns ports 80/443, the hostname and HTTPS. If there is no other proxy on the machine, a standalone HTTPS mode is described at the end.
 
 ## Containers
 
 | Service | Image | Purpose |
 | --- | --- | --- |
-| `db` | postgres:16-alpine | All data. Volume `db_data`. |
+| `db` | postgres:16-alpine | All data, in volume `db_data`. It is not published on the network. |
 | `api` | built from `apps/api` | FastAPI backend. Runs database migrations on every start. |
-| `proxy` | built from `apps/web` (Caddy) | Serves the web app, proxies `/api`, and provides local HTTPS. |
-| `mqtt` (optional) | eclipse-mosquitto:2 | Only starts with `--profile mqtt`. It is not used until a later phase. |
+| `web` | built from `apps/web` (Caddy) | Serves the web app and passes `/api` (including WebSockets) to `api`. Publishes `RVCC_HTTP_PORT`. |
+| `mqtt` (optional) | eclipse-mosquitto:2 | Starts only with the `mqtt` profile. It is not used until a later phase. |
 
-Nothing is exposed to the internet. Use a VPN (for example WireGuard or Tailscale) for remote access.
+Nothing is exposed to the internet. Use a VPN for remote access.
 
-## 1. Install Docker
+## Settings
 
-On Debian or Ubuntu:
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `POSTGRES_PASSWORD` | (required) | A long random string, for example from `openssl rand -hex 24`. Keep it safe, because backups need it. |
+| `RVCC_HTTP_PORT` | `8088` | The one port published on the server. Pick any free port. |
+| `RVCC_COOKIE_SECURE` | `auto` | `auto` marks sign-in cookies Secure whenever the browser used HTTPS. Leave it on `auto`. |
+| `RVCC_DEMO_MODE` | `true` | Shows a **Demo** badge and allows demo users. |
+| `TZ` | `UTC` | Server time zone, used for logs. |
 
-```bash
-curl -fsSL https://get.docker.com | sh
-sudo usermod -aG docker $USER   # log out and back in afterwards
-sudo apt install -y make git
-```
+## Option A: Portainer stack (recommended with Portainer)
 
-## 2. Get the code and configure
+The repository is private, so Portainer needs a read-only GitHub token first.
+
+1. **Create a token.** On GitHub, go to Settings > Developer settings > Personal access tokens > Fine-grained tokens > Generate new token. Under Repository access, choose only `rv-command-center`. Under Permissions, set **Contents** to Read-only. Copy the token.
+2. **Add the stack.** In Portainer, go to Stacks > Add stack and fill it in:
+   - **Name:** `rvcc`
+   - **Build method:** Repository
+   - **Repository URL:** `https://github.com/djonepl/rv-command-center`
+   - **Repository reference:** `refs/heads/main`
+   - **Compose path:** `deploy/docker-compose.yml`
+   - **Authentication:** on. Use your GitHub username and the token as the password.
+   - **Environment variables:** add `POSTGRES_PASSWORD` and, if 8088 is taken, `RVCC_HTTP_PORT`. Leave everything else on its default.
+3. Click **Deploy the stack**. The first deploy builds the images, which takes a few minutes. Afterwards, `rvcc-api-1` should show as *healthy*.
+4. Check it works by opening `http://<server-ip>:8088`.
+
+**Updating:** open the stack and click **Pull and redeploy**, with "Re-pull image and redeploy" on. Migrations run automatically.
+
+## Option B: command line
 
 ```bash
 git clone https://github.com/djonepl/rv-command-center.git
 cd rv-command-center
-cp deploy/env.example deploy/.env
-nano deploy/.env
-```
-
-Set at least the following:
-
-- `POSTGRES_PASSWORD`: a long random string, for example from `openssl rand -hex 24`.
-- `RVCC_SITE_ADDRESS`: the hostname the family types into the browser (default `rv.home.arpa`).
-
-## 3. Local hostname
-
-Point the hostname at the server's LAN IP in your router's local DNS settings. Most travel routers call this "DNS rewrite", "static DNS" or "hosts". `home.arpa` is reserved for home networks, so it will never clash with a real website.
-
-If your router has no local DNS, use plain HTTP by IP for now by setting the following in `deploy/.env`:
-
-```
-RVCC_SITE_ADDRESS=http://
-RVCC_COOKIE_SECURE=false
-```
-
-Then open `http://<server-ip>`. In this mode, you cannot install the app as a PWA on phones.
-
-## 4. Start
-
-```bash
+cp deploy/env.example deploy/.env     # set POSTGRES_PASSWORD (and RVCC_HTTP_PORT if needed)
 make up
-make ps        # all three services should be "Up" and api "healthy"
+make ps
 ```
 
-Open `https://rv.home.arpa`. The first visit shows **Create the admin account**. Add family members afterwards under **Users**.
+**Updating:** `git pull && make backup && make up`.
 
-## 5. Trust the local HTTPS certificate
+## Hostname and HTTPS with Pi-hole and Nginx Proxy Manager
 
-Caddy creates its own certificate authority on the server, so no internet is needed. Each device has to trust that authority once:
+1. **Pi-hole local DNS.** Go to Local DNS > DNS Records and add `rv.home.arpa` pointing at the server's LAN IP. `home.arpa` is reserved for home networks, so it never clashes with a real website. Make sure the RV router hands out Pi-hole as the DNS server.
+2. **Nginx Proxy Manager proxy host.** Go to Hosts > Proxy Hosts > Add Proxy Host:
+   - **Domain names:** `rv.home.arpa`
+   - **Scheme / Forward host / Port:** `http`, the server's LAN IP, `8088`
+   - Turn on **Websockets Support**. Live updates need it.
+   - Turn on **Block Common Exploits**.
+3. **Certificate.** Let's Encrypt cannot issue a certificate for `home.arpa`, which also suits offline use. Make your own long-lived local certificate on the server:
 
-```bash
-docker compose -f deploy/docker-compose.yml --env-file deploy/.env cp \
-  proxy:/data/caddy/pki/authorities/local/root.crt ./rvcc-root.crt
-```
+   ```bash
+   openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
+     -keyout rv.home.arpa.key -out rv.home.arpa.crt \
+     -subj "/CN=rv.home.arpa" -addext "subjectAltName=DNS:rv.home.arpa"
+   ```
 
-Copy `rvcc-root.crt` to each device and install it:
+   In NPM, go to SSL Certificates > Add SSL Certificate > Custom and upload both files. Then, in the proxy host's **SSL** tab, choose that certificate and turn on **Force SSL**.
+4. **Trust the certificate on each device** by installing `rv.home.arpa.crt`:
+   - **iPhone/iPad:** AirDrop or email the file, install the profile under Settings > General > VPN & Device Management, then turn it on under Settings > General > About > Certificate Trust Settings.
+   - **Android:** Settings > Security > Encryption & credentials > Install a certificate > CA certificate.
+   - **Windows:** double-click the file, choose Install Certificate > Local Machine > Trusted Root Certification Authorities.
+   - **macOS:** open the file in Keychain Access, then set it to Always Trust.
 
-- **iPhone/iPad:** AirDrop or email the file, install the profile under Settings > General > VPN & Device Management, then turn it on under Settings > General > About > Certificate Trust Settings.
-- **Android:** Settings > Security > Encryption & credentials > Install a certificate > CA certificate.
-- **Windows:** double-click the file, choose Install Certificate > Local Machine > Trusted Root Certification Authorities.
-- **macOS:** open the file in Keychain Access, then set it to Always Trust.
+Open `https://rv.home.arpa`. The first visit shows **Create the admin account**. Add family members afterwards under **Users**. On phones and tablets, use **Add to Home Screen** to install the app.
 
-Then open the site and use the browser's **Add to Home Screen** or **Install app** option.
-
-## Updating
-
-```bash
-git pull
-make backup
-make up
-```
-
-Migrations run automatically when the API starts.
+Plain `http://<server-ip>:8088` keeps working on the LAN for troubleshooting, but installing the app as a PWA needs HTTPS.
 
 ## Backups
 
+From the command line on the server (this works for Portainer stacks too):
+
 ```bash
-make backup                                   # writes backups/rvcc-YYYYMMDD-HHMMSS.dump
-make restore FILE=backups/rvcc-....dump       # stops the API, restores, starts it again
+mkdir -p ~/rvcc-backups
+docker exec rvcc-db-1 pg_dump -U rvcc -Fc rvcc > ~/rvcc-backups/rvcc-$(date +%Y%m%d-%H%M%S).dump
 ```
 
-Copy `backups/` off the server regularly, for example to a USB drive. A restore replaces all current data with the backup.
+Restore (this replaces all current data with the backup):
+
+```bash
+docker stop rvcc-api-1
+docker exec -i rvcc-db-1 pg_restore -U rvcc -d rvcc --clean --if-exists --no-owner < ~/rvcc-backups/<file>.dump
+docker start rvcc-api-1
+```
+
+With a command-line install, `make backup` and `make restore FILE=...` do the same. Copy the backups off the server regularly, for example to a FreeNAS dataset.
 
 ## Demo mode
 
-`RVCC_DEMO_MODE=true` (the default) shows a **Demo** badge and allows `make seed-demo`, which adds four placeholder users (password `demo-pass-1`). Set it to `false` once you use real equipment data.
+To add four placeholder users (password `demo-pass-1`), run `docker exec rvcc-api-1 python -m rvcc.cli seed-demo`. Set `RVCC_DEMO_MODE=false` once you use real equipment data.
+
+## Standalone HTTPS (no other reverse proxy)
+
+On a machine where nothing else uses ports 80/443, Caddy can serve HTTPS itself with its own local certificate authority. Set `RVCC_SITE_ADDRESS=rv.home.arpa` and start the stack with both compose files:
+
+```bash
+docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.https.yml --env-file deploy/.env up -d --build
+```
+
+Install Caddy's root certificate on each device, the same way as in step 4 above:
+
+```bash
+docker cp rvcc-web-1:/data/caddy/pki/authorities/local/root.crt ./rvcc-root.crt
+```
 
 ## Troubleshooting
 
 | Symptom | Check |
 | --- | --- |
-| Browser says "server unreachable" | `make ps`, then `make logs`. Is the device on the RV network? |
-| Login works but you are signed out immediately | Using plain HTTP? Set `RVCC_COOKIE_SECURE=false`. |
-| Certificate warning | Install the root certificate (step 5). |
-| Forgot the only admin password | `make create-admin NAME=rescue` creates another admin. |
+| "Server unreachable" | Is `rvcc-api-1` healthy in Portainer? Check its logs. Is the device on the RV network? |
+| Page loads but stays "Connecting…" or "Disconnected" | Turn on **Websockets Support** on the NPM proxy host. |
+| Signed out immediately after signing in | Leave `RVCC_COOKIE_SECURE` on `auto`. |
+| Certificate warning | Install the certificate on that device (step 4). |
+| Port 8088 already used | Set `RVCC_HTTP_PORT` to another free port and update the NPM forward port. |
+| Forgot the only admin password | `docker exec -it rvcc-api-1 python -m rvcc.cli create-admin rescue` creates another admin. |

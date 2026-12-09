@@ -1,0 +1,30 @@
+# Serves the web app and proxies the API.
+#
+# Default: plain HTTP on the container's port 80, meant to sit behind an existing
+# reverse proxy (for example Nginx Proxy Manager) that handles HTTPS and the hostname.
+# Standalone HTTPS: set RVCC_SITE_ADDRESS to a hostname (e.g. rv.home.arpa) and use
+# deploy/docker-compose.https.yml. See docs/DEPLOYMENT.md. Baked into the web image.
+{
+	admin off
+	servers {
+		# Trust X-Forwarded-* headers from a reverse proxy on the LAN or Docker network,
+		# so the API knows when the browser is using HTTPS.
+		trusted_proxies static private_ranges
+	}
+}
+
+{$RVCC_SITE_ADDRESS:http://} {
+	tls internal
+	encode gzip
+
+	handle /api/* {
+		reverse_proxy api:8000
+	}
+
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		header /sw.js Cache-Control "no-cache"
+		file_server
+	}
+}

@@ -1,4 +1,5 @@
 from functools import lru_cache
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -11,8 +12,9 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+asyncpg://rvcc:rvcc@localhost:5432/rvcc"
     # Session lifetime in days. Family devices stay signed in for a long time.
     session_ttl_days: int = 30
-    # Set to true when served over HTTPS (the default Compose setup is HTTPS via Caddy).
-    cookie_secure: bool = False
+    # "auto": mark the session cookie Secure whenever the browser used HTTPS
+    # (also behind a reverse proxy that sends X-Forwarded-Proto). true/false force it.
+    cookie_secure: Literal["auto"] | bool = "auto"
     # Demo mode labels all simulated data and allows the demo seed.
     demo_mode: bool = True
     # How often the event dispatcher checks the outbox when not woken explicitly.

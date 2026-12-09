@@ -36,3 +36,16 @@ async def test_password_change(admin):
     assert r.status_code == 204
     await admin.post("/api/auth/logout")
     assert (await admin.post("/api/auth/login", json={"username": "admin", "password": "new-pass-123"})).status_code == 200
+
+
+async def test_cookie_secure_follows_https(app):
+    import httpx
+
+    body = {"username": "admin", "display_name": "Admin", "password": "admin-pass-1"}
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="https://rv.example") as c:
+        r = await c.post("/api/auth/setup", json=body)
+        assert "secure" in r.headers["set-cookie"].lower()
+    async with httpx.AsyncClient(transport=transport, base_url="http://rv.example") as c:
+        r = await c.post("/api/auth/login", json={"username": "admin", "password": "admin-pass-1"})
+        assert "secure" not in r.headers["set-cookie"].lower()
