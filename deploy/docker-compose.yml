@@ -20,6 +20,10 @@ services:
 
   api:
     build: ../apps/api
+    image: rvcc-api:local
+    # Rebuild on every `up`, so Portainer's "Pull and redeploy" ships the new code.
+    # Unchanged layers come from the build cache, so this stays quick.
+    pull_policy: build
     restart: unless-stopped
     depends_on:
       db:
@@ -34,6 +38,8 @@ services:
 
   web:
     build: ../apps/web
+    image: rvcc-web:local
+    pull_policy: build
     restart: unless-stopped
     depends_on:
       - api

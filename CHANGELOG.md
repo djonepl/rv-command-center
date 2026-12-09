@@ -4,6 +4,16 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-09
+
+### Fixed
+- Portainer's **Pull and redeploy** now rebuilds the images. Before, it reused the images from the first deploy, so updates never reached the server. Images are now named `rvcc-api:local` and `rvcc-web:local` and rebuilt on every deploy.
+- Browsers and the kiosk tablet now pick up new versions on their own. The app shell is never cached by the browser, and the app checks the server version every five minutes (and when the screen wakes) and reloads once when it changes.
+
+### Added
+- **Account** shows both the server and the app version.
+- A test that keeps the API and web versions in step.
+
 ## [0.2.0] - 2026-12-09
 
 Phase 2: Checklist MVP.

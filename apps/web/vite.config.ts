@@ -1,14 +1,19 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { VitePWA } from "vite-plugin-pwa";
+import pkg from "./package.json" with { type: "json" };
 
 const api = process.env.RVCC_API_URL ?? "http://localhost:8000";
 
 export default defineConfig({
+  // Lets the running app notice when the server has been updated (see core/updates.ts).
+  define: { __APP_VERSION__: JSON.stringify(pkg.version) },
   plugins: [
     react(),
     VitePWA({
       registerType: "autoUpdate",
+      // Registered from core/updates.ts, which also checks for updates periodically.
+      injectRegister: false,
       manifest: {
         name: "RV Command Center",
         short_name: "RV Center",
