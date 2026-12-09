@@ -1,9 +1,10 @@
 from datetime import UTC, datetime, timedelta
 
-from fastapi import Depends, HTTPException, Request, WebSocket, status
+from fastapi import Depends, HTTPException, Request, Response, WebSocket, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from rvcc.config import get_settings
 from rvcc.core.models import Role, User, UserSession, role_at_least
 from rvcc.core.security import SESSION_COOKIE, hash_token
 from rvcc.db import get_db
@@ -11,7 +12,21 @@ from rvcc.db import get_db
 _TOUCH_INTERVAL = timedelta(minutes=5)
 
 
-async def user_from_token(db: AsyncSession, token: str | None) -> User | None:
+def cookie_secure(request: Request) -> bool:
+    setting = get_settings().cookie_secure
+    if setting == "auto":
+        return request.url.scheme == "https"
+    return bool(setting)
+
+
+def set_session_cookie(response: Response, request: Request, token: str) -> None:
+    ttl = get_settings().session_ttl_days
+    response.set_cookie(SESSION_COOKIE, token, max_age=ttl * 86400, httponly=True, samesite="lax",
+                        secure=cookie_secure(request), path="/")
+
+
+async def user_from_token(db: AsyncSession, token: str | None, refreshed: list | None = None) -> User | None:
+    """Look up the session. Sessions slide: any use extends them, so a wall tablet stays signed in."""
     if not token:
         return None
     now = datetime.now(UTC)
@@ -23,14 +38,21 @@ async def user_from_token(db: AsyncSession, token: str | None) -> User | None:
         return None
     if now - session.last_seen_at > _TOUCH_INTERVAL:
         session.last_seen_at = now
+        session.expires_at = now + timedelta(days=get_settings().session_ttl_days)
         await db.commit()
+        if refreshed is not None:
+            refreshed.append(True)
     return user
 
 
-async def current_user(request: Request, db: AsyncSession = Depends(get_db)) -> User:
-    user = await user_from_token(db, request.cookies.get(SESSION_COOKIE))
+async def current_user(request: Request, response: Response, db: AsyncSession = Depends(get_db)) -> User:
+    token = request.cookies.get(SESSION_COOKIE)
+    refreshed: list = []
+    user = await user_from_token(db, token, refreshed)
     if user is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail={"code": "not_authenticated"})
+    if refreshed and token:
+        set_session_cookie(response, request, token)
     return user
 
 

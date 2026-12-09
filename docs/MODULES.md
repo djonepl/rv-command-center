@@ -14,9 +14,9 @@ Every feature, including the two top-level apps, is a module. The core finds mod
 | `default_enabled` | State on first install. |
 | `settings_model` | A Pydantic model. Fields typed `SecretStr` are stored apart from other settings and never returned by the API. |
 | `nav` | Navigation entries (`path`, `label`, `icon`, `min_role`). |
-| `cards` | Dashboard cards the module offers (Phase 3). |
+| `cards` | Dashboard cards the module offers. The web app renders them by id (`apps/web/src/modules/control_center/cards.tsx`). |
 | `router` | A FastAPI router. The core blocks it with `403 module_disabled` while the module is off. |
-| `jobs` | Background loops that run only while the module is enabled. |
+| `jobs` | Background loops that run only while the module is enabled. `interval_setting` names a setting (such as `poll_seconds`) that overrides the interval. |
 | `event_handlers` | `{"event.type": async handler}`. These are called only while the module is enabled. |
 | `test_connection` | Optional "Test connection" button in Module settings. |
 
@@ -32,7 +32,8 @@ Every feature, including the two top-level apps, is a module. The core finds mod
 1. Create `apps/api/rvcc/modules/<id>/__init__.py` exporting `manifest`.
 2. Put its models in that package, with table names prefixed `<id>_`. Then generate a migration: `cd apps/api && alembic revision --autogenerate -m "<id>: ..."`.
 3. Add the manifest to `builtin_manifests()` in `rvcc/modules/__init__.py`.
-4. Add its pages under `apps/web/src/modules/<id>/` and register them in `apps/web/src/modules/index.tsx`.
-5. Add tests, including a test that the module's data survives being disabled and enabled again.
+4. For a data provider, depend on `control_center` and use `providers.polling_job(...)` to write readings in the telemetry contract. Add its card to `CARDS` in the web app.
+5. Add its pages under `apps/web/src/modules/<id>/` and register them in `apps/web/src/modules/index.tsx`.
+6. Add tests, including a test that the module's data survives being disabled and enabled again.
 
 New modules ship through a normal code update (`git pull && make up`). Uploading executable plugins at runtime is deliberately not supported.

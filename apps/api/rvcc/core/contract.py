@@ -42,12 +42,15 @@ class JobSpec:
     name: str
     interval_seconds: float
     run: Callable[["JobContext"], Awaitable[None]]
+    # Optional settings key that overrides interval_seconds (e.g. "poll_seconds").
+    interval_setting: str | None = None
 
 
 @dataclass
 class JobContext:
     module_id: str
     settings: dict[str, Any]
+    registry: Any = None  # the module registry, for jobs that look at other modules
 
 
 EventHandler = Callable[["Event", "AsyncSession"], Awaitable[None]]

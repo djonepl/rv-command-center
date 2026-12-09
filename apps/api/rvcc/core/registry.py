@@ -244,7 +244,7 @@ class Registry:
     def _start_jobs(self, manifest: ModuleManifest) -> None:
         if not self.jobs_active or not manifest.jobs:
             return
-        ctx = JobContext(module_id=manifest.id, settings=self.settings_for(manifest.id))
+        ctx = JobContext(module_id=manifest.id, settings=self.settings_for(manifest.id), registry=self)
         self._jobs[manifest.id] = [
             asyncio.create_task(_job_loop(job, ctx), name=f"job:{manifest.id}:{job.name}") for job in manifest.jobs
         ]
@@ -266,7 +266,8 @@ async def _job_loop(job, ctx: JobContext) -> None:
             raise
         except Exception:
             log.exception("job %s:%s failed", ctx.module_id, job.name)
-        await asyncio.sleep(job.interval_seconds)
+        interval = ctx.settings.get(job.interval_setting) if job.interval_setting else None
+        await asyncio.sleep(max(1.0, float(interval or job.interval_seconds)))
 
 
 def _jsonable(value: Any) -> Any:

@@ -79,7 +79,7 @@ async def test_state_survives_restart(admin):
     from rvcc.main import create_app
     from tests.conftest import all_manifests
 
-    await admin.post("/api/modules/control_center/disable")
+    await admin.post("/api/modules/control_center/disable?cascade=true")
     fresh = create_app(all_manifests(), run_background=False)
     async with fresh.router.lifespan_context(fresh):
         assert not fresh.state.registry.is_enabled("control_center")
@@ -87,6 +87,6 @@ async def test_state_survives_restart(admin):
 
 
 async def test_module_changes_are_audited(admin):
-    await admin.post("/api/modules/control_center/disable")
+    await admin.post("/api/modules/control_center/disable?cascade=true")
     audit = (await admin.get("/api/audit")).json()
     assert any(a["action"] == "module.disabled" and a["target"] == "control_center" for a in audit)

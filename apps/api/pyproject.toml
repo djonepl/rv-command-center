@@ -1,6 +1,6 @@
 [project]
 name = "rvcc"
-version = "0.2.1"
+version = "0.3.0"
 description = "RV Command Center API"
 requires-python = ">=3.12"
 dependencies = [
@@ -12,6 +12,7 @@ dependencies = [
   "pydantic>=2.7",
   "pydantic-settings>=2.3",
   "argon2-cffi>=23.1",
+  "tzdata>=2024.1",  # IANA time zones for reservations (slim images have none)
 ]
 
 [project.optional-dependencies]

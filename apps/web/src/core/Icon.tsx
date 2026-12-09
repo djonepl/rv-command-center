@@ -5,6 +5,7 @@ const paths: Record<string, string> = {
   users: "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm-7 9a7 7 0 0 1 14 0zm15-9a3 3 0 1 0 0-6m2 15h3a6 6 0 0 0-4-5.6",
   account: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm-8 8a8 8 0 0 1 16 0z",
   audit: "M6 3h9l4 4v14H6zm9 0v4h4M9 12h7M9 16h7",
+  calendar: "M4 6h16v14H4zm0 4h16M8 3v4m8-4v4",
   square: "M5 5h14v14H5z",
 };
 

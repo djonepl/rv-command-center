@@ -4,6 +4,25 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-09
+
+Phase 3: Control Center with simulated data, designed for a wall-mounted tablet.
+
+### Added
+- A telemetry store with an explicit data state on every reading (live, demo, stale, offline, not set up), 7 days of history, and live push to every screen. A missing value is never shown as zero.
+- Configurable equipment: tanks, batteries, power flows, voltages, temperatures, humidity, leak and door sensors, and status text. Nothing about the RV is hardcoded. Admins manage it under Control Center > Equipment, with optional alert thresholds in °F or °C, and a one-click demo set.
+- New modules, each of which can be turned off without losing data: **Power**, **RV sensors**, **Location**, **Weather**, **Network / internet**, **Alerts** and **Reservations**. Power, sensors, location, weather and network use simulators for now.
+- Dashboard cards: alerts, checklist progress, power, tanks, climate and sensors, location, weather with a 3-day forecast, internet with failover, and the current or next stay. Each person can hide and reorder cards.
+- Alerts raised and cleared automatically from equipment thresholds and weather warnings, with **Seen** acknowledgement and a history page.
+- Stays: campground reservations with nights, check-in and check-out countdowns in the campground's own time zone (correct across daylight saving changes), site, hookups, confirmation and notes.
+- The wall display (`/kiosk`): full screen, always dark, large clock, night dimming, screen wake lock, and automatic return from other pages when the device is marked as the wall display.
+- [docs/CONTROL-CENTER.md](docs/CONTROL-CENTER.md), including a Fully Kiosk Browser setup guide.
+
+### Changed
+- Sessions now slide: each use extends them, so the wall tablet stays signed in.
+- Module settings show choices as drop-downs, and optional number fields can be left empty.
+- Module polling intervals can be changed in each module's settings.
+
 ## [0.2.1] - 2026-12-09
 
 ### Fixed
