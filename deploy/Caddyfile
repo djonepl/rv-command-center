@@ -1,0 +1,21 @@
+# Serves the web app and proxies the API. HTTPS uses Caddy's own local certificate
+# authority (no internet needed). See docs/DEPLOYMENT.md for trusting it on devices.
+{
+	admin off
+}
+
+{$RVCC_SITE_ADDRESS:rv.home.arpa} {
+	tls internal
+	encode gzip
+
+	handle /api/* {
+		reverse_proxy api:8000
+	}
+
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		header /sw.js Cache-Control "no-cache"
+		file_server
+	}
+}

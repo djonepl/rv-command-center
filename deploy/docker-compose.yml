@@ -1,0 +1,62 @@
+name: rvcc
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: rvcc
+      POSTGRES_USER: rvcc
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/.env}
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rvcc -d rvcc"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build: ../apps/api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      RVCC_DATABASE_URL: postgresql+asyncpg://rvcc:${POSTGRES_PASSWORD}@db:5432/rvcc
+      RVCC_COOKIE_SECURE: ${RVCC_COOKIE_SECURE:-true}
+      RVCC_DEMO_MODE: ${RVCC_DEMO_MODE:-true}
+      RVCC_LOG_LEVEL: ${RVCC_LOG_LEVEL:-INFO}
+      TZ: ${TZ:-UTC}
+
+  proxy:
+    build: ../apps/web
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    environment:
+      RVCC_SITE_ADDRESS: ${RVCC_SITE_ADDRESS:-rv.home.arpa}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+  # Optional MQTT broker for later integrations: docker compose --profile mqtt up -d
+  mqtt:
+    image: eclipse-mosquitto:2
+    profiles: ["mqtt"]
+    restart: unless-stopped
+    ports:
+      - "1883:1883"
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - mqtt_data:/mosquitto/data
+
+volumes:
+  db_data:
+  caddy_data:
+  caddy_config:
+  mqtt_data:
