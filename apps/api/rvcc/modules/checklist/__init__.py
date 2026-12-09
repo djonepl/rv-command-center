@@ -12,10 +12,10 @@ from .routes import router
 manifest = ModuleManifest(
     id="checklist",
     name="Checklist",
-    version="0.2.0",
+    version="0.3.0",
     description="Setup and breakdown procedures, family task assignments, travel stages and history.",
     is_app=True,
     nav=[NavEntry(id="checklist.today", label="Checklist", path="/checklist", icon="checklist")],
-    cards=[CardSpec(id="checklist.progress", title="Checklist progress", default_order=90)],
+    cards=[CardSpec(id="checklist.progress", title="Checklist", default_order=8)],
     router=router,
 )

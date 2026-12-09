@@ -7,7 +7,7 @@ A self-hosted, local-first platform for running an RV. It has two applications t
 
 Everything runs on one Linux machine in the RV and works without internet. Each feature is a module that an admin can turn on or off at runtime, and turning a module off keeps its data.
 
-> **Status:** Phase 1 (foundation) and Phase 2 (Checklist) are done. Control Center cards with simulated data are next (Phase 3). See [CHANGELOG.md](CHANGELOG.md).
+> **Status:** Phases 1 to 3 are done: the foundation, the Checklist, and the Control Center with simulated data and a wall-tablet display. Real read-only integrations (GPS, weather service, router, Victron, Home Assistant) are next (Phase 4). See [CHANGELOG.md](CHANGELOG.md).
 
 ## Quick start (on the RV server)
 
@@ -37,6 +37,7 @@ Open `http://<server-ip>:8088`. The first visit asks you to create the admin acc
 ## Documentation
 
 - [docs/CHECKLIST.md](docs/CHECKLIST.md): how the Checklist works (for the family)
+- [docs/CONTROL-CENTER.md](docs/CONTROL-CENTER.md): setting up equipment, stays, alerts and the wall tablet
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the system fits together
 - [docs/MODULES.md](docs/MODULES.md): the module contract and how to add a module
 - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md): installing, updating, backups, HTTPS

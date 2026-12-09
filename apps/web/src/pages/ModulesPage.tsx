@@ -80,7 +80,7 @@ export function ModulesPage() {
 
 interface SettingsPayload {
   values: Record<string, unknown>;
-  schema: { properties: Record<string, { title?: string; type?: string; anyOf?: { type?: string; format?: string }[]; format?: string; description?: string }> } | null;
+  schema: { properties: Record<string, { title?: string; type?: string; anyOf?: { type?: string; format?: string }[]; format?: string; description?: string; enum?: string[] }> } | null;
   secret_fields: string[];
 }
 
@@ -124,13 +124,29 @@ function ModuleSettings({ module }: { module: ModuleInfo }) {
               <span>{spec.title ?? key}</span>
             </label>
           );
+        if (spec.enum)
+          return (
+            <label key={key} className="field">
+              <span>{spec.title ?? key}</span>
+              <select value={String(value ?? "")} onChange={(e) => setDraft({ ...draft, [key]: e.target.value })}>
+                {spec.enum.map((o) => <option key={o} value={o}>{o}</option>)}
+              </select>
+            </label>
+          );
+        const nullable = spec.anyOf?.some((t) => t.type === "null") ?? false;
+        const numeric = type === "integer" || type === "number";
         return (
           <label key={key} className="field">
             <span>{spec.title ?? key}{secret && " (secret)"}</span>
             <input
-              type={secret ? "password" : type === "integer" || type === "number" ? "number" : "text"}
+              type={secret ? "password" : numeric ? "number" : "text"}
+              step={type === "number" ? "any" : undefined}
               value={value == null ? "" : String(value)}
-              onChange={(e) => setDraft({ ...draft, [key]: type === "integer" || type === "number" ? Number(e.target.value) : e.target.value })}
+              onChange={(e) => {
+                const raw = e.target.value;
+                const v = raw === "" && nullable ? null : numeric ? Number(raw) : raw;
+                setDraft({ ...draft, [key]: v });
+              }}
             />
             {spec.description && <small className="muted">{spec.description}</small>}
           </label>

@@ -6,6 +6,7 @@ import { Icon } from "./Icon";
 import { useRealtime } from "./realtime";
 import { atLeast, type ModuleInfo, type User } from "./types";
 import { modulePages } from "../modules";
+import { Kiosk, useKioskReturn } from "../modules/control_center/Kiosk";
 import { ModulesPage } from "../pages/ModulesPage";
 import { UsersPage } from "../pages/UsersPage";
 import { AccountPage, AuditPage } from "../pages/AccountPages";
@@ -56,12 +57,16 @@ export function Shell({ user, theme, setTheme }: { user: User; theme: Theme; set
   const list = modules.data ?? [];
   const nav = navFor(user, list);
   const home = nav[0]?.path ?? "/settings/account";
+  useKioskReturn(location.pathname);
 
   const logout = async () => {
     await post("/api/auth/logout").catch(() => undefined);
     qc.clear();
     qc.invalidateQueries();
   };
+
+  const ccEnabled = list.find((m) => m.id === "control_center")?.enabled;
+  if (location.pathname.startsWith("/kiosk") && ccEnabled) return <Kiosk />;
 
   return (
     <div className="shell">

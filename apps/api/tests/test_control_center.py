@@ -218,3 +218,12 @@ async def test_layout_is_per_user(admin, make_client):
     await admin.post("/api/users", json={"username": "kid", "display_name": "Kid", "password": "kid-pass-12", "role": "member"})
     kid = await make_client("kid", "kid-pass-12")
     assert (await kid.get("/api/control-center/layout")).json()["hidden"] == []
+
+
+async def test_temperature_alerts_use_display_units(admin):
+    await admin.post("/api/control-center/equipment",
+                     json={"name": "Fridge", "kind": "temperature", "config": {"place": "Fridge", "warn_above": 5}})
+    await _set("fridge", 7.2, unit="°C")
+    await admin.post("/api/alerts/evaluate")
+    [a] = (await admin.get("/api/alerts")).json()
+    assert a["title"] == "Fridge: 45°F" and a["detail"] == "45°F is at or above 41°F"

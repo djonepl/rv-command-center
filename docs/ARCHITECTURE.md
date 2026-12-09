@@ -11,11 +11,11 @@ web container: Caddy (static web app, passes /api through)
    │
 FastAPI process ──────────────────────────────────────────────
    │  Shared core (always on)          Modules (switchable)
-   │   users, roles, sessions           control_center (app 1)
+   │   users, roles, sessions           control_center (app 1: telemetry, equipment, layouts)
    │   module registry + settings       checklist      (app 2)
-   │   audit log                        later: location, weather,
-   │   event bus + outbox                reservations, network,
-   │   WebSocket hub                     power, rv_sensors …
+   │   audit log                        power, rv_sensors, location, weather,
+   │   event bus + outbox               network, alerts (need control_center)
+   │   WebSocket hub                    reservations (stands alone)
    │
 PostgreSQL (each module owns its tables, prefixed with its id)
 ```
@@ -37,6 +37,28 @@ Tables are prefixed `checklist_`. Templates keep an editable JSON draft, and pub
 
 Events published: `checklist.cycle.started`, `checklist.task.updated`, `checklist.task.completed`, `checklist.stage.completed`, `checklist.cycle.completed`, `checklist.cycle.cancelled`, `checklist.template.updated`, `checklist.template.published`, `travel.cycle.completed`.
 
+## Control Center modules
+
+`control_center` owns the **telemetry store** and the **equipment list**. Provider modules depend on it and use its Python API (`telemetry.write`, `telemetry.latest`, `providers.polling_job`, `equipment_for`) instead of reaching into its tables directly.
+
+| Module | Provides | Phase 3 provider |
+| --- | --- | --- |
+| `power` | Batteries, solar, shore, loads, voltage, inverter state | Simulated |
+| `rv_sensors` | Tanks, temperatures, humidity, leak and door sensors | Simulated |
+| `location` | Position, place name, time zone | Simulated or manual |
+| `weather` | Conditions, wind, 3-day forecast, weather alerts | Simulated |
+| `network` | Active WAN, failover, latency, loss, speed, usage | Simulated |
+| `alerts` | Raises and clears alerts from equipment thresholds and weather | Built in |
+| `reservations` | Campground stays, nights and countdowns | Entered by hand |
+
+**Telemetry contract.** Every reading has `entity_id`, `value`, `unit`, `observed_at`, `received_at`, `quality`, `source` and `freshness_seconds`. The latest value per entity is kept in `cc_readings`, and numeric values keep 7 days of history in `cc_reading_history`. Canonical units are °C, %, W and V; screens convert to the household's display units.
+
+**Equipment is data.** Tanks, batteries and sensors are rows in `cc_equipment`, managed under Control Center > Equipment. Nothing about a particular RV is in the code. Each row's `source_key` will tell a real adapter where to read it (Phase 4).
+
+**Live updates.** Providers write readings, then broadcast a `telemetry.updated` event straight to browsers (telemetry is high volume and replaceable, so it skips the outbox). Alerts and reservations use the durable outbox (`alert.raised`, `alert.cleared`, `alert.acknowledged`, `reservation.updated`). Screens also poll once a minute as a safety net.
+
+**Wall display.** `/kiosk` is a full-screen, always-dark dashboard with a large clock. It dims during the night window, keeps the screen awake where the browser allows it, and reloads itself after a server update. A device marked as the wall display returns to `/kiosk` after a period with no touches. Sessions slide (each use extends them), so the tablet stays signed in.
+
 ## Rules modules follow
 
 - A module reads and writes only its own tables. It talks to other modules through typed events (for example `checklist.task.completed`) or their versioned API, never through their tables.
@@ -46,7 +68,7 @@ Events published: `checklist.cycle.started`, `checklist.task.updated`, `checklis
 
 ## Data states
 
-The Control Center (Phase 3) labels every reading as **live**, **stale**, **offline**, **demo** or **unconfigured**, and shows when it was last updated. A missing value is never shown as zero or as safe.
+The Control Center labels every reading as **live**, **demo** (simulated), **stale** (older than its freshness limit, shown with its age), **offline** (bad reading) or **not set up** (nothing provides it, or its module is off). A missing value is never shown as zero or as safe, and alerts are never raised from stale or missing values.
 
 ## Offline behaviour
 

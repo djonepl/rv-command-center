@@ -44,11 +44,15 @@ class Condition:
     entity_id: str | None
 
 
-def _fmt(v: float, unit: str | None) -> str:
-    return f"{v:g}{'' if unit in (None, '%', '°C') else ' '}{unit or ''}"
+def _fmt(v: float, unit: str | None, imperial: bool = False) -> str:
+    if unit == "°C" and imperial:
+        v, unit = v * 9 / 5 + 32, "°F"
+    if unit in ("°C", "°F"):
+        v = round(v)
+    return f"{v:g}{'' if unit in (None, '%', '°C', '°F') else ' '}{unit or ''}"
 
 
-def equipment_conditions(e: Equipment, v: telemetry.ReadingView) -> list[Condition]:
+def equipment_conditions(e: Equipment, v: telemetry.ReadingView, imperial: bool = False) -> list[Condition]:
     """Pure: the alert conditions one reading currently meets."""
     if v.status not in ("live", "demo"):
         return []  # never alert on a stale or missing value; the card shows that state instead
@@ -71,8 +75,9 @@ def equipment_conditions(e: Equipment, v: telemetry.ReadingView) -> list[Conditi
     for sev, field, hit, words in checks:  # the most severe match wins
         t = cfg.get(field)
         if isinstance(t, (int, float)) and hit(t):
-            detail = f"{_fmt(value, v.unit)} is {words} {_fmt(t, v.unit)}"
-            return [Condition(f"equipment:{e.id}", sev, f"{e.name}: {_fmt(value, v.unit)}", detail, e.module, e.id)]
+            shown = _fmt(value, v.unit, imperial)
+            detail = f"{shown} is {words} {_fmt(t, v.unit, imperial)}"
+            return [Condition(f"equipment:{e.id}", sev, f"{e.name}: {shown}", detail, e.module, e.id)]
     return []
 
 
@@ -94,8 +99,9 @@ async def evaluate(session: AsyncSession, registry, settings: AlertSettings) -> 
     rows = await telemetry.latest(session, ids)
     at = telemetry.now()
     found: dict[str, Condition] = {}
+    imperial = registry is not None and registry.settings_for("control_center").get("units", "imperial") == "imperial"
     for e in equipment:
-        for c in equipment_conditions(e, telemetry.view(e.id, rows.get(e.id), at)):
+        for c in equipment_conditions(e, telemetry.view(e.id, rows.get(e.id), at), imperial):
             found[c.key] = c
     if settings.weather_alerts and (registry is None or registry.is_enabled("weather")):
         for c in weather_conditions(telemetry.view("weather.current", rows.get("weather.current"), at)):
