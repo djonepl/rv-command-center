@@ -4,6 +4,12 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-09
+
+### Fixed
+- **Sign out** now returns to the sign-in screen. Before, the session ended on the server but the screen kept showing the old user until a reload.
+- Phones and tablets in portrait mode now have a **Sign out** button too (under Account), since the sidebar is hidden there.
+
 ## [0.3.0] - 2026-12-09
 
 Phase 3: Control Center with simulated data, designed for a wall-mounted tablet.
