@@ -20,7 +20,7 @@ cp deploy/env.example deploy/.env      # then set POSTGRES_PASSWORD
 make up
 ```
 
-Open `http://<server-ip>:8088`. The first visit asks you to create the admin account. [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) covers the Portainer steps, a Pi-hole hostname, HTTPS through Nginx Proxy Manager, and backups.
+Open `http://<server-ip>:8088`. The first visit asks you to create the admin account. [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) covers the Portainer steps, a local hostname (AdGuard Home or Pi-hole), HTTPS through Nginx Proxy Manager, and backups.
 
 ## Common commands
 
