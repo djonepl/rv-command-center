@@ -49,3 +49,23 @@ async def test_cookie_secure_follows_https(app):
     async with httpx.AsyncClient(transport=transport, base_url="http://rv.example") as c:
         r = await c.post("/api/auth/login", json={"username": "admin", "password": "admin-pass-1"})
         assert "secure" not in r.headers["set-cookie"].lower()
+
+
+async def test_sessions_slide_so_kiosks_stay_signed_in(admin):
+    """Using a session extends it, so a wall tablet is never logged out while it is in use."""
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import select, update
+
+    from rvcc.core.models import UserSession
+    from rvcc.db import db
+
+    old = datetime.now(UTC) + timedelta(days=1)
+    async with db.session() as s:
+        await s.execute(update(UserSession).values(expires_at=old, last_seen_at=datetime.now(UTC) - timedelta(hours=1)))
+        await s.commit()
+    r = await admin.get("/api/auth/me")
+    assert r.status_code == 200 and "rvcc_session" in r.headers.get("set-cookie", "")
+    async with db.session() as s:
+        expires = (await s.execute(select(UserSession.expires_at))).scalar_one()
+    assert expires > old + timedelta(days=20)

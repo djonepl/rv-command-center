@@ -6,20 +6,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from rvcc.config import get_settings
 from rvcc.core import audit
-from rvcc.core.deps import any_users, current_user
+from rvcc.core.deps import any_users, current_user, set_session_cookie
 from rvcc.core.models import Role, User, UserSession
 from rvcc.core.schemas import LoginIn, PasswordChangeIn, SetupIn, UserOut
 from rvcc.core.security import SESSION_COOKIE, hash_password, hash_token, new_session_token, verify_password
 from rvcc.db import get_db
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
-
-
-def cookie_secure(request: Request) -> bool:
-    setting = get_settings().cookie_secure
-    if setting == "auto":
-        return request.url.scheme == "https"
-    return bool(setting)
 
 
 async def _start_session(db: AsyncSession, user: User, request: Request, response: Response) -> None:
@@ -34,15 +27,7 @@ async def _start_session(db: AsyncSession, user: User, request: Request, respons
             user_agent=(request.headers.get("user-agent") or "")[:300],
         )
     )
-    response.set_cookie(
-        SESSION_COOKIE,
-        token,
-        max_age=settings.session_ttl_days * 86400,
-        httponly=True,
-        samesite="lax",
-        secure=cookie_secure(request),
-        path="/",
-    )
+    set_session_cookie(response, request, token)
 
 
 @router.get("/setup-status")

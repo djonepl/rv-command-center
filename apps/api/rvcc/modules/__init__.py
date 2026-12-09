@@ -4,7 +4,14 @@ from rvcc.core.contract import ModuleManifest
 
 
 def builtin_manifests() -> list[ModuleManifest]:
+    from rvcc.modules.alerts import manifest as alerts
     from rvcc.modules.checklist import manifest as checklist
     from rvcc.modules.control_center import manifest as control_center
+    from rvcc.modules.location import manifest as location
+    from rvcc.modules.network import manifest as network
+    from rvcc.modules.power import manifest as power
+    from rvcc.modules.reservations import manifest as reservations
+    from rvcc.modules.rv_sensors import manifest as rv_sensors
+    from rvcc.modules.weather import manifest as weather
 
-    return [control_center, checklist]
+    return [control_center, checklist, power, rv_sensors, location, weather, network, reservations, alerts]
