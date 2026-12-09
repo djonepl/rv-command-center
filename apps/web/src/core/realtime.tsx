@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 export type Connection = "connecting" | "online" | "offline";
@@ -76,10 +76,12 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     };
   }, [queryClient]);
 
-  const subscribe = (listener: Listener) => {
+  const subscribe = useCallback((listener: Listener) => {
     listeners.current.add(listener);
-    return () => listeners.current.delete(listener);
-  };
+    return () => {
+      listeners.current.delete(listener);
+    };
+  }, []);
 
   return <RealtimeContext.Provider value={{ connection, lastContact, subscribe }}>{children}</RealtimeContext.Provider>;
 }

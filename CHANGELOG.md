@@ -4,6 +4,24 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-09
+
+Phase 2: Checklist MVP.
+
+### Added
+- Checklist templates with stages, parallel groups (for example Interior and Exterior) and tasks. Each task has instructions, a group, an assignment (a role or a person), required and safety-critical flags, a completion policy and "must wait for" dependencies.
+- A template editor: reorder, add and remove stages and tasks, save drafts with live validation (circular or invalid dependencies, empty stages, safety rules), publish numbered immutable versions with notes, copy an old version back into the draft, duplicate, archive, and set a default.
+- Travel cycles that pin a template version. Only one cycle runs at a time, and editing a template never changes a running or past cycle.
+- Task states (not started, in progress, done, skipped, blocked), with reasons for skip and block, and a record of who and when.
+- Safety-critical tasks that only an adult can confirm and a sensor never can.
+- Reopening a task resets the tasks that depended on it, and the reset is logged.
+- Stage completion once all required tasks are done, then an explicit **Finish and archive** that returns the checklist to camped. Admins can cancel a cycle with a reason.
+- A Today screen with the current stage, next stage, progress, blockers, a filter by person or group, and large touch checkboxes.
+- Live sync across devices, and a "first change wins" conflict check with an automatic reload.
+- History of finished and cancelled cycles, with durations, a per-task record, a timeline, and CSV or JSON export.
+- Four editable example templates (full hookup, overnight, boondocking, storage). They are clearly labelled as examples and are not approved procedures.
+- `docs/CHECKLIST.md` user guide and ADR 0002.
+
 ## [0.1.0] - 2026-12-09
 
 Phase 1: shared foundation.

@@ -19,7 +19,7 @@ make test-api           # pytest against the rvcc_test database (it is wiped eac
 make test-web           # TypeScript check + Vitest
 ```
 
-The backend tests cover login and first-run setup, roles, optimistic version checks, module enable/disable with dependencies and cascade, settings that survive a disable, redaction of secrets, the audit trail, event delivery and retry, and registry state that survives a restart.
+The backend tests cover login and first-run setup, roles, optimistic version checks, module enable/disable with dependencies and cascade, settings that survive a disable, redaction of secrets, the audit trail, event delivery and retry, registry state that survives a restart, and the checklist rules: template validation, version pinning, dependencies, safety-critical roles, skip and block reasons, reopen invalidation, stage completion, finish and cancel, simultaneous edits and simultaneous starts, restart persistence, and data kept when the module is disabled.
 
 ## Migrations
 

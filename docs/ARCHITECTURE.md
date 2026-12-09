@@ -31,6 +31,12 @@ PostgreSQL (each module owns its tables, prefixed with its id)
 | Events | `core/events.py` | `emit()` writes to `core_outbox` in the caller's transaction. A dispatcher then delivers each event to handlers of enabled modules and to every connected browser. |
 | Realtime | `core/realtime.py`, `/api/ws` | One WebSocket per browser. The web app refreshes its cached data when it receives an event, and refreshes everything after a reconnect. |
 
+## Checklist module
+
+Tables are prefixed `checklist_`. Templates keep an editable JSON draft, and publishing creates an immutable version. A travel cycle pins one version and copies its stages and tasks into instance rows, and every change is appended to an event log. Each change locks the cycle row and checks the task version, and a partial unique index allows only one active cycle. See [CHECKLIST.md](CHECKLIST.md) for the rules and [decisions/0002-checklist-data-model.md](decisions/0002-checklist-data-model.md) for the reasoning.
+
+Events published: `checklist.cycle.started`, `checklist.task.updated`, `checklist.task.completed`, `checklist.stage.completed`, `checklist.cycle.completed`, `checklist.cycle.cancelled`, `checklist.template.updated`, `checklist.template.published`, `travel.cycle.completed`.
+
 ## Rules modules follow
 
 - A module reads and writes only its own tables. It talks to other modules through typed events (for example `checklist.task.completed`) or their versioned API, never through their tables.
