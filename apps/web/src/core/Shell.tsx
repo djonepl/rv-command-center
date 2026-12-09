@@ -1,6 +1,5 @@
 import { NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
-import { useQueryClient } from "@tanstack/react-query";
-import { post } from "./api";
+import { useLogout } from "./useLogout";
 import { useModules, useSystemInfo } from "./hooks";
 import { Icon } from "./Icon";
 import { useRealtime } from "./realtime";
@@ -52,18 +51,13 @@ export function Shell({ user, theme, setTheme }: { user: User; theme: Theme; set
   const modules = useModules();
   const info = useSystemInfo();
   const { connection } = useRealtime();
-  const qc = useQueryClient();
   const location = useLocation();
   const list = modules.data ?? [];
   const nav = navFor(user, list);
   const home = nav[0]?.path ?? "/settings/account";
   useKioskReturn(location.pathname);
 
-  const logout = async () => {
-    await post("/api/auth/logout").catch(() => undefined);
-    qc.clear();
-    qc.invalidateQueries();
-  };
+  const logout = useLogout();
 
   const ccEnabled = list.find((m) => m.id === "control_center")?.enabled;
   if (location.pathname.startsWith("/kiosk") && ccEnabled) return <Kiosk />;

@@ -16,6 +16,12 @@ Phase 4: real, read-only integrations for this RV's network.
 - Alerts for internet failover, no internet, Starlink dish alerts and offline Wi-Fi access points.
 - Each real integration has **Test connection**, and shows "Not set up yet" as its health until its address and password or key are entered.
 
+## [0.3.1] - 2026-12-09
+
+### Fixed
+- **Sign out** now returns to the sign-in screen. Before, the session ended on the server but the screen kept showing the old user until a reload.
+- Phones and tablets in portrait mode now have a **Sign out** button too (under Account), since the sidebar is hidden there.
+
 ## [0.3.0] - 2026-12-09
 
 Phase 3: Control Center with simulated data, designed for a wall-mounted tablet.
