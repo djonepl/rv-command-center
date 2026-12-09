@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api, errorMessage, post } from "../core/api";
 import { useMe, useSystemInfo } from "../core/hooks";
 import { appVersion } from "../core/updates";
+import { useLogout } from "../core/useLogout";
 import { isWallDisplay, setWallDisplay } from "../modules/control_center/Kiosk";
 import type { Theme } from "../core/theme";
 
@@ -13,6 +14,7 @@ export function AccountPage({ theme, setTheme }: { theme: Theme; setTheme: (t: T
   const [next, setNext] = useState("");
   const [message, setMessage] = useState<string | null>(null);
   const [wall, setWall] = useState(isWallDisplay);
+  const logout = useLogout();
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     try {
@@ -47,6 +49,7 @@ export function AccountPage({ theme, setTheme }: { theme: Theme; setTheme: (t: T
           <p className="muted small">
             Server {info.data?.version ?? "…"} · App {appVersion}
           </p>
+          <button onClick={logout}>Sign out</button>
         </div>
         <form className="tile settings" onSubmit={submit}>
           <h3>CHANGE PASSWORD</h3>

@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../core/api";
 import { useRealtime } from "../../core/realtime";
 import type {
-  Alert, CCSettings, EquipmentWithReading, Layout, LocationNow, NetworkNow, Stay, WeatherNow,
+  Alert, CCSettings, EquipmentWithReading, Layout, LocationNow, NetworkNow, StarlinkNow, Stay, UnifiNow, WeatherNow,
 } from "./types";
 
 // Every Control Center query lives under ["cc", ...] so live events can refresh them together.
@@ -34,6 +34,12 @@ export const useWeather = (enabled = true) =>
 
 export const useNetwork = (enabled = true) =>
   useQuery<NetworkNow>({ queryKey: ["cc", "network"], queryFn: () => api("/api/network/current"), refetchInterval: POLL, enabled });
+
+export const useStarlink = (enabled = true) =>
+  useQuery<StarlinkNow>({ queryKey: ["cc", "starlink"], queryFn: () => api("/api/starlink/current"), refetchInterval: POLL, enabled });
+
+export const useUnifi = (enabled = true) =>
+  useQuery<UnifiNow>({ queryKey: ["cc", "unifi"], queryFn: () => api("/api/unifi/current"), refetchInterval: POLL, enabled });
 
 export const useAlerts = (enabled = true, includeCleared = false) =>
   useQuery<Alert[]>({
@@ -67,6 +73,8 @@ const TELEMETRY_KEYS: Record<string, string[][]> = {
   location: [["cc", "location"]],
   weather: [["cc", "weather"]],
   network: [["cc", "network"]],
+  starlink: [["cc", "starlink"], ["cc", "network"]],
+  unifi: [["cc", "unifi"]],
 };
 
 /** Refreshes Control Center data when the server pushes changes. Telemetry is throttled to 1/s per module. */

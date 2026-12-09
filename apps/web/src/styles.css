@@ -176,3 +176,7 @@ html.kiosk-mode, html.kiosk-mode body { overflow: hidden; }
 @media (orientation: landscape) and (min-width: 1000px) { .kiosk-grid { columns: 4; } }
 .kiosk .cc-stats strong.cc-big, .cc-stats strong.cc-big { font-size: 34px; }
 .kiosk .cc-stats strong.cc-big { font-size: 44px; }
+.signal-bars { display: inline-flex; gap: 2px; align-items: flex-end; height: 17px; vertical-align: middle; }
+.signal-bars i { width: 4px; background: var(--border); border-radius: 1px; }
+.signal-bars i.on { background: var(--accent-2); }
+.diag { max-height: 420px; overflow: auto; font-size: 12px; background: var(--panel-2); border-radius: 8px; padding: 12px; white-space: pre-wrap; word-break: break-all; }

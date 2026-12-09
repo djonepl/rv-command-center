@@ -4,6 +4,24 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-09
+
+Phase 4: real, read-only integrations for this RV's network.
+
+### Added
+- **Starlink** module: dish state, latency, speed, obstructions, firmware and dish alerts from the dish's local API. It can also provide the RV's GPS position.
+- **Network** module reads a **GL.iNet firmware 4.x router** (GL-X3000): which connection is in use, failover to cellular, carrier, network type and signal. Starlink's latency and speed are filled in for the Starlink line. Admins can view the router's raw answers, with SIM, phone and MAC details hidden.
+- **Wi-Fi (UniFi)** module: access points online and clients per access point, from a UniFi controller with an API key (works with an off-site controller).
+- Location from **Starlink GPS** (with moving/parked detection), or from a phone with **Use this phone's location** (HTTPS only).
+- Alerts for internet failover, no internet, Starlink dish alerts and offline Wi-Fi access points.
+- Each real integration has **Test connection**, and shows "Not set up yet" as its health until its address and password or key are entered.
+
+## [0.3.1] - 2026-12-09
+
+### Fixed
+- **Sign out** now returns to the sign-in screen. Before, the session ended on the server but the screen kept showing the old user until a reload.
+- Phones and tablets in portrait mode now have a **Sign out** button too (under Account), since the sidebar is hidden there.
+
 ## [0.3.0] - 2026-12-09
 
 Phase 3: Control Center with simulated data, designed for a wall-mounted tablet.

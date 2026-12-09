@@ -1,6 +1,6 @@
 [project]
 name = "rvcc"
-version = "0.3.0"
+version = "0.4.0"
 description = "RV Command Center API"
 requires-python = ">=3.12"
 dependencies = [
@@ -13,10 +13,15 @@ dependencies = [
   "pydantic-settings>=2.3",
   "argon2-cffi>=23.1",
   "tzdata>=2024.1",  # IANA time zones for reservations (slim images have none)
+  "httpx>=0.27",  # router and controller APIs
+  "libpass>=1.9",  # crypt() for the GL.iNet login challenge (maintained passlib)
+  "starlink-grpc-core>=1.3",  # Starlink dish local API
+  "yagrc>=1.1.3",
+  "grpcio>=1.60",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "pytest-asyncio>=0.23", "httpx>=0.27"]
+dev = ["pytest>=8", "pytest-asyncio>=0.23"]
 
 [build-system]
 requires = ["setuptools>=69"]

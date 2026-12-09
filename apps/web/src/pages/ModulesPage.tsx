@@ -84,11 +84,22 @@ interface SettingsPayload {
   secret_fields: string[];
 }
 
+/** Modules with a read-only "raw device data" endpoint, for fine-tuning real integrations. */
+const DIAGNOSTICS: Record<string, string> = { network: "/api/network/diagnostics" };
+
 function ModuleSettings({ module }: { module: ModuleInfo }) {
   const qc = useQueryClient();
   const settings = useQuery<SettingsPayload>({ queryKey: ["module-settings", module.id], queryFn: () => api(`/api/modules/${module.id}/settings`) });
   const [draft, setDraft] = useState<Record<string, unknown>>({});
   const [message, setMessage] = useState<string | null>(null);
+  const [diag, setDiag] = useState<string | null>(null);
+  const loadDiag = async () => {
+    try {
+      setDiag(JSON.stringify(await api(DIAGNOSTICS[module.id]), null, 2));
+    } catch (err) {
+      setMessage(errorMessage(err));
+    }
+  };
 
   const save = useMutation({
     mutationFn: () => put<SettingsPayload>(`/api/modules/${module.id}/settings`, draft),
@@ -153,8 +164,16 @@ function ModuleSettings({ module }: { module: ModuleInfo }) {
         );
       })}
       {message && <p className="small">{message}</p>}
+      {diag && (
+        <div>
+          <p className="muted small">Raw answers from the device, with SIM, phone and MAC details hidden. Copy this if an integration shows wrong values.</p>
+          <pre className="diag">{diag}</pre>
+          <button type="button" onClick={() => navigator.clipboard?.writeText(diag)}>Copy</button>
+        </div>
+      )}
       <div className="row">
         {module.can_test_connection && <button type="button" onClick={() => test.mutate()}>Test connection</button>}
+        {DIAGNOSTICS[module.id] && <button type="button" onClick={() => loadDiag()}>Show raw device data</button>}
         <button className="primary" disabled={Object.keys(draft).length === 0 || save.isPending}>Save settings</button>
       </div>
     </form>
