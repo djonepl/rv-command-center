@@ -55,30 +55,57 @@ make ps
 
 **Updating:** `git pull && make backup && make up`.
 
-## Hostname and HTTPS with Pi-hole and Nginx Proxy Manager
+## Hostnames and HTTPS with Pi-hole and Nginx Proxy Manager
 
-1. **Pi-hole local DNS.** Go to Local DNS > DNS Records and add `rv.home.arpa` pointing at the server's LAN IP. `home.arpa` is reserved for home networks, so it never clashes with a real website. Make sure the RV router hands out Pi-hole as the DNS server.
+The suggested naming scheme gives each service on the RV LAN a `.home` name, all pointing at the Docker server. Nginx Proxy Manager then sends each name to the right service:
+
+| Name | Goes to |
+| --- | --- |
+| `control.home` | RV Command Center (`http://<server-ip>:8088`) |
+| `nas.home` | NAS web interface |
+| `pihole.home`, `npm.home`, `portainer.home` … | the other admin tools, if you want them |
+
+The hostname is not built into the app, so you can use any name. `.home` is not a public internet domain, so it only works through Pi-hole. If you would rather use the officially reserved private suffix, `.internal` (for example `control.internal`) works the same way.
+
+1. **Pi-hole: point every `.home` name at the server.** This is a one-time wildcard, so new names need no further DNS changes.
+   - Pi-hole v6: go to Settings > All settings > Miscellaneous, find `misc.dnsmasq_lines` and add the line below, then save.
+   - Pi-hole v5: put the same line in `/etc/dnsmasq.d/02-home.conf` inside the Pi-hole container, then restart it.
+
+   ```
+   address=/home/<server-ip>
+   ```
+
+   Make sure the RV router hands out Pi-hole as the only DNS server. On Android phones, also set Settings > Network > Private DNS to **Off**, otherwise the phone bypasses Pi-hole.
 2. **Nginx Proxy Manager proxy host.** Go to Hosts > Proxy Hosts > Add Proxy Host:
-   - **Domain names:** `rv.home.arpa`
+   - **Domain names:** `control.home`
    - **Scheme / Forward host / Port:** `http`, the server's LAN IP, `8088`
    - Turn on **Websockets Support**. Live updates need it.
    - Turn on **Block Common Exploits**.
-3. **Certificate.** Let's Encrypt cannot issue a certificate for `home.arpa`, which also suits offline use. Make your own long-lived local certificate on the server:
+
+   Repeat this for `nas.home` and any other names you want.
+3. **A local certificate authority.** Let's Encrypt cannot issue certificates for `.home`, which also suits offline use. Instead, create your own small certificate authority (CA) once. Every device trusts it once, and after that you can issue a certificate for any `.home` name. Run this on the server and keep `home-ca.key` private:
 
    ```bash
-   openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
-     -keyout rv.home.arpa.key -out rv.home.arpa.crt \
-     -subj "/CN=rv.home.arpa" -addext "subjectAltName=DNS:rv.home.arpa"
+   mkdir -p ~/home-ca && cd ~/home-ca
+   # The CA, valid for 10 years. Only do this once.
+   openssl req -x509 -newkey rsa:4096 -nodes -days 3650 -keyout home-ca.key -out home-ca.crt \
+     -subj "/CN=RV Home Local CA" -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign"
+
+   # A certificate for one name. Repeat with nas.home and so on.
+   NAME=control.home
+   openssl req -newkey rsa:2048 -nodes -keyout $NAME.key -out $NAME.csr -subj "/CN=$NAME"
+   printf "subjectAltName=DNS:$NAME\nextendedKeyUsage=serverAuth\n" > $NAME.ext
+   openssl x509 -req -in $NAME.csr -CA home-ca.crt -CAkey home-ca.key -CAcreateserial -days 825 -sha256 -extfile $NAME.ext -out $NAME.crt
    ```
 
-   In NPM, go to SSL Certificates > Add SSL Certificate > Custom and upload both files. Then, in the proxy host's **SSL** tab, choose that certificate and turn on **Force SSL**.
-4. **Trust the certificate on each device** by installing `rv.home.arpa.crt`:
+   In NPM, go to SSL Certificates > Add SSL Certificate > Custom and upload `control.home.crt` and `control.home.key`. Then, in the proxy host's **SSL** tab, choose that certificate and turn on **Force SSL**.
+4. **Trust the CA on each device** by installing `home-ca.crt` (not the per-name files):
    - **iPhone/iPad:** AirDrop or email the file, install the profile under Settings > General > VPN & Device Management, then turn it on under Settings > General > About > Certificate Trust Settings.
    - **Android:** Settings > Security > Encryption & credentials > Install a certificate > CA certificate.
    - **Windows:** double-click the file, choose Install Certificate > Local Machine > Trusted Root Certification Authorities.
    - **macOS:** open the file in Keychain Access, then set it to Always Trust.
 
-Open `https://rv.home.arpa`. The first visit shows **Create the admin account**. Add family members afterwards under **Users**. On phones and tablets, use **Add to Home Screen** to install the app.
+Open `https://control.home`. Type the `https://` the first time, because some browsers treat an unknown ending like `.home` as a search. The first visit shows **Create the admin account**. Add family members afterwards under **Users**. On phones and tablets, use **Add to Home Screen** to install the app.
 
 Plain `http://<server-ip>:8088` keeps working on the LAN for troubleshooting, but installing the app as a PWA needs HTTPS.
 
@@ -107,7 +134,7 @@ To add four placeholder users (password `demo-pass-1`), run `docker exec rvcc-ap
 
 ## Standalone HTTPS (no other reverse proxy)
 
-On a machine where nothing else uses ports 80/443, Caddy can serve HTTPS itself with its own local certificate authority. Set `RVCC_SITE_ADDRESS=rv.home.arpa` and start the stack with both compose files:
+On a machine where nothing else uses ports 80/443, Caddy can serve HTTPS itself with its own local certificate authority. Set `RVCC_SITE_ADDRESS=control.home` and start the stack with both compose files:
 
 ```bash
 docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.https.yml --env-file deploy/.env up -d --build
@@ -126,6 +153,7 @@ docker cp rvcc-web-1:/data/caddy/pki/authorities/local/root.crt ./rvcc-root.crt
 | "Server unreachable" | Is `rvcc-api-1` healthy in Portainer? Check its logs. Is the device on the RV network? |
 | Page loads but stays "Connecting…" or "Disconnected" | Turn on **Websockets Support** on the NPM proxy host. |
 | Signed out immediately after signing in | Leave `RVCC_COOKIE_SECURE` on `auto`. |
-| Certificate warning | Install the certificate on that device (step 4). |
+| Certificate warning | Install `home-ca.crt` on that device (step 4). |
+| `control.home` opens a web search | Type `https://control.home`, and check that the device uses Pi-hole for DNS. |
 | Port 8088 already used | Set `RVCC_HTTP_PORT` to another free port and update the NPM forward port. |
 | Forgot the only admin password | `docker exec -it rvcc-api-1 python -m rvcc.cli create-admin rescue` creates another admin. |

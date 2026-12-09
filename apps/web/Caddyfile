@@ -2,7 +2,7 @@
 #
 # Default: plain HTTP on the container's port 80, meant to sit behind an existing
 # reverse proxy (for example Nginx Proxy Manager) that handles HTTPS and the hostname.
-# Standalone HTTPS: set RVCC_SITE_ADDRESS to a hostname (e.g. rv.home.arpa) and use
+# Standalone HTTPS: set RVCC_SITE_ADDRESS to a hostname (e.g. control.home) and use
 # deploy/docker-compose.https.yml. See docs/DEPLOYMENT.md. Baked into the web image.
 {
 	admin off
