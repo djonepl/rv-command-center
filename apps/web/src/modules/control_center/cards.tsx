@@ -5,7 +5,7 @@ import { errorMessage, post } from "../../core/api";
 import { useMe } from "../../core/hooks";
 import { atLeast } from "../../core/types";
 import { DataBadge, worstStatus } from "./DataBadge";
-import { countdown, dateShort, speed, temp, timeIn, watts, type Units } from "./format";
+import { clockIn, compass, countdown, dateShort, elevation, speed, temp, timeIn, wallClock, watts, type Units } from "./format";
 import {
   useAlerts, useChecklistStatus, useLocationNow, useNetwork, usePower, useSensors, useStarlink, useStayStatus, useUnifi, useWeather,
 } from "./data";
@@ -166,20 +166,49 @@ export function ClimateCard({ units }: CardProps) {
 // ---- Location ------------------------------------------------------------------------
 const SOURCE_LABEL: Record<string, string> = { gpsd: "from the router GPS", starlink: "from Starlink GPS", phone: "set from a phone", manual: "entered by hand" };
 
+const MAP_NAME: Record<string, string> = { "www.google.com": "Google Maps", "maps.apple.com": "Apple Maps", "www.openstreetmap.org": "OpenStreetMap" };
+
+function mapName(url: string): string {
+  try {
+    return MAP_NAME[new URL(url).host] ?? "map";
+  } catch {
+    return "map";
+  }
+}
+
 export function LocationCard({ units, kiosk }: CardProps) {
   const q = useLocationNow();
   const d = q.data;
   const me = useMe().data;
   const has = d && (d.status === "live" || d.status === "demo" || d.status === "stale");
+  const a = d?.address;
+  // Under the name: the road, and the town/county when the name is a campground or the town itself.
+  const area = a ? [a.spot ? a.label : null, a.road, a.county].filter(Boolean).join(" · ") : "";
+  const clock = clockIn(d?.timezone);
   return (
     <Card title="Location" status={d?.status} observedAt={d?.observed_at}>
       {!has ? <Empty>No location yet.</Empty> : (
         <>
-          <div className="cc-mid">{d.place ?? (d.moving ? "On the road" : "Parked")}</div>
+          <div className="cc-mid">
+            {d.place ? `${d.place_near ? "Near " : ""}${d.place}` : (d.moving ? "On the road" : "Parked")}
+          </div>
+          {area && <p className="small">{area}</p>}
+          <div className="cc-stats">
+            <div><span className="muted small">{d.moving ? "Moving" : "Status"}</span><strong>{d.moving ? speed(d.speed_kph, units) : "Parked"}</strong></div>
+            {d.elevation_m !== undefined && d.elevation_m !== null && (
+              <div><span className="muted small">Elevation</span><strong>{elevation(d.elevation_m, units)}</strong></div>
+            )}
+            {clock && <div><span className="muted small">Local time</span><strong>{clock}</strong></div>}
+            {d.sunset && <div><span className="muted small">Sunrise / sunset</span><strong>{wallClock(d.sunrise)} / {wallClock(d.sunset)}</strong></div>}
+          </div>
           <p className="muted small">
-            {d.latitude?.toFixed(4)}, {d.longitude?.toFixed(4)} · {d.moving ? `Moving ${speed(d.speed_kph, units)}` : "Parked"}
+            {d.latitude?.toFixed(5)}, {d.longitude?.toFixed(5)}
+            {d.accuracy_m ? ` ±${Math.round(d.accuracy_m)} m` : ""}
             {d.source && SOURCE_LABEL[d.source] ? ` · ${SOURCE_LABEL[d.source]}` : ""}
           </p>
+          {d.maps_url && (
+            <p className="small"><a href={d.maps_url} target="_blank" rel="noopener noreferrer">Open in {mapName(d.maps_url)} ↗</a></p>
+          )}
         </>
       )}
       {!kiosk && me && atLeast(me.role, "adult") && <PhoneLocationButton />}
@@ -226,28 +255,46 @@ export function WeatherCard({ units }: CardProps) {
   const q = useWeather();
   const d = q.data;
   const ok = d && (d.status === "live" || d.status === "demo" || d.status === "stale");
+  const dir = compass(d?.wind_direction);
   return (
     <Card title={d?.place ? `Weather · ${d.place}` : "Weather"} status={d?.status} observedAt={d?.observed_at}>
       {!ok ? <Empty>No weather data.</Empty> : (
         <>
           <div className="row">
             <span className="cc-big">{temp(d.temperature_c, units)}</span>
-            <span className="grow">{d.condition}<br /><span className="muted small">Wind {speed(d.wind_kph, units)}, gusts {speed(d.gust_kph, units)}</span></span>
+            <span className="grow">
+              {d.condition}
+              {d.today && <span className="muted small"> · {temp(d.today.high_c, units)} / {temp(d.today.low_c, units)}</span>}
+              <br />
+              <span className="muted small">
+                Wind {dir ? `${dir} ` : ""}{speed(d.wind_kph, units)}, gusts {speed(d.gust_kph, units)}
+                {d.feels_like_c !== undefined && d.feels_like_c !== null && ` · feels like ${temp(d.feels_like_c, units)}`}
+                {d.humidity_pct !== undefined && ` · ${d.humidity_pct}% humidity`}
+              </span>
+            </span>
           </div>
           {(d.alerts ?? []).map((a) => (
-            <div key={a.id} className={`cc-alert sev-${a.severity}`}><strong>{a.event}</strong><br /><span className="small">{a.headline}</span></div>
+            <div key={a.id} className={`cc-alert sev-${a.severity}`}>
+              <strong>{a.event}</strong><br /><span className="small">{a.headline}</span>
+              {a.instruction && <><br /><span className="small muted">{a.instruction}</span></>}
+            </div>
           ))}
+          {d.alerts_ok === false && <p className="muted tiny">weather.gov alerts could not be checked just now; showing the last known.</p>}
           <div className="cc-forecast">
             {(d.forecast ?? []).map((f) => (
               <div key={f.date}>
                 <span className="muted small">{dateShort(f.date).split(",")[0]}</span>
                 <strong>{temp(f.high_c, units)}</strong>
                 <span className="muted small">{temp(f.low_c, units)}</span>
+                {f.condition && <span className="muted small">{f.condition}</span>}
                 {f.precip_pct > 0 && <span className="muted small">{f.precip_pct}% rain</span>}
               </div>
             ))}
           </div>
-          <p className="muted tiny">Supplemental only. Never rely on it as your sole weather warning.</p>
+          <p className="muted tiny">
+            {d.source === "open_meteo" ? "Weather by Open-Meteo.com. Alerts from weather.gov. " : ""}
+            Supplemental only. Never rely on it as your sole weather warning.
+          </p>
         </>
       )}
     </Card>

@@ -62,17 +62,39 @@ export interface LocationNow extends Envelope {
   speed_kph?: number;
   heading?: number | null;
   timezone?: string;
+  timezone_abbreviation?: string | null;
+  accuracy_m?: number | null;
+  place_near?: boolean;
+  address?: {
+    label: string | null; spot: string | null; road: string | null; locality: string | null; county: string | null;
+    state: string | null; state_code: string | null; postcode: string | null; country: string | null; country_code: string | null;
+  };
+  elevation_m?: number | null;
+  elevation_source?: "gps" | "terrain";
+  sunrise?: string | null;
+  sunset?: string | null;
+  maps_url?: string;
+}
+
+export interface ForecastDay {
+  date: string; high_c: number | null; low_c: number | null; condition: string | null; precip_pct: number; gust_kph?: number | null;
 }
 
 export interface WeatherNow extends Envelope {
   place?: string | null;
   temperature_c?: number;
+  feels_like_c?: number | null;
   humidity_pct?: number;
   condition?: string;
   wind_kph?: number;
   gust_kph?: number;
-  forecast?: { date: string; high_c: number; low_c: number; condition: string; precip_pct: number }[];
-  alerts?: { id: string; event: string; severity: string; headline: string }[];
+  wind_direction?: number | null;
+  sunrise?: string | null;
+  sunset?: string | null;
+  today?: ForecastDay | null;
+  forecast?: ForecastDay[];
+  alerts?: { id: string; event: string; severity: string; headline: string; instruction?: string | null; expires?: string | null }[];
+  alerts_ok?: boolean;
 }
 
 export interface Wan {

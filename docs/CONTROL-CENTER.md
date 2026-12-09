@@ -57,7 +57,15 @@ Under **Modules > Location**, choose the **Provider**:
 - **phone**: the position last sent with **Use this phone's location** on the Location card. Adults and admins see the button. Phones only share their position with HTTPS pages, so open the app at `https://control.home` for this.
 - **manual**: coordinates typed into the settings.
 
-Set the **Time zone** and an optional **Place name** there too.
+#### Place name, time zone and map link
+
+With internet, each new position is looked up once:
+
+- **Place name**: the town and state (for example *Buda, TX*), or a campground or park when the position is inside one, plus the road and county. From [OpenStreetMap Nominatim](https://nominatim.org/).
+- **Time zone, elevation, sunrise and sunset**: from [Open-Meteo](https://open-meteo.com/). The time zone follows the RV across zones; turn off **Set the time zone from the position** to always use the **Time zone** setting. Elevation comes from the GPS receiver when it reports one, otherwise from terrain data.
+- **Map link**: **Open in Google Maps** on the Location card. **Map link opens** can switch it to Apple Maps or OpenStreetMap.
+
+The answer is saved, and the next lookup only happens after the RV has moved **Look up again after moving** (1 km by default), at most once a minute. Offline, the card keeps the last place name while the RV is within about ten times that distance, shown as "Near …"; farther away it shows coordinates only, never a wrong town. A typed **Place name** always wins. Turn off **Look up place name, time zone and elevation online** to keep everything local. Only the coordinates are sent; the app identifies itself as "RV-Command-Center" with no personal details.
 
 Starlink no longer offers "Allow access on local network" in every app version, so its GPS may not be available.
 
@@ -83,6 +91,14 @@ The X3000's 5G modem has a GNSS receiver that uses the regular cellular antennas
 
 gpsd only serves the LAN side of the router. The guides this is based on are on the [GL.iNet forum](https://forum.gl-inet.com/t/howto-gl-x3000-gps-configuration-guide/30260).
 
+### Weather (module "Weather")
+
+Under **Modules > Weather**, set **Provider** to *open_meteo* and click **Test connection**. Weather comes from [Open-Meteo](https://open-meteo.com/) (free, no account or key) for the RV's current position from the Location module, refreshed every 10 minutes: temperature, feels-like, humidity, wind direction, gusts, today's high and low, and the next three days.
+
+- **US severe weather alerts** come from the National Weather Service ([weather.gov](https://www.weather.gov/documentation/services-web-api)) for the same position, and appear on the Weather card and as Control Center alerts (Extreme and Severe are critical, Moderate a warning). Outside the US there are none. If weather.gov can't be reached, the last known alerts stay instead of silently disappearing.
+- Without a position yet, it uses **Latitude/Longitude when there is no GPS position**.
+- Offline, the last forecast stays on the card with its age, and the module health shows why.
+
 ### Example: this RV's settings
 
 | Module | Setting | Value |
@@ -90,6 +106,8 @@ gpsd only serves the LAN side of the router. The guides this is based on are on 
 | Network / internet | Router address | `http://10.100.0.254` |
 | Network / internet | Interface names | `wan=Starlink, modem_0001_s1=AT&T, modem_0001_s2=T-Mobile, wwan=Wi-Fi repeater` (check the SIM slots under **Show raw device data**) |
 | Location | gpsd address | `10.100.0.254:2947` |
+| Location | Map link opens | `google` |
+| Weather | Provider | `open_meteo` |
 | Wi-Fi (UniFi) | Controller address | `https://control.ctswifi.com:8443` |
 | Starlink | Dish address | `192.168.100.1:9200` (default) |
 
