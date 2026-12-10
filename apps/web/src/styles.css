@@ -180,3 +180,29 @@ html.kiosk-mode, html.kiosk-mode body { overflow: hidden; }
 .signal-bars i { width: 4px; background: var(--border); border-radius: 1px; }
 .signal-bars i.on { background: var(--accent-2); }
 .diag { max-height: 420px; overflow: auto; font-size: 12px; background: var(--panel-2); border-radius: 8px; padding: 12px; white-space: pre-wrap; word-break: break-all; }
+/* ---- Trips ---------------------------------------------------------------------------- */
+.trip-map { height: 60vh; min-height: 320px; border-radius: 8px; overflow: hidden; background: var(--panel-2); z-index: 0; }
+.trip-map.compact { height: 260px; min-height: 0; }
+.kiosk .trip-map.compact { height: 320px; }
+.trip-map-tile { padding: 8px; }
+.trip-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 8px 4px 0; }
+.trip-legend i { display: inline-block; width: 22px; height: 0; border-top: 4px solid #72c5b3; vertical-align: middle; }
+.trip-legend i.lg-straight { border-top-style: dotted; opacity: .7; }
+.trip-legend i.lg-planned { border-top: 3px dashed #e8c58b; }
+.trip-legend i.lg-now { width: 12px; height: 12px; border: 3px solid #73d6ad; border-radius: 50%; }
+.trip-totals { margin: 12px 0; }
+.trip-place { cursor: pointer; }
+.trip-place.selected { background: var(--panel-2); border-radius: 8px; padding-left: 10px; padding-right: 10px; }
+.trip-leg { margin: 0 0 6px; }
+.good-badge { margin-left: 8px; color: var(--good); border-color: var(--good); }
+.place-search input { min-width: 0; }
+.search-results { list-style: none; padding: 0; margin: 6px 0 0; }
+.search-results li { border-bottom: 1px solid var(--border); }
+button.link { background: none; border: 0; color: var(--accent-2); text-align: left; padding: 10px 4px; min-height: 0; width: 100%; }
+/* Dark map: invert the light OpenStreetMap style so the map matches the dark screens. */
+:root:not([data-theme="light"]) .trip-map.dark-tiles .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.85) contrast(.9) saturate(.6); }
+.trip-map .leaflet-tooltip { font-size: 14px; }
+.kiosk .trip-map .leaflet-tooltip { font-size: 16px; }
+.trip-map .leaflet-control-attribution { font-size: 10px; }
+.leaflet-interactive.trip-now { animation: trip-pulse 2s ease-in-out infinite; }
+@keyframes trip-pulse { 50% { stroke-opacity: .3; } }

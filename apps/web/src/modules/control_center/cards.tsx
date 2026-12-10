@@ -10,6 +10,7 @@ import {
   useAlerts, useChecklistStatus, useLocationNow, useNetwork, usePower, useSensors, useStarlink, useStayStatus, useUnifi, useWeather,
 } from "./data";
 import type { DataStatus, EquipmentWithReading } from "./types";
+import { TripMapCard } from "../trips/TripMapCard";
 
 export interface CardProps {
   units: Units;
@@ -505,4 +506,5 @@ export const CARDS: Record<string, (p: CardProps) => ReactNode> = {
   "unifi.card": WifiCard,
   "reservations.card": StayCard,
   "checklist.progress": ChecklistCard,
+  "trips.map": TripMapCard,
 };

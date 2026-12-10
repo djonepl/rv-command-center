@@ -27,6 +27,17 @@ export default defineConfig({
         // Cache the app shell only. API data is never served from the service worker,
         // so the UI cannot pretend a write succeeded while the server is unreachable.
         navigateFallbackDenylist: [/^\/api\//],
+        // Map tiles from the (configurable) tile server are kept for offline use on the road.
+        // Any cross-origin URL ending in /z/x/y.png counts as a tile.
+        runtimeCaching: [{
+          urlPattern: ({ url, sameOrigin }) => !sameOrigin && /\/\d+\/\d+\/\d+(@2x)?\.(png|jpe?g|webp)$/.test(url.pathname),
+          handler: "CacheFirst",
+          options: {
+            cacheName: "map-tiles",
+            expiration: { maxEntries: 1500, maxAgeSeconds: 30 * 86400, purgeOnQuotaError: true },
+            cacheableResponse: { statuses: [0, 200] },
+          },
+        }],
       },
     }),
   ],

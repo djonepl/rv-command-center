@@ -2,7 +2,7 @@ import uuid
 from datetime import date, datetime, time
 from typing import Any
 
-from sqlalchemy import Date, DateTime, ForeignKey, String, Text, Time
+from sqlalchemy import Date, DateTime, Float, ForeignKey, String, Text, Time
 from sqlalchemy.orm import Mapped, mapped_column
 
 from rvcc.core.models import JsonType
@@ -18,6 +18,9 @@ class Stay(TimestampMixin, Base):
     name: Mapped[str] = mapped_column(String(160))
     site: Mapped[str | None] = mapped_column(String(60), nullable=True)
     address: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    # Optional: where the campground is, for the trip map (typed, or found from the address).
+    latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
     arrival_date: Mapped[date] = mapped_column(Date, index=True)
     departure_date: Mapped[date] = mapped_column(Date, index=True)
     check_in_time: Mapped[time | None] = mapped_column(Time, nullable=True)

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clockIn, compass, elevation, wallClock, countdown, inWindow, temp, tempOut, watts } from "./format";
+import { clockIn, compass, distance, duration, elevation, wallClock, countdown, inWindow, temp, tempOut, watts } from "./format";
 
 describe("format", () => {
   it("converts temperatures without inventing values", () => {
@@ -29,5 +29,18 @@ describe("format", () => {
     expect(compass(190)).toBe("S");
     expect(compass(350)).toBe("N");
     expect(clockIn("Not/AZone")).toBe("");
+  });
+});
+
+describe("trip formats", () => {
+  it("shows distance in the chosen units", () => {
+    expect(distance(160.934, "imperial")).toBe("100 mi");
+    expect(distance(12.34, "metric")).toBe("12.3 km");
+    expect(distance(null, "metric")).toBe("—");
+  });
+  it("shows durations", () => {
+    expect(duration(0.5)).toBe("30 min");
+    expect(duration(5.2)).toBe("5 h");
+    expect(duration(72)).toBe("3 days");
   });
 });

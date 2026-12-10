@@ -4,6 +4,16 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-10
+
+### Added
+- **Trips**: a log of every place the RV has stayed, filled in automatically from the GPS. Parking in one spot for 2 hours makes a place (named from the Location card, or from the matching reservation), and driving away records when you left. All distances and times are settings.
+- **Trip map** (Trips page, plus a dashboard and wall tablet card): places stayed, the routes driven between them, where the RV is now, and upcoming reservations as a dashed planned route. Uses OpenStreetMap with no API key; the tile server is a setting. The map is darkened on dark screens.
+- **Route log**: route points are saved while driving, so the map follows the roads you took. Each place shows the distance and time on the road to get there, plus totals for places, nights and distance. Without route points the map draws straight lines.
+- Add, rename, annotate or delete places by hand, including past trips. **Find on map** looks up an address or place name.
+- **Stays** can have coordinates (with **Find on map**), so reservations show on the trip map.
+- Demo places for admins to try the map, removable with one button.
+
 ## [0.5.0] - 2026-12-09
 
 ### Added

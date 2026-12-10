@@ -70,7 +70,7 @@ export const useChecklistStatus = (enabled = true) =>
 const TELEMETRY_KEYS: Record<string, string[][]> = {
   power: [["cc", "power"], ["cc", "equipment"]],
   rv_sensors: [["cc", "sensors"], ["cc", "equipment"]],
-  location: [["cc", "location"]],
+  location: [["cc", "location"], ["trips"]],
   weather: [["cc", "weather"]],
   network: [["cc", "network"]],
   starlink: [["cc", "starlink"], ["cc", "network"]],
@@ -97,6 +97,9 @@ export function useControlCenterLiveSync() {
         qc.invalidateQueries({ queryKey: ["cc", "alerts"] });
       } else if (e.type === "reservation.updated") {
         qc.invalidateQueries({ queryKey: ["cc", "stays"] });
+        qc.invalidateQueries({ queryKey: ["trips"] });
+      } else if (e.type.startsWith("trips.")) {
+        qc.invalidateQueries({ queryKey: ["trips"] });
       } else if (e.type.startsWith("control_center.")) {
         qc.invalidateQueries({ queryKey: ["cc"] });
       } else if (e.type.startsWith("checklist.")) {
