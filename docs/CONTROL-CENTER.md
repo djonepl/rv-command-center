@@ -127,6 +127,32 @@ Admins open **Control Center > Equipment**. Nothing about your RV is built in: a
 
 Check-in and check-out times are entered **in the campground's own time zone**, which you pick for each stay. Countdowns are then right even when the RV crosses a time zone on the way, or the server's clock is set to another zone. The dashboard card shows nights left and the check-out countdown during a stay, and the next stay otherwise.
 
+Each stay can also have **coordinates**, so it shows on the trip map as a planned stop. Click **Find on map** to look up the campground's address or name (OpenStreetMap, needs the internet), or type the latitude and longitude.
+
+## Trips: places stayed and the travel map
+
+**Trips** (in the main menu, module "Trips") keeps a log of every place the RV has stayed and draws it on a map with the routes between them. The **Trip map** card shows the same map on the dashboard and the wall tablet.
+
+How places are logged, from the GPS position (module "Location"):
+
+- When the RV has been parked in one spot for **2 hours** (setting "Count as a stop after parked for"), that spot becomes a place. Its arrival time is when the RV stopped, and its name is the place name from the Location card.
+- When the RV moves more than **1 km** away (setting "Stop ends after moving away"), the place gets its departure time. Coming back within 6 hours (for example after a trip to the dump station) reopens the same place rather than adding a second one.
+- If the dates match a reservation under **Stays** (and the reservation is nearby, when it has coordinates), the place takes the reservation's name.
+- While driving, a route point is saved every **0.5 km** (setting "Route: save a point every"). These points draw the route you actually drove. They are rough on purpose: they follow the road closely enough for a map, but are not turn-by-turn.
+- Only real GPS positions are logged. The demo location is never added to your history.
+
+Routes between places use the saved route points. Where there are none (places added by hand, or before this feature was installed), the map draws a dotted straight line. Set "Draw routes as" to *straight* for straight lines everywhere. Upcoming reservations with coordinates are drawn as a dashed yellow **planned** route from where the RV is now.
+
+Adults and admins can **add past places by hand** (find them by name, use the RV's current position, or type coordinates), and rename, add notes to, or delete any place. Admins can add a few **demo places** to try the map, and remove them again with one button.
+
+### The map
+
+The map uses **OpenStreetMap** tiles by default, which are free and need no API key. You can use any tile server that has `{z}/{x}/{y}` URLs (setting "Map tiles URL", with its attribution). On dark screens and the wall tablet the map is darkened to match (setting "Darken the map").
+
+Without internet, places and routes are always drawn because they come from the RV server. The map background only shows areas the browser has already loaded. Over HTTPS, the app keeps up to about 1,500 recently viewed map tiles for offline use.
+
+Please keep within the [OpenStreetMap tile usage policy](https://operations.osmfoundation.org/policies/tiles/): a family's normal use is fine, but don't download areas in bulk.
+
 ## Alerts
 
 Alerts are raised automatically from equipment thresholds and weather warnings, and clear themselves when the condition goes away. Tap **Seen** to acknowledge one; if it gets worse (warning to critical) it needs acknowledging again. **Control Center > Alerts** keeps the history.

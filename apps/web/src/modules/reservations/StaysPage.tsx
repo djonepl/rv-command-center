@@ -6,6 +6,7 @@ import { atLeast } from "../../core/types";
 import { useControlCenterLiveSync, useStays } from "../control_center/data";
 import { countdown, dateShort, timeIn } from "../control_center/format";
 import type { Stay } from "../control_center/types";
+import { PlaceSearch } from "../trips/PlaceSearch";
 
 type Draft = Omit<Stay, "id" | "cancelled_at" | "nights" | "phase" | "check_in_at" | "check_out_at" | "nights_remaining" |
   "seconds_to_check_out" | "seconds_to_check_in" | "days_until_arrival"> & { id?: string };
@@ -17,7 +18,7 @@ const zones = (): string[] => {
 };
 
 const blank = (): Draft => ({
-  name: "", site: "", address: "", arrival_date: "", departure_date: "", check_in_time: "14:00", check_out_time: "11:00",
+  name: "", site: "", address: "", latitude: null, longitude: null, arrival_date: "", departure_date: "", check_in_time: "14:00", check_out_time: "11:00",
   timezone: deviceZone(), hookups: [], confirmation: "", phone: "", notes: "",
 });
 
@@ -89,6 +90,8 @@ export function StaysPage() {
 function StayForm({ draft, onClose }: { draft: Draft; onClose: () => void }) {
   const [d, setD] = useState<Draft>(draft);
   const [hookups, setHookups] = useState(draft.hookups.join(", "));
+  const [lat, setLat] = useState(draft.latitude?.toString() ?? "");
+  const [lon, setLon] = useState(draft.longitude?.toString() ?? "");
   const [error, setError] = useState<string | null>(null);
   const set = (patch: Partial<Draft>) => setD({ ...d, ...patch });
   const text = (k: keyof Draft, label: string, placeholder = "") => (
@@ -103,6 +106,7 @@ function StayForm({ draft, onClose }: { draft: Draft; onClose: () => void }) {
       site: d.site || null, address: d.address || null, confirmation: d.confirmation || null, phone: d.phone || null,
       check_in_time: d.check_in_time || null, check_out_time: d.check_out_time || null,
       hookups: hookups.split(",").map((h) => h.trim()).filter(Boolean),
+      latitude: lat.trim() === "" ? null : Number(lat), longitude: lon.trim() === "" ? null : Number(lon),
     };
     try {
       if (id) await put(`/api/reservations/${id}`, body);
@@ -140,6 +144,13 @@ function StayForm({ draft, onClose }: { draft: Draft; onClose: () => void }) {
         {text("phone", "Phone")}
       </div>
       {text("address", "Address")}
+      <div className="field"><span>On the trip map (optional): find the campground, or type its coordinates</span>
+        <PlaceSearch initial={d.address || d.name} onPick={(r) => { setLat(String(r.latitude)); setLon(String(r.longitude)); set({ address: d.address || r.label }); }} />
+        <div className="grid">
+          <label className="field"><span>Latitude</span><input inputMode="decimal" value={lat} onChange={(e) => setLat(e.target.value)} /></label>
+          <label className="field"><span>Longitude</span><input inputMode="decimal" value={lon} onChange={(e) => setLon(e.target.value)} /></label>
+        </div>
+      </div>
       <label className="field"><span>Notes</span><textarea rows={3} value={d.notes} onChange={(e) => set({ notes: e.target.value })} /></label>
       {error && <p className="error">{error}</p>}
       <div className="row">

@@ -1,0 +1,337 @@
+"""Trips: a log of places stayed and the routes between them, drawn on a map.
+
+Places are found automatically from the GPS position (see tracker.py), linked to reservations
+when the dates match, and can be added or corrected by hand. Routes are rough on purpose:
+the thinned GPS track when there is one, otherwise a straight line between stops. Upcoming
+reservations with coordinates are drawn as a dashed planned route.
+
+The map tiles come from a configurable tile server (OpenStreetMap by default, no API key).
+Without internet the map keeps the tiles the browser already cached; stops and routes are
+always drawn because they come from this server.
+"""
+
+import logging
+import uuid
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from rvcc.core import audit
+from rvcc.core.contract import CardSpec, JobContext, JobSpec, ModuleManifest, NavEntry
+from rvcc.core.deps import current_user, require_role
+from rvcc.core.events import emit
+from rvcc.core.models import Role, User
+from rvcc.db import db as database
+from rvcc.db import get_db
+from rvcc.modules.control_center import telemetry
+from rvcc.modules.reservations import out as stay_out
+from rvcc.modules.reservations.models import Stay
+
+from . import tracker
+from .models import TrackPoint, TripStop
+
+log = logging.getLogger("rvcc.trips")
+
+LOCATION = "location.fix"
+MAX_POINTS_PER_LEG = 400  # enough for a rough line; keeps the wall tablet fast
+
+
+class TripSettings(BaseModel):
+    auto_log: bool = Field(True, title="Log places and routes from the GPS automatically")
+    stop_after_minutes: int = Field(120, ge=10, le=24 * 60, title="Count as a stop after parked for (minutes)")
+    stop_radius_km: float = Field(1.0, ge=0.1, le=20, title="Stop ends after moving away (km)")
+    track_min_km: float = Field(0.5, ge=0.05, le=20, title="Route: save a point every (km)")
+    route_lines: str = Field("track", pattern="^(track|straight)$", title="Draw routes as (track or straight)")
+    show_planned: bool = Field(True, title="Show upcoming reservations as a planned route")
+    map_days: int = Field(0, ge=0, le=3650, title="Map shows the last (days, 0 = everything)")
+    tile_url: str = Field("https://tile.openstreetmap.org/{z}/{x}/{y}.png", title="Map tiles URL")
+    tile_attribution: str = Field("© OpenStreetMap contributors", title="Map tiles attribution")
+    tile_max_zoom: int = Field(19, ge=1, le=22, title="Map tiles maximum zoom")
+    dark_tiles: bool = Field(True, title="Darken the map in dark mode and on the wall display")
+    check_seconds: int = Field(60, ge=10, le=3600, title="Check the GPS every (seconds)")
+
+    @model_validator(mode="after")
+    def _distances(self):
+        if self.track_min_km > self.stop_radius_km:
+            raise ValueError("The route point distance must not be larger than the stop distance.")
+        if not all(k in self.tile_url for k in ("{z}", "{x}", "{y}")):
+            raise ValueError("The tiles URL needs {z}, {x} and {y}.")
+        return self
+
+
+def settings_of(request: Request) -> TripSettings:
+    return TripSettings.model_validate(request.app.state.registry.settings_for("trips"))
+
+
+# ---- background job ------------------------------------------------------------------------
+async def check(db: AsyncSession, s: TripSettings) -> list[str]:
+    """Feed the latest live GPS fix to the tracker. Demo, stale and missing fixes are ignored."""
+    row = (await telemetry.latest(db, [LOCATION])).get(LOCATION)
+    if row is None or telemetry.status_of(row) != "live" or not isinstance(row.value, dict):
+        return []
+    v = row.value
+    if v.get("latitude") is None or v.get("longitude") is None:
+        return []
+    fix = tracker.Fix(latitude=v["latitude"], longitude=v["longitude"], at=row.observed_at,
+                      moving=bool(v.get("moving")), speed_kph=v.get("speed_kph"),
+                      place=None if v.get("place_near") else v.get("place"), address=v.get("address"),
+                      timezone=v.get("timezone"))
+    changes = await tracker.record(db, fix, track_min_km=s.track_min_km, stop_radius_km=s.stop_radius_km,
+                                   stop_after_minutes=s.stop_after_minutes)
+    if set(changes) - {"track"}:
+        emit(db, "trips.updated", {"changes": changes})
+    elif changes:
+        emit(db, "trips.track", {})
+    await db.commit()
+    return changes
+
+
+async def run_job(ctx: JobContext) -> None:
+    s = TripSettings.model_validate(ctx.settings)
+    if not s.auto_log:
+        return
+    async with database.session() as session:
+        try:
+            await check(session, s)
+        except Exception:  # noqa: BLE001 - logged; the next run tries again
+            await session.rollback()
+            log.exception("trip log update failed")
+
+
+# ---- API models ----------------------------------------------------------------------------
+class StopIn(BaseModel):
+    name: str = Field(min_length=1, max_length=160)
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+    arrived_at: datetime
+    departed_at: datetime | None = None
+    notes: str = Field("", max_length=4000)
+
+    @model_validator(mode="after")
+    def _times(self):
+        if self.arrived_at.tzinfo is None or (self.departed_at and self.departed_at.tzinfo is None):
+            raise ValueError("Times need a time zone.")
+        if self.departed_at is not None and self.departed_at <= self.arrived_at:
+            raise ValueError("Departure must be after arrival.")
+        return self
+
+
+class StopOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    name: str
+    latitude: float
+    longitude: float
+    arrived_at: datetime
+    departed_at: datetime | None
+    current: bool
+    hours: float
+    nights: int
+    source: str
+    stay_id: uuid.UUID | None
+    address: dict[str, Any]
+    notes: str
+
+
+def stop_out(s: TripStop, now: datetime) -> StopOut:
+    end = s.departed_at or now
+    nights = max(0, (end.date() - s.arrived_at.astimezone(end.tzinfo).date()).days)
+    return StopOut(id=s.id, name=s.name, latitude=s.latitude, longitude=s.longitude, arrived_at=s.arrived_at,
+                   departed_at=s.departed_at, current=s.departed_at is None,
+                   hours=round((end - s.arrived_at).total_seconds() / 3600, 1), nights=nights, source=s.source,
+                   stay_id=s.stay_id, address=s.address or {}, notes=s.notes)
+
+
+def _thin(points: list[list[float]]) -> list[list[float]]:
+    if len(points) <= MAX_POINTS_PER_LEG:
+        return points
+    step = len(points) / MAX_POINTS_PER_LEG
+    return [points[int(i * step)] for i in range(MAX_POINTS_PER_LEG)] + [points[-1]]
+
+
+def _length(line: list[list[float]]) -> float:
+    return sum(tracker.km(a[0], a[1], b[0], b[1]) for a, b in zip(line, line[1:]))
+
+
+def _p(lat: float, lon: float) -> list[float]:
+    return [round(lat, 5), round(lon, 5)]
+
+
+def build_legs(stops: list[TripStop], points: list[TrackPoint], use_track: bool,
+               current: dict | None) -> list[dict]:
+    """Legs between consecutive stops (oldest first), plus the drive in progress, if any."""
+    legs = []
+    for a, b in zip(stops, stops[1:]):
+        start = a.departed_at or a.arrived_at
+        mid = [_p(p.latitude, p.longitude) for p in points if start <= p.observed_at <= b.arrived_at] if use_track else []
+        line = [_p(a.latitude, a.longitude), *mid, _p(b.latitude, b.longitude)]
+        legs.append({
+            "from_id": str(a.id), "to_id": str(b.id), "departed_at": a.departed_at, "arrived_at": b.arrived_at,
+            "kind": "track" if mid else "straight", "distance_km": round(_length(line), 1),
+            "hours": round((b.arrived_at - start).total_seconds() / 3600, 1) if a.departed_at else None,
+            "points": _thin(line),
+        })
+    last = stops[-1] if stops else None
+    if current and last is not None and last.departed_at is not None:
+        mid = [_p(p.latitude, p.longitude) for p in points if p.observed_at >= last.departed_at] if use_track else []
+        line = [_p(last.latitude, last.longitude), *mid, _p(current["latitude"], current["longitude"])]
+        legs.append({
+            "from_id": str(last.id), "to_id": None, "departed_at": last.departed_at, "arrived_at": None,
+            "kind": "track" if mid else "straight", "distance_km": round(_length(line), 1), "hours": None,
+            "points": _thin(line), "in_progress": True,
+        })
+    return legs
+
+
+router = APIRouter(prefix="/api/trips", tags=["trips"])
+Adult = Depends(require_role(Role.adult))
+
+
+@router.get("/overview")
+async def overview(request: Request, days: int | None = Query(None, ge=0, le=3650),
+                   _: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict:
+    """Everything the map and the trip log need in one call."""
+    s = settings_of(request)
+    now = datetime.now(UTC)
+    days = s.map_days if days is None else days
+    since = now - timedelta(days=days) if days else None
+
+    q = select(TripStop).order_by(TripStop.arrived_at)
+    if since is not None:
+        q = q.where((TripStop.departed_at.is_(None)) | (TripStop.departed_at >= since) | (TripStop.arrived_at >= since))
+    stops = list((await db.execute(q)).scalars().all())
+    pq = select(TrackPoint).order_by(TrackPoint.observed_at)
+    if stops:
+        pq = pq.where(TrackPoint.observed_at >= (stops[0].departed_at or stops[0].arrived_at))
+    elif since is not None:
+        pq = pq.where(TrackPoint.observed_at >= since)
+    points = list((await db.execute(pq)).scalars().all()) if s.route_lines == "track" else []
+
+    row = (await telemetry.latest(db, [LOCATION])).get(LOCATION)
+    loc = telemetry.view(LOCATION, row)
+    current = None
+    if loc.status in ("live", "stale") and isinstance(loc.value, dict) and loc.value.get("latitude") is not None:
+        current = {"latitude": loc.value["latitude"], "longitude": loc.value["longitude"], "status": loc.status,
+                   "moving": bool(loc.value.get("moving")), "place": loc.value.get("place"), "observed_at": loc.observed_at}
+
+    legs = build_legs(stops, points, s.route_lines == "track", current)
+
+    planned: list[dict] = []
+    if s.show_planned and request.app.state.registry.is_enabled("reservations"):
+        rows = (await db.execute(select(Stay).where(
+            Stay.cancelled_at.is_(None), Stay.latitude.is_not(None), Stay.departure_date >= date.today() - timedelta(days=1))
+            .order_by(Stay.arrival_date))).scalars().all()
+        linked = {st.stay_id for st in stops if st.stay_id}
+        for st in rows:
+            o = stay_out(st, now)
+            if o.phase == "past" or st.id in linked:
+                continue
+            planned.append({"id": str(st.id), "name": st.name, "latitude": st.latitude, "longitude": st.longitude,
+                            "arrival_date": st.arrival_date, "departure_date": st.departure_date, "nights": o.nights,
+                            "phase": o.phase})
+        origin = current or (
+            {"latitude": stops[-1].latitude, "longitude": stops[-1].longitude} if stops else None)
+        chain = ([origin] if origin else []) + planned
+        for a, b in zip(chain, chain[1:]):
+            line = [_p(a["latitude"], a["longitude"]), _p(b["latitude"], b["longitude"])]
+            legs.append({"from_id": a.get("id"), "to_id": b["id"], "departed_at": None, "arrived_at": None,
+                         "kind": "planned", "distance_km": round(_length(line), 1), "hours": None, "points": line})
+
+    out = [stop_out(st, now) for st in stops]
+    driven = [leg for leg in legs if leg["kind"] != "planned"]
+    return {
+        "map": {"tile_url": s.tile_url, "attribution": s.tile_attribution, "max_zoom": s.tile_max_zoom,
+                "dark_tiles": s.dark_tiles},
+        "days": days,
+        "stops": out,
+        "legs": legs,
+        "planned": planned,
+        "current": current,
+        "totals": {"places": len({(round(st.latitude, 2), round(st.longitude, 2)) for st in stops}),
+                   "stops": len(stops), "nights": sum(o.nights for o in out),
+                   "distance_km": round(sum(leg["distance_km"] for leg in driven), 1)},
+    }
+
+
+async def _get(db: AsyncSession, stop_id: uuid.UUID) -> TripStop:
+    s = await db.get(TripStop, stop_id)
+    if s is None:
+        raise HTTPException(404, "Place not found")
+    return s
+
+
+@router.post("/stops", response_model=StopOut, status_code=201)
+async def add_stop(body: StopIn, user: User = Adult, db: AsyncSession = Depends(get_db)):
+    s = TripStop(id=uuid.uuid4(), **body.model_dump(), source="manual", address={}, extra={})
+    db.add(s)
+    audit.record(db, "trips.stop_add", actor_id=user.id, target=str(s.id))
+    emit(db, "trips.updated", {"id": str(s.id)})
+    await db.commit()
+    return stop_out(s, datetime.now(UTC))
+
+
+@router.put("/stops/{stop_id}", response_model=StopOut)
+async def update_stop(stop_id: uuid.UUID, body: StopIn, user: User = Adult, db: AsyncSession = Depends(get_db)):
+    s = await _get(db, stop_id)
+    for k, v in body.model_dump().items():
+        setattr(s, k, v)
+    s.extra = {**(s.extra or {}), "unnamed": False}
+    audit.record(db, "trips.stop_update", actor_id=user.id, target=str(s.id))
+    emit(db, "trips.updated", {"id": str(s.id)})
+    await db.commit()
+    await db.refresh(s)
+    return stop_out(s, datetime.now(UTC))
+
+
+@router.delete("/stops/{stop_id}", status_code=204)
+async def delete_stop(stop_id: uuid.UUID, user: User = Adult, db: AsyncSession = Depends(get_db)) -> None:
+    s = await _get(db, stop_id)
+    await db.delete(s)
+    audit.record(db, "trips.stop_delete", actor_id=user.id, target=str(stop_id))
+    emit(db, "trips.updated", {"id": str(stop_id)})
+    await db.commit()
+
+
+DEMO_STOPS = [  # fictional names along a real-looking route; clearly marked as demos
+    ("Demo: Hill Country RV Resort", 30.0852, -97.8403, 40, 33),
+    ("Demo: Big Bend overlook", 29.2498, -103.2502, 32, 27),
+    ("Demo: White Sands camp", 32.7797, -106.1717, 26, 22),
+    ("Demo: Red Rock RV Park", 35.0844, -106.6504, 21, 14),
+]
+
+
+@router.post("/demo", response_model=list[StopOut], status_code=201)
+async def add_demo(user: User = Depends(require_role(Role.admin)), db: AsyncSession = Depends(get_db)):
+    """A few sample places in the past, to see the map before real trips are logged."""
+    now = datetime.now(UTC)
+    made = []
+    for name, lat, lon, arrived_days, left_days in DEMO_STOPS:
+        s = TripStop(id=uuid.uuid4(), name=name, latitude=lat, longitude=lon, arrived_at=now - timedelta(days=arrived_days),
+                     departed_at=now - timedelta(days=left_days), source="demo", address={}, notes="", extra={})
+        db.add(s)
+        made.append(s)
+    emit(db, "trips.updated", {"demo": True})
+    await db.commit()
+    return [stop_out(s, now) for s in made]
+
+
+@router.delete("/demo", status_code=204)
+async def remove_demo(user: User = Depends(require_role(Role.admin)), db: AsyncSession = Depends(get_db)) -> None:
+    await db.execute(delete(TripStop).where(TripStop.source == "demo"))
+    emit(db, "trips.updated", {"demo": False})
+    await db.commit()
+
+
+manifest = ModuleManifest(
+    id="trips", name="Trips", version="0.6.0",
+    description="Places stayed and the routes between them on a map, logged from the GPS automatically.",
+    depends_on=("location",), settings_model=TripSettings,
+    nav=[NavEntry(id="trips.map", label="Trips", path="/trips", icon="map")],
+    cards=[CardSpec(id="trips.map", title="Trip map", default_order=45)],
+    router=router, jobs=[JobSpec(name="track", interval_seconds=60, run=run_job, interval_setting="check_seconds")],
+)

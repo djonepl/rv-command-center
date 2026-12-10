@@ -33,6 +33,8 @@ class StayIn(BaseModel):
     name: str = Field(min_length=1, max_length=160)
     site: str | None = Field(None, max_length=60)
     address: str | None = Field(None, max_length=300)
+    latitude: float | None = Field(None, ge=-90, le=90)
+    longitude: float | None = Field(None, ge=-180, le=180)
     arrival_date: date
     departure_date: date
     check_in_time: time | None = None
@@ -56,6 +58,8 @@ class StayIn(BaseModel):
     def _dates(self):
         if self.departure_date <= self.arrival_date:
             raise ValueError("Departure must be after arrival.")
+        if (self.latitude is None) != (self.longitude is None):
+            raise ValueError("Give both latitude and longitude, or neither.")
         return self
 
 
@@ -171,10 +175,10 @@ async def add_demo_stays(user: User = Depends(require_role(Role.admin)), db: Asy
     """Two sample stays: one running now and one next week. Clearly named as demos."""
     today = date.today()
     samples = [
-        StayIn(name="Demo: Lakeside RV Park", site="A12", arrival_date=today - timedelta(days=1),
+        StayIn(name="Demo: Lakeside RV Park", site="A12", latitude=30.392, longitude=-97.907, arrival_date=today - timedelta(days=1),
                departure_date=today + timedelta(days=2), check_in_time=time(14), check_out_time=time(11),
                timezone="America/Chicago", hookups=["50A", "water", "sewer"], confirmation="DEMO-1001"),
-        StayIn(name="Demo: Mountain View Campground", site="17", arrival_date=today + timedelta(days=5),
+        StayIn(name="Demo: Mountain View Campground", site="17", latitude=39.634, longitude=-105.317, arrival_date=today + timedelta(days=5),
                departure_date=today + timedelta(days=9), check_in_time=time(15), check_out_time=time(12),
                timezone="America/Denver", hookups=["30A", "water"], confirmation="DEMO-1002"),
     ]
@@ -191,7 +195,7 @@ async def add_demo_stays(user: User = Depends(require_role(Role.admin)), db: Asy
 
 
 manifest = ModuleManifest(
-    id="reservations", name="Reservations", version="0.3.0",
+    id="reservations", name="Reservations", version="0.6.0",
     description="Campground stays: nights, check-in and check-out countdowns, site and hookups.",
     depends_on=(), settings_model=ReservationSettings,
     nav=[NavEntry(id="reservations.list", label="Stays", path="/stays", icon="calendar")],

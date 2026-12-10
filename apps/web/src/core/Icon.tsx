@@ -6,6 +6,7 @@ const paths: Record<string, string> = {
   account: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm-8 8a8 8 0 0 1 16 0z",
   audit: "M6 3h9l4 4v14H6zm9 0v4h4M9 12h7M9 16h7",
   calendar: "M4 6h16v14H4zm0 4h16M8 3v4m8-4v4",
+  map: "M9 4 3 6v14l6-2 6 2 6-2V4l-6 2zm0 0v14m6-12v14",
   square: "M5 5h14v14H5z",
 };
 

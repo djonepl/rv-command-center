@@ -88,3 +88,18 @@ export function compass(deg: number | null | undefined): string {
   if (deg === null || deg === undefined) return "";
   return ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][Math.round(((deg % 360) + 360) % 360 / 45) % 8];
 }
+
+/** Distance from km: miles in imperial, km in metric. */
+export function distance(km: number | null | undefined, units: Units): string {
+  if (km === null || km === undefined) return "—";
+  const v = Math.round((units === "imperial" ? km * 0.621371 : km) * 10) / 10;
+  return `${v >= 100 ? Math.round(v).toLocaleString() : v.toFixed(1)} ${units === "imperial" ? "mi" : "km"}`;
+}
+
+/** A length of time from hours: "45 min", "5 h", "3 days". */
+export function duration(hours: number | null | undefined): string {
+  if (hours === null || hours === undefined) return "—";
+  if (hours < 1) return `${Math.max(1, Math.round(hours * 60))} min`;
+  if (hours < 48) return `${Math.round(hours)} h`;
+  return `${Math.round(hours / 24)} days`;
+}

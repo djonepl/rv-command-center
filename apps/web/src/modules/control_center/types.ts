@@ -170,6 +170,8 @@ export interface Stay {
   name: string;
   site: string | null;
   address: string | null;
+  latitude: number | null;
+  longitude: number | null;
   arrival_date: string;
   departure_date: string;
   check_in_time: string | null;

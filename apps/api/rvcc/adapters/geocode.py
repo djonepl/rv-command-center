@@ -4,6 +4,7 @@
               The public server allows at most one request a second and asks callers to cache,
               so the location module only looks up again after the RV has moved.
               A self-hosted Nominatim works the same way.
+  search()    Nominatim forward search: an address or place name to coordinates (typed by hand).
   context()   Open-Meteo: IANA time zone, UTC offset, ground elevation, today's sunrise and sunset.
 
 Both are optional extras: without internet the card keeps the last place it knew nearby.
@@ -110,3 +111,27 @@ async def context(lat: float, lon: float, *, base_url: str = OPEN_METEO_URL, tim
         "daily": "sunrise,sunset",
     }, "Time zone lookup (Open-Meteo)", timeout, transport)
     return context_from_open_meteo(data)
+
+
+def results_from_search(data: Any) -> list[dict]:
+    """A Nominatim jsonv2 search answer -> [{name, label, latitude, longitude}]."""
+    if not isinstance(data, list):
+        raise AdapterError("Address search sent an unreadable answer.")
+    out = []
+    for item in data:
+        try:
+            lat, lon = float(item["lat"]), float(item["lon"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        out.append({"name": item.get("name") or None, "label": item.get("display_name") or item.get("name") or "",
+                    "latitude": round(lat, 6), "longitude": round(lon, 6)})
+    return out
+
+
+async def search(query: str, *, base_url: str = NOMINATIM_URL, limit: int = 5, language: str = "en",
+                 timeout: float = 10.0, transport: httpx.AsyncBaseTransport | None = None) -> list[dict]:
+    """Address or place name -> coordinates (OpenStreetMap Nominatim). Used when adding stays and places by hand."""
+    data = await _get(base_url.rstrip("/") + "/search", {
+        "format": "jsonv2", "q": query, "limit": limit, "accept-language": language,
+    }, "Address search (Nominatim)", timeout, transport)
+    return results_from_search(data)

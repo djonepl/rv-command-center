@@ -2,12 +2,12 @@
 
 A self-hosted, local-first platform for running an RV. It has two applications that share one login and one server:
 
-- **Control Center**: shows location, weather, reservations, internet, power and sensors at a glance. It only reads data, and it never operates equipment.
+- **Control Center**: shows location, weather, reservations, a trip map of places stayed, internet, power and sensors at a glance. It only reads data, and it never operates equipment.
 - **Checklist**: setup and breakdown procedures, family task assignments, travel stages and a history of completed cycles.
 
 Everything runs on one Linux machine in the RV and works without internet. Each feature is a module that an admin can turn on or off at runtime, and turning a module off keeps its data.
 
-> **Status:** Phases 1 to 4 are done: the foundation, the Checklist, the Control Center with a wall-tablet display, and read-only integrations for Starlink, GL.iNet routers and UniFi Wi-Fi. Other equipment (power, tanks, sensors) still uses simulators until its hardware is connected. See [CHANGELOG.md](CHANGELOG.md).
+> **Status:** Phases 1 to 4 are done: the foundation, the Checklist, the Control Center with a wall-tablet display, read-only integrations for Starlink, GL.iNet routers and UniFi Wi-Fi, and trip tools (places stayed and a travel map). Other equipment (power, tanks, sensors) still uses simulators until its hardware is connected. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Quick start (on the RV server)
 

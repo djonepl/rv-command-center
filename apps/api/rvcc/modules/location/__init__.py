@@ -20,7 +20,7 @@ import time
 from datetime import timedelta
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -266,6 +266,17 @@ async def set_from_phone(body: PhoneFix, request: Request, user: User = Depends(
         current = (await telemetry.latest(db, [ENTITY])).get(ENTITY)
         if s.provider == "phone" or current is None or telemetry.status_of(current) != "live" or current.source == "phone":
             await telemetry.write(db, "location", await enrich(s, db, await compute(s, db)))
+
+
+@router.get("/search")
+async def search(request: Request, q: str = Query(min_length=3, max_length=200),
+                 _: User = Depends(require_role(Role.adult))) -> list[dict]:
+    """Find coordinates for an address or place name (for stays and places added by hand). Needs internet."""
+    s = LocationSettings.model_validate(request.app.state.registry.settings_for("location"))
+    try:
+        return await geocode.search(q, base_url=s.nominatim_url)
+    except AdapterError as exc:
+        raise HTTPException(502, {"code": "lookup_failed", "message": str(exc)}) from exc
 
 
 manifest = ModuleManifest(
