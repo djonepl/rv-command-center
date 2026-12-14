@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, errorMessage, put } from "../../core/api";
 import { useHAEntities } from "../homeassistant/data";
-import { useCompassKinds } from "./data";
+import { useCompass, useCompassKinds } from "./data";
 import type { KindDef } from "./types";
 
 interface Device {
@@ -10,12 +10,15 @@ interface Device {
   installed: "installed" | "not_installed" | "unverified"; enabled: boolean; dashboard: boolean; order: number;
   floorplan: { x: number; y: number } | null; view_role: string; control_role: string | null; notify: boolean;
   tank_type: string | null; capacity_gal: number | null; low_pct: number | null; approaching_pct: number | null; full_pct: number | null;
-  keep_days: number;
+  keep_days: number; alerts: boolean;
 }
+interface SceneAction { device: string; on: boolean; brightness_pct: number | null }
+interface Scene { key: string; name: string; icon: string; order: number; actions: SceneAction[] }
 interface Values {
   submodules: Record<string, { enabled: boolean }>;
   devices: Device[];
   gateway: Record<string, string | null>;
+  scenes: Scene[];
   require_healthy_gateway: boolean;
   command_timeout_seconds: number;
 }
@@ -32,6 +35,7 @@ export function CompassSettings() {
   const qc = useQueryClient();
   const settings = useQuery<{ values: Values }>({ queryKey: ["module-settings", "compass"], queryFn: () => api("/api/modules/compass/settings") });
   const info = useCompassKinds().data;
+  const live = useCompass(true, true).data;
   const entities = useHAEntities({ q: "", domain: "", device_class: "", unit: "", limit: 5000 });
   const [draft, setDraft] = useState<Values | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
@@ -71,7 +75,7 @@ export function CompassSettings() {
       key: `${kind.key.split("_")[0]}_${n}`, kind: kind.key, entity_id: `${kind.domain}.`, name: `${kind.label} ${n}`, room: "", icon: "",
       installed: "unverified", enabled: true, dashboard: true, order: (draft.devices.length + 1) * 10, floorplan: null,
       view_role: "viewer", control_role: null, notify: false, tank_type: kind.key === "holding_tank" ? "fresh" : null,
-      capacity_gal: null, low_pct: null, approaching_pct: null, full_pct: null, keep_days: 90,
+      capacity_gal: null, low_pct: null, approaching_pct: null, full_pct: null, keep_days: 90, alerts: true,
     };
     setDraft({ ...draft, devices: [...draft.devices, d] });
   };
@@ -132,6 +136,7 @@ export function CompassSettings() {
             </>
           )}
           <label className="field"><span>Keep history (days)</span><input type="number" min={1} value={d.keep_days} onChange={(e) => setDevice(d.key, { keep_days: Number(e.target.value) })} /></label>
+          <label className="check"><input type="checkbox" checked={d.alerts ?? true} onChange={(e) => setDevice(d.key, { alerts: e.target.checked })} /> <span>Raise alerts for this tank</span></label>
         </div>
       )}
       <div className="row">
@@ -143,6 +148,17 @@ export function CompassSettings() {
     </details>
   );
 
+
+  const lights = draft.devices.filter((d) => kinds.get(d.kind)?.submodule === "lighting");
+  const scenes = draft.scenes ?? [];
+  const setScene = (i: number, patch: Partial<Scene>) => setDraft({ ...draft, scenes: scenes.map((sc, j) => (j === i ? { ...sc, ...patch } : sc)) });
+  const newSceneKey = () => { let n = scenes.length + 1; while (scenes.some((sc) => sc.key === `scene_${n}`)) n++; return `scene_${n}`; };
+  const captureScene = () => {
+    // "Save current lights as a scene": every enabled light as it is right now.
+    const actions = (live?.devices ?? []).filter((v) => v.submodule === "lighting" && v.available && v.is_on != null && lights.some((l) => l.key === v.key))
+      .map((v) => ({ device: v.key, on: Boolean(v.is_on), brightness_pct: v.is_on && v.kind === "dimmable_light" ? v.brightness_pct ?? null : null }));
+    setDraft({ ...draft, scenes: [...scenes, { key: newSceneKey(), name: "New scene", icon: "", order: (scenes.length + 1) * 10, actions }] });
+  };
   return (
     <form className="settings" onSubmit={(e) => { e.preventDefault(); setMsg(null); save.mutate(); }}>
       <datalist id="cp-entities">{(entities.data?.items ?? []).filter((e) => e.entity_id.includes("compass") || e.entity_id.includes("onecontrol")).map((e) => <option key={e.entity_id} value={e.entity_id}>{e.name}</option>)}</datalist>
@@ -176,6 +192,47 @@ export function CompassSettings() {
           </button>
         )}
       </div>
+      <h3>FLOORPLAN</h3>
+      <FloorplanUpload current={live?.floorplan ?? null} onDone={(m) => { setMsg(m); qc.invalidateQueries({ queryKey: ["compass"] }); }} />
+      <h3>LIGHTING SCENES ({scenes.length})</h3>
+      <p className="muted small">A scene only switches the lights it lists. Pumps, heaters, the generator and everything else can never be part of one.</p>
+      {scenes.map((sc, i) => (
+        <details key={i} className="pt-tank-edit cp-dev">
+          <summary><strong>{sc.name}</strong> <span className="muted small">· {sc.actions.length} light{sc.actions.length === 1 ? "" : "s"}</span></summary>
+          <div className="pt-form-grid">
+            <label className="field"><span>Name</span><input value={sc.name} maxLength={40} onChange={(e) => setScene(i, { name: e.target.value })} /></label>
+            <label className="field"><span>Display order</span><input type="number" value={sc.order} onChange={(e) => setScene(i, { order: Number(e.target.value) })} /></label>
+          </div>
+          <table className="pt-table small">
+            <thead><tr><th>Light</th><th>In scene</th><th>State</th><th>Brightness</th></tr></thead>
+            <tbody>
+              {lights.map((l) => {
+                const a = sc.actions.find((x) => x.device === l.key);
+                const setA = (patch: Partial<SceneAction> | null) => setScene(i, {
+                  actions: patch === null ? sc.actions.filter((x) => x.device !== l.key)
+                    : a ? sc.actions.map((x) => (x.device === l.key ? { ...x, ...patch } : x)) : [...sc.actions, { device: l.key, on: true, brightness_pct: null, ...patch }],
+                });
+                return (
+                  <tr key={l.key}>
+                    <td>{l.name}</td>
+                    <td><input type="checkbox" checked={Boolean(a)} aria-label={`${l.name} in ${sc.name}`} onChange={(e) => setA(e.target.checked ? {} : null)} /></td>
+                    <td>{a && <select value={a.on ? "on" : "off"} onChange={(e) => setA({ on: e.target.value === "on", brightness_pct: e.target.value === "on" ? a.brightness_pct : null })}><option value="on">On</option><option value="off">Off</option></select>}</td>
+                    <td>{a && a.on && l.kind === "dimmable_light" && (
+                      <input type="number" min={1} max={100} placeholder="previous" value={a.brightness_pct ?? ""} style={{ width: 90 }}
+                        onChange={(e) => setA({ brightness_pct: e.target.value === "" ? null : Math.max(1, Math.min(100, Number(e.target.value))) })} />
+                    )}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          <div className="row"><span className="grow" /><button type="button" className="danger" onClick={() => setDraft({ ...draft, scenes: scenes.filter((_, j) => j !== i) })}>Remove scene</button></div>
+        </details>
+      ))}
+      <div className="row">
+        <button type="button" onClick={() => setDraft({ ...draft, scenes: [...scenes, { key: newSceneKey(), name: "New scene", icon: "", order: (scenes.length + 1) * 10, actions: [] }] })}>Add scene</button>
+        <button type="button" onClick={captureScene} disabled={!live}>Save current lights as a scene</button>
+      </div>
       <h3>GATEWAY HEALTH ENTITIES</h3>
       {Object.entries(info.gateway).map(([role, g]) => (
         <label key={role} className="field">
@@ -196,5 +253,40 @@ export function CompassSettings() {
         <button type="button" onClick={() => { setDraft(structuredClone(settings.data!.values)); setMsg(null); }}>Undo changes</button>
       </div>
     </form>
+  );
+}
+
+/** Upload or replace the floorplan image (sent as-is; stored on the RV server, not in the code). */
+function FloorplanUpload({ current, onDone }: { current: { width: number; height: number; version: number } | null; onDone: (m: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const upload = async (file: File | undefined) => {
+    if (!file) return;
+    setBusy(true);
+    try {
+      const r = await fetch("/api/compass/floorplan", { method: "PUT", body: file, credentials: "same-origin", headers: { "Content-Type": file.type || "application/octet-stream" } });
+      const body = await r.json().catch(() => ({}));
+      onDone(r.ok ? `Floorplan saved (${body.width} × ${body.height}). Place the icons on the Lighting page.` : body.detail?.message ?? `Upload failed (HTTP ${r.status}).`);
+    } catch (err) {
+      onDone(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const remove = async () => {
+    if (!window.confirm("Remove the floorplan image? Icon positions are kept.")) return;
+    await api("/api/compass/floorplan", { method: "DELETE" }).then(() => onDone("Floorplan removed."), (err) => onDone(errorMessage(err)));
+  };
+  return (
+    <div className="cp-fp-upload">
+      {current ? <img src={`/api/compass/floorplan?v=${current.version}`} alt="Current floorplan" /> : <p className="muted small">No floorplan uploaded yet.</p>}
+      <div className="row">
+        <label className="button-link" style={{ cursor: "pointer" }}>
+          <input type="file" accept="image/png,image/jpeg,image/webp" hidden disabled={busy} onChange={(e) => { upload(e.target.files?.[0]); e.target.value = ""; }} />
+          {current ? "Replace image" : "Upload image"}
+        </label>
+        {current && <button type="button" onClick={remove}>Remove</button>}
+        <span className="small muted">PNG, JPEG or WebP, up to 8 MB. Icon positions are kept when you replace it.</span>
+      </div>
+    </div>
   );
 }

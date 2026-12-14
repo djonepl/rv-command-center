@@ -2,7 +2,10 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import type { CardProps } from "../control_center/cards";
 import { useNow } from "../tbb_power/cards";
+import { Floorplan } from "./Floorplan";
 import { HealthBadge, HealthPanel } from "./Health";
+import { SceneBar } from "./Scenes";
+import { UtilityTile } from "./Utilities";
 import { LightTile } from "./LightControl";
 import { TankRow } from "./Tanks";
 import { isLight, isTank, shownState, useCompass, useGroupCommand } from "./data";
@@ -32,6 +35,7 @@ export function LightingCard({ kiosk }: CardProps) {
             <div className={`light-grid ${kiosk ? "light-grid-kiosk" : ""}`}>
               {lights.map((d) => <LightTile key={d.key} d={d} compact onError={setMsg} />)}
             </div>
+            <SceneBar scenes={q.data.scenes} onMessage={setMsg} />
             <div className="row cp-actions">
               <button type="button" disabled={!anyOn || group.isPending || lights.every((d) => !d.can_control)}
                 onClick={() => { setMsg(null); group.mutate({ action: "off" }); }}>All lights off</button>
@@ -80,6 +84,36 @@ export function CompassHealthCard(_: CardProps) {
           )}
         </>
       )}
+    </section>
+  );
+}
+
+/** The floorplan with light icons, on the dashboard and wall display. */
+export function FloorplanCard({ kiosk }: CardProps) {
+  const q = useCompass();
+  const [msg, setMsg] = useState<string | null>(null);
+  if (q.data && !q.data.floorplan) return null; // nothing to show until a floorplan is uploaded
+  return (
+    <section className={`tile cc-card cp-card cp-fp-card ${kiosk ? "cp-fp-kiosk" : ""}`}>
+      <Head title="Floorplan" to="/lighting" />
+      {!q.data ? <p className="muted cc-empty">Loading…</p> : <Floorplan data={q.data} compact onError={setMsg} />}
+      {msg && <p className="small notice">{msg}</p>}
+    </section>
+  );
+}
+
+/** Water pump and tank heater. Separate from lighting and never part of a scene or All off. */
+export function UtilitiesCard(_: CardProps) {
+  const q = useCompass();
+  const now = useNow(15_000);
+  const [msg, setMsg] = useState<string | null>(null);
+  const items = (q.data?.devices ?? []).filter((d) => d.submodule === "water" && d.dashboard);
+  if (q.data && items.length === 0) return null;
+  return (
+    <section className="tile cc-card cp-card">
+      <Head title="Water & utilities" to="/tanks" />
+      {!q.data ? <p className="muted cc-empty">Loading…</p> : items.map((d) => <UtilityTile key={d.key} d={d} now={now} onError={setMsg} />)}
+      {msg && <p className="small notice">{msg}</p>}
     </section>
   );
 }

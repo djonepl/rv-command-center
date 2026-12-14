@@ -76,7 +76,7 @@ const TELEMETRY_KEYS: Record<string, string[][]> = {
   starlink: [["cc", "starlink"], ["cc", "network"]],
   unifi: [["cc", "unifi"]],
   propane: [["propane"]],
-  compass: [["compass", "current"]],
+  compass: [["compass", "current"], ["compass", "history"]],
   tbb_power: [["tbb"]],
 };
 

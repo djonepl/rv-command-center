@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { CompassVoltage } from "../compass/Voltage";
 import type { CardProps } from "../control_center/cards";
 import { CONNECTION_LABEL, DEVICE_LABEL, MEASURE_LABEL, badgeClass, commAge, fmtMeasure, measureOf, since, useTBB } from "./data";
 import type { DeviceNow, MeasureNow, TBBNow } from "./types";
@@ -131,6 +132,7 @@ export function SolarCard(_: CardProps) {
             <Stat d={d} k="charging_current" label="Charging" />
             <Stat d={d} k="internal_temperature" label="Temp" />
           </div>
+          <CompassVoltage />
         </>
       )} />
   );

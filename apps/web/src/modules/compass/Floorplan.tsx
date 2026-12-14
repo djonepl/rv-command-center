@@ -1,0 +1,169 @@
+import { useEffect, useRef, useState, type PointerEvent as RPointerEvent } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { errorMessage, put } from "../../core/api";
+import { Bulb, Dimmer } from "./LightControl";
+import { isLight, shownState, useCommand } from "./data";
+import type { CompassNow, DeviceNow } from "./types";
+
+type Pos = { x: number; y: number };
+const LONG_PRESS_MS = 500;
+
+/** A small marker for non-light equipment placed on the plan (tank %, pump/heater on/off). */
+function Marker({ d }: { d: DeviceNow }) {
+  if (d.kind === "holding_tank") {
+    return <span className={`fp-chip tk-col-${d.tank_type} ${d.severity ? `fp-${d.severity}` : ""}`}>{d.available && d.value != null ? `${Math.round(d.value)}%` : "?"}</span>;
+  }
+  const on = d.is_on;
+  return <span className={`fp-chip ${on ? "fp-chip-on" : ""}`}>{d.name}: {on == null ? "?" : on ? "on" : "off"}</span>;
+}
+
+function LightIcon({ d, onOpen, onError }: { d: DeviceNow; onOpen: () => void; onError: (m: string) => void }) {
+  const cmd = useCommand(onError);
+  const { on, brightness } = shownState(d);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const long = useRef(false);
+  const dimmable = d.kind === "dimmable_light";
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const down = () => {
+    long.current = false;
+    if (!dimmable) return;
+    timer.current = setTimeout(() => { long.current = true; onOpen(); }, LONG_PRESS_MS);
+  };
+  const up = () => clearTimeout(timer.current);
+  return (
+    <button type="button" className={`fp-light ${on ? "fp-on" : ""} ${d.available ? "" : "fp-na"} ${d.pending?.status === "sent" ? "fp-pending" : ""}`}
+      title={`${d.name}: ${!d.available ? "unavailable" : on ? `on${dimmable && brightness != null ? ` ${brightness}%` : ""}` : "off"}${d.can_control ? `. Tap to switch${dimmable ? ", hold for brightness" : ""}.` : ` (${d.control_blocked?.message ?? "no control"})`}`}
+      aria-label={`${d.name}, ${!d.available ? "unavailable" : on ? "on" : "off"}`} aria-pressed={on ?? undefined}
+      disabled={!d.can_control && !dimmable}
+      onPointerDown={down} onPointerUp={up} onPointerLeave={up}
+      onContextMenu={(e) => { if (dimmable) { e.preventDefault(); onOpen(); } }}
+      onClick={() => {
+        if (long.current) { long.current = false; return; }
+        if (d.can_control) cmd.mutate({ key: d.key, action: on ? "off" : "on" });
+        else if (dimmable) onOpen();
+      }}>
+      <Bulb on={on} unavailable={!d.available} size={26} />
+      {!d.available && <span className="fp-badge" aria-hidden="true">!</span>}
+      {dimmable && on && brightness != null && <span className="fp-pct">{brightness}%</span>}
+    </button>
+  );
+}
+
+/** Popover for a dimmable light on the plan: name, switch, slider, presets. */
+function LightPopover({ d, pos, onClose, onError }: { d: DeviceNow; pos: Pos; onClose: () => void; onError: (m: string) => void }) {
+  const cmd = useCommand(onError);
+  const { on } = shownState(d);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const away = (e: PointerEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) onClose(); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    document.addEventListener("pointerdown", away);
+    document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("pointerdown", away); document.removeEventListener("keydown", esc); };
+  }, [onClose]);
+  const style = { left: `${Math.min(Math.max(pos.x, 18), 82)}%`, top: `${pos.y}%`, transform: `translate(-50%, ${pos.y > 50 ? "calc(-100% - 22px)" : "22px"})` };
+  return (
+    <div ref={ref} className="fp-pop tile" style={style} role="dialog" aria-label={`${d.name} controls`}>
+      <div className="row">
+        <strong className="grow">{d.name}</strong>
+        <button type="button" className={on ? "primary" : ""} disabled={!d.can_control} onClick={() => cmd.mutate({ key: d.key, action: on ? "off" : "on" })}>{on ? "On" : "Off"}</button>
+        <button type="button" aria-label="Close" onClick={onClose}>×</button>
+      </div>
+      <Dimmer d={d} onError={onError} />
+      {!d.can_control && d.control_blocked && <p className="small muted">{d.control_blocked.message}</p>}
+    </div>
+  );
+}
+
+/**
+ * The RV floorplan (the image uploaded in settings) with each placed device at its real spot.
+ * Lights: tap to switch, hold (or right-click) a dimmable light for brightness. Admins can place
+ * and move icons in edit mode; positions are percentages, so they survive a replaced image.
+ */
+export function Floorplan({ data, admin = false, compact = false, onError }: {
+  data: CompassNow; admin?: boolean; compact?: boolean; onError: (m: string) => void;
+}) {
+  const qc = useQueryClient();
+  const plan = data.floorplan;
+  const box = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const [edit, setEdit] = useState(false);
+  const [draft, setDraft] = useState<Record<string, Pos | null>>({});
+  const [placing, setPlacing] = useState<string | null>(null);
+  const [drag, setDrag] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  if (!plan) {
+    return <p className="muted small">No floorplan yet. {admin ? "Upload one under Modules › Compass Connect › Floorplan." : "An admin can upload one."}</p>;
+  }
+  const posOf = (d: DeviceNow): Pos | null => (d.key in draft ? draft[d.key] : d.floorplan);
+  const placed = data.devices.filter((d) => posOf(d));
+  const unplaced = data.devices.filter((d) => !posOf(d) && (isLight(d) || ["holding_tank", "water_pump", "tank_heater"].includes(d.kind)));
+  const at = (e: { clientX: number; clientY: number }): Pos | null => {
+    const r = box.current?.getBoundingClientRect();
+    if (!r) return null;
+    const x = ((e.clientX - r.left) / r.width) * 100;
+    const y = ((e.clientY - r.top) / r.height) * 100;
+    if (x < 0 || x > 100 || y < 0 || y > 100) return null;
+    return { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 };
+  };
+  const save = async () => {
+    setSaving(true);
+    try {
+      await put("/api/compass/positions", { positions: draft });
+      await qc.invalidateQueries({ queryKey: ["compass"] });
+      setDraft({});
+      setEdit(false);
+    } catch (err) {
+      onError(errorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+  const openDev = open ? data.devices.find((d) => d.key === open) : undefined;
+
+  return (
+    <div className={`fp ${compact ? "fp-compact" : ""}`}>
+      <div ref={box} className={`fp-box ${edit ? "fp-edit" : ""} ${placing ? "fp-placing" : ""}`} style={{ aspectRatio: `${plan.width} / ${plan.height}` }}
+        onClick={(e) => {
+          if (!edit || !placing) return;
+          const p = at(e);
+          if (p) { setDraft({ ...draft, [placing]: p }); setPlacing(null); }
+        }}
+        onPointerMove={(e: RPointerEvent) => { if (drag) { const p = at(e); if (p) setDraft({ ...draft, [drag]: p }); } }}
+        onPointerUp={() => setDrag(null)}>
+        <img src={`/api/compass/floorplan?v=${plan.version}`} alt="RV floorplan" draggable={false} />
+        {placed.map((d) => {
+          const p = posOf(d)!;
+          return (
+            <div key={d.key} className="fp-item" style={{ left: `${p.x}%`, top: `${p.y}%` }}
+              onPointerDown={(e) => { if (edit) { e.preventDefault(); e.stopPropagation(); setDrag(d.key); (e.target as Element).setPointerCapture?.(e.pointerId); } }}>
+              {edit ? (
+                <span className="fp-edit-icon" title={`${d.name}: drag to move`}>{isLight(d) ? <Bulb on={false} size={22} /> : <Marker d={d} />}<span className="fp-label">{d.name}</span></span>
+              ) : isLight(d) ? (
+                <LightIcon d={d} onOpen={() => setOpen(d.key)} onError={onError} />
+              ) : <Marker d={d} />}
+            </div>
+          );
+        })}
+        {openDev && !edit && openDev.floorplan && <LightPopover d={openDev} pos={openDev.floorplan} onClose={() => setOpen(null)} onError={onError} />}
+      </div>
+      {admin && !compact && (
+        <div className="fp-tools">
+          {!edit ? <button type="button" onClick={() => setEdit(true)}>Place icons</button> : (
+            <>
+              <p className="small muted">Drag an icon to move it. To add one, pick it below and then tap its spot on the plan.</p>
+              <div className="chips">
+                {unplaced.map((d) => <button key={d.key} type="button" className={placing === d.key ? "active" : ""} onClick={() => setPlacing(placing === d.key ? null : d.key)}>{d.name}</button>)}
+                {placed.map((d) => <button key={`rm-${d.key}`} type="button" className="fp-remove" onClick={() => setDraft({ ...draft, [d.key]: null })}>Remove {d.name}</button>)}
+              </div>
+              <div className="row">
+                <button type="button" className="primary" disabled={saving || Object.keys(draft).length === 0} onClick={save}>Save positions</button>
+                <button type="button" onClick={() => { setDraft({}); setEdit(false); setPlacing(null); }}>Cancel</button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

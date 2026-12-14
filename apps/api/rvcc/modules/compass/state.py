@@ -162,10 +162,14 @@ def gateway_health(entities: dict[str, str | None], cached: dict[str, Cached], h
     connected = values["connected"]["value"]
     authenticated = values["authenticated"]["value"]
     healthy = values["data_healthy"]["value"]
-    if not any(entities.get(r) for r in ("connected", "authenticated", "data_healthy")):
+    core = ("connected", "authenticated", "data_healthy")
+    if not any(entities.get(r) for r in core):
         status, detail = "not_configured", "Set the gateway health entities in the Compass settings."
     elif ha_state != "connected":
         status, detail = "ha_unavailable", "RV Central cannot read Home Assistant right now."
+    elif not any(values[r]["found"] for r in core if entities.get(r)):
+        status = "not_configured"
+        detail = "The gateway health entities are not in Home Assistant. Is the OneControl integration installed?"
     elif entities.get("connected") and connected is not True:
         status = "disconnected"
         detail = ("The integration reports the gateway as disconnected." if connected is False
