@@ -18,6 +18,9 @@ Turn the module on under **Modules › Compass Connect**. It needs the Home Assi
 - **Compass** dashboard card: connection health, gateway diagnostics and the Compass DC voltage.
 - **Floorplan** card and plan on the Lighting page, **Water & utilities** card, lighting **scenes**,
   **tank history** and **tank alerts** (0.12.0, below).
+- **Dumps, refills and usage** on the Tanks page, a **Compass** page (`/compass`) with slides, awnings,
+  leveler, connection and admin **advanced diagnostics**, a **Slides & leveling** dashboard card and an
+  **RV status** panel on the travel checklist (0.13.0, below).
 
 ## Floorplan
 
@@ -131,8 +134,51 @@ The integration exposes `dtc_code`, `dtc_name` and `dtc_fault` on some switches,
 5 and 6 of the extended relay status. The names often don't match the equipment, and the values
 change with lighting activity, so they may be measurements (possibly output current) rather than
 fault codes. RV Central keeps them raw and marked unverified (`raw_diagnostics` in the API), shows
-them only in advanced diagnostics (Phase 3), never raises alerts from them and never presents them
+them only in advanced diagnostics (Compass page, admins), never raises alerts from them and never presents them
 as amps or watts. The integration's decoder is not changed, and faults are never cleared.
+
+## Dumps, refills and usage (0.13.0)
+
+The tank sensors report in steps, so dumps and refills are inferred cautiously and always labelled
+**Inferred**:
+
+- A level only counts once it has held for *settle minutes* (20 by default). A short bounce such as
+  2/3 to empty and straight back is ignored, and an unavailable gap is never read as empty.
+- Grey or black: a settled drop from at least 1/3 to empty is a dump.
+- Fresh: a settled rise of at least one step that ends at 2/3 or full is a refill.
+
+Detection runs with the 5-minute history job over the last 45 days. A wrong guess can be marked
+**Not a dump** / **Not a refill**; it is kept as dismissed so it is not added again. Members and up can
+also **log** a dump or refill by hand (with an optional time and note), and delete their own entries
+(admins any). Detection can be turned off under *Infer tank dumps and fresh-water refills*.
+
+For each tank the Tanks page shows the last dump (grey/black) or refill (fresh), how long ago,
+the usual gap between the last few, and when the level reached each step afterwards (for example
+"about 1/3 after 1.5 days"). All of it is approximate. Nothing here switches equipment or ticks a
+checklist task.
+
+## Slides, awnings and leveling (0.13.0)
+
+Read only. The slide, awning and leveler sensors report **movement status** (such as "Stopped"),
+not whether a slide or awning is in or out, and the screens say so. They appear on the Compass page,
+the **Slides & leveling** dashboard card and the checklist panel. There are no movement controls, and
+the in-motion lockout is shown but never cleared.
+
+## Advanced diagnostics (0.13.0)
+
+On the Compass page, admins can open **Advanced diagnostics**: every configured Compass entity and
+gateway entity with its raw state, all attributes and its changed/reported times, plus entities
+whose id contains the *Diagnostics* prefix (`gd_compass_` by default) that are not set up yet, marked
+**Discovered** (not assumed to exist on the RV). The relay codes have their own filter and stay
+marked unverified. Read only: no pairing, fault clearing, lockout clearing or controller reset.
+
+## Checklist (0.13.0)
+
+During a travel cycle the checklist's Today page has a collapsible **RV status** panel: slide,
+awning and leveler movement status, tank levels (warnings in the summary line), pump and heater,
+lights that are on, gateway health and the in-motion lockout. It is for reference only. No checklist
+task is ever ticked from Compass data, because the sensors can't confirm what the tasks ask (for
+example, "Stopped" does not say a slide is in).
 
 ## API
 
@@ -146,11 +192,18 @@ as amps or watts. The integration's decoder is not changed, and faults are never
 - `GET /api/compass/history?range=24h|7d|30d`, `POST /api/compass/import-history` (admin).
 - `GET|PUT|DELETE /api/compass/floorplan` (PUT: the raw image as the body, admin) and
   `PUT /api/compass/positions` with `{"positions": {"bedroom": {"x": 78, "y": 40}, "porch_light": null}}` (admin).
+- `GET /api/compass/events` (`?device=`, `?include_dismissed=true`), `POST /api/compass/events` with
+  `{"device": "black_1", "kind": "dump", "at": "...", "note": "..."}` (member+),
+  `PATCH /api/compass/events/{id}` with `{"dismissed": true}` (member+), `DELETE /api/compass/events/{id}`
+  (manual entries only: their author or an admin).
+- `GET /api/compass/usage`: per tank last event, days since, average days between, steps since.
+- `GET /api/compass/diagnostics` (admin): raw entities, gateway health, discovered entities.
+- `GET /api/compass/checklist-status`: the read-only facts shown on the checklist.
 
 ## Roadmap
 
 - **Phase 2 (0.12.0, done):** floorplan, scenes, effects, tank history and alerts, pump and heater
   cards, Compass voltage on the Solar charger card.
-- **Phase 3:** tank usage, inferred dump and refill events plus manual logging, advanced diagnostics
-  (including the unverified relay values), read-only slide, awning and leveler monitoring, checklist
-  links only where reliable data exists.
+- **Phase 3 (0.13.0, done):** tank usage, inferred dump and refill events plus manual logging,
+  advanced diagnostics (including the unverified relay values), read-only slide, awning and leveler
+  monitoring, read-only RV status on the checklist.

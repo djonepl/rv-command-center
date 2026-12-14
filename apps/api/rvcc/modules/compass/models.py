@@ -1,8 +1,9 @@
 """Compass tables: level and on/off history, and the floorplan image."""
 
+import uuid
 from datetime import datetime
 
-from sqlalchemy import BigInteger, DateTime, Float, Index, Integer, LargeBinary, String
+from sqlalchemy import BigInteger, Boolean, DateTime, Float, ForeignKey, Index, Integer, LargeBinary, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from rvcc.db import Base
@@ -37,3 +38,26 @@ class CompassFloorplan(Base):
     height: Mapped[int] = mapped_column(Integer)
     version: Mapped[int] = mapped_column(Integer, default=1)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class CompassEvent(Base):
+    """A tank dump or fresh-water refill: logged by hand, or inferred from the level history.
+
+    Inferred events are a best guess from stepped sensors and are always labelled as such; they
+    can be dismissed when wrong (kept, so detection does not add them again).
+    """
+
+    __tablename__ = "compass_events"
+    __table_args__ = (Index("ux_compass_events_inferred", "device_key", "kind", "at", "source", unique=True),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    device_key: Mapped[str] = mapped_column(String(32), index=True)
+    kind: Mapped[str] = mapped_column(String(16))  # dump, refill
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    source: Mapped[str] = mapped_column(String(16))  # inferred, manual
+    from_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
+    to_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
+    note: Mapped[str] = mapped_column(String(200), default="")
+    dismissed: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("core_users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

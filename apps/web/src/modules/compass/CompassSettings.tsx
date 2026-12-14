@@ -21,6 +21,9 @@ interface Values {
   scenes: Scene[];
   require_healthy_gateway: boolean;
   command_timeout_seconds: number;
+  detect_events: boolean;
+  settle_minutes: number;
+  entity_prefix: string;
 }
 
 const INSTALLED = { installed: "Installed", unverified: "Unverified", not_installed: "Not installed" };
@@ -246,6 +249,14 @@ export function CompassSettings() {
       <label className="check"><input type="checkbox" checked={draft.require_healthy_gateway} onChange={(e) => setDraft({ ...draft, require_healthy_gateway: e.target.checked })} /> <span>Only allow commands while the gateway is connected, authenticated and healthy</span></label>
       <label className="field"><span>Wait for Home Assistant to report a command's result (seconds)</span>
         <input type="number" min={3} max={120} value={draft.command_timeout_seconds} onChange={(e) => setDraft({ ...draft, command_timeout_seconds: Number(e.target.value) })} />
+      </label>
+      <h3>DUMPS, REFILLS AND DIAGNOSTICS</h3>
+      <label className="check"><input type="checkbox" checked={draft.detect_events} onChange={(e) => setDraft({ ...draft, detect_events: e.target.checked })} /> <span>Infer tank dumps and fresh-water refills from the level history (always marked inferred)</span></label>
+      <label className="field"><span>A level must hold this long before it counts (minutes)</span>
+        <input type="number" min={5} max={240} value={draft.settle_minutes} onChange={(e) => setDraft({ ...draft, settle_minutes: Number(e.target.value) })} />
+      </label>
+      <label className="field"><span>Advanced diagnostics: also list Home Assistant entities whose id contains</span>
+        <input value={draft.entity_prefix} maxLength={60} onChange={(e) => setDraft({ ...draft, entity_prefix: e.target.value })} />
       </label>
       {msg && <p className="small">{msg}</p>}
       <div className="row">

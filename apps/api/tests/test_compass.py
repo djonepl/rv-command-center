@@ -589,7 +589,7 @@ async def test_compass_module_listed(admin):
     mods = {m["id"]: m for m in (await admin.get("/api/modules")).json()}
     assert mods["compass"]["enabled"] is True
     assert {c["id"] for c in mods["compass"]["cards"]} == {"compass.lighting", "compass.tanks", "compass.health",
-                                                           "compass.floorplan", "compass.utilities"}
+                                                           "compass.floorplan", "compass.utilities", "compass.motion"}
     async with db.session() as s:
         await s.execute(text("select 1"))
 

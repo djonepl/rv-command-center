@@ -8,6 +8,7 @@ import { SceneBar } from "./Scenes";
 import { UtilityTile } from "./Utilities";
 import { LightTile } from "./LightControl";
 import { TankRow } from "./Tanks";
+import { isMotion, MotionList } from "./Motion";
 import { isLight, isTank, shownState, useCompass, useGroupCommand } from "./data";
 
 function Head({ title, to, badge }: { title: string; to: string; badge?: React.ReactNode }) {
@@ -70,7 +71,7 @@ export function CompassHealthCard(_: CardProps) {
   const volts = q.data?.devices.find((d) => d.kind === "dc_voltage");
   return (
     <section className="tile cc-card cp-card">
-      <Head title="Compass" to="/lighting#health" />
+      <Head title="Compass" to="/compass#health" />
       {!q.data ? <p className="muted cc-empty">{q.isError ? "Compass unavailable." : "Loading…"}</p> : (
         <>
           <HealthPanel data={q.data} />
@@ -114,6 +115,20 @@ export function UtilitiesCard(_: CardProps) {
       <Head title="Water & utilities" to="/tanks" />
       {!q.data ? <p className="muted cc-empty">Loading…</p> : items.map((d) => <UtilityTile key={d.key} d={d} now={now} onError={setMsg} />)}
       {msg && <p className="small notice">{msg}</p>}
+    </section>
+  );
+}
+
+/** Slides, awnings and leveler: movement status only, no controls. */
+export function MotionCard(_: CardProps) {
+  const q = useCompass();
+  const now = useNow(15_000);
+  const items = (q.data?.devices ?? []).filter((d) => isMotion(d) && d.dashboard);
+  if (q.data && items.length === 0) return null;
+  return (
+    <section className="tile cc-card cp-card">
+      <Head title="Slides & leveling" to="/compass" />
+      {!q.data ? <p className="muted cc-empty">Loading…</p> : <MotionList devices={items} now={now} lockout={q.data.health.in_motion_lockout} />}
     </section>
   );
 }

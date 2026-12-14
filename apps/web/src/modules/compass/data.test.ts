@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { byRoom, levelLabel, pctText, shownState } from "./data";
+import { byRoom, days, levelLabel, pctText, shownState, stepName } from "./data";
 import type { DeviceNow } from "./types";
 
 const dev = (p: Partial<DeviceNow>): DeviceNow => ({
@@ -35,5 +35,18 @@ describe("compass helpers", () => {
     expect(levelLabel(dev({ kind: "holding_tank", level: "approaching" }))).toBe("Approaching full");
     expect(levelLabel(dev({ kind: "holding_tank", level: "low", value: 0 }))).toBe("Empty");
     expect(levelLabel(dev({ kind: "holding_tank", level: "ok" }))).toBeNull();
+  });
+});
+
+describe("usage wording", () => {
+  it("days and steps", () => {
+    expect(days(null)).toBe("—");
+    expect(days(0.5)).toBe("12 h");
+    expect(days(1)).toBe("1 day");
+    expect(days(3.25)).toBe("3.3 days");
+    expect(stepName(0)).toBe("empty");
+    expect(stepName(33)).toBe("about 1/3");
+    expect(stepName(66)).toBe("about 2/3");
+    expect(stepName(100)).toBe("full");
   });
 });

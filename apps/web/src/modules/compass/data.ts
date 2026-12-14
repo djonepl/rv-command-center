@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, errorMessage, post } from "../../core/api";
-import type { CompassHistory, CompassNow, DeviceNow, HealthStatus, KindsInfo } from "./types";
+import { api, errorMessage, patch, post } from "../../core/api";
+import type { ChecklistStatus, CompassHistory, CompassNow, DeviceNow, Diagnostics, HealthStatus, KindsInfo, TankEvent, UsageInfo } from "./types";
 
 // Under ["compass"] so the live sync refreshes it whenever Home Assistant reports a change.
 export const useCompass = (enabled = true, includeHidden = false) =>
@@ -119,4 +119,46 @@ export function runtime(seconds: number | null | undefined): string {
   const m = Math.round(seconds / 60);
   if (m < 60) return `${m} min`;
   return `${Math.floor(m / 60)} h ${m % 60} min`;
+}
+
+// ---- dumps, refills, usage, diagnostics ----
+export const useTankEvents = (includeDismissed = false) =>
+  useQuery<{ events: TankEvent[] }>({
+    queryKey: ["compass", "history", "events", includeDismissed],
+    queryFn: () => api(`/api/compass/events${includeDismissed ? "?include_dismissed=true" : ""}`),
+    refetchInterval: 120_000,
+  });
+
+export const useTankUsage = () =>
+  useQuery<UsageInfo>({ queryKey: ["compass", "history", "usage"], queryFn: () => api("/api/compass/usage"), refetchInterval: 120_000 });
+
+export const useDiagnostics = (enabled: boolean) =>
+  useQuery<Diagnostics>({ queryKey: ["compass", "diagnostics"], queryFn: () => api("/api/compass/diagnostics"), enabled, refetchInterval: 15_000 });
+
+export const useChecklistStatus = (enabled: boolean) =>
+  useQuery<ChecklistStatus>({ queryKey: ["compass", "current", "checklist"], queryFn: () => api("/api/compass/checklist-status"), enabled, refetchInterval: 30_000 });
+
+export interface NewEventVars { device: string; kind: "dump" | "refill"; at?: string; note?: string }
+
+/** Log, dismiss/restore or delete a dump or refill. */
+export function useEventActions(onError?: (msg: string) => void) {
+  const qc = useQueryClient();
+  const done = { onError: (err: unknown) => onError?.(errorMessage(err)), onSettled: () => qc.invalidateQueries({ queryKey: ["compass", "history"] }) };
+  return {
+    log: useMutation({ mutationFn: (v: NewEventVars) => post<TankEvent>("/api/compass/events", v), ...done }),
+    dismiss: useMutation({ mutationFn: ({ id, dismissed }: { id: number; dismissed: boolean }) => patch<TankEvent>(`/api/compass/events/${id}`, { dismissed }), ...done }),
+    remove: useMutation({ mutationFn: (id: number) => api(`/api/compass/events/${id}`, { method: "DELETE" }), ...done }),
+  };
+}
+
+/** "3.5 days", "1 day", "—". */
+export function days(n: number | null | undefined): string {
+  if (n === null || n === undefined) return "—";
+  if (n < 1) return `${Math.round(n * 24)} h`;
+  return `${n % 1 === 0 ? n : n.toFixed(1)} day${n === 1 ? "" : "s"}`;
+}
+
+/** The step a tank reached, in words. */
+export function stepName(level: number): string {
+  return level <= 1 ? "empty" : level < 50 ? "about 1/3" : level < 90 ? "about 2/3" : "full";
 }

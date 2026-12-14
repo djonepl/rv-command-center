@@ -38,11 +38,13 @@ from rvcc.db import get_db
 from rvcc.modules import homeassistant as ha
 from rvcc.modules.homeassistant import MODULE as HA, connection_info
 from rvcc.modules.homeassistant import cache as ha_cache
+from rvcc.modules.homeassistant.models import HAEntity
 
 from . import floorplan as fp
 from . import history as hist
 from . import state as st
-from .models import CompassFloorplan
+from . import events as ev
+from .models import CompassEvent, CompassFloorplan
 from .kinds import (DEFAULT_GATEWAY, GATEWAY, KINDS, ROLES, SUBMODULES, SUBMODULES_OFF_BY_DEFAULT, TANK_TYPES,
                     default_devices)
 
@@ -153,6 +155,9 @@ class CompassSettings(BaseModel):
     scenes: list[Scene] = Field(default_factory=list, max_length=30, title="Lighting scenes")
     require_healthy_gateway: bool = Field(True, title="Only allow commands while the gateway is healthy")
     command_timeout_seconds: int = Field(15, ge=3, le=120, title="Command: wait for Home Assistant (seconds)")
+    detect_events: bool = Field(True, title="Infer tank dumps and fresh-water refills from the level history")
+    settle_minutes: int = Field(20, ge=5, le=240, title="Dump/refill detection: a level must hold (minutes)")
+    entity_prefix: str = Field("gd_compass_", max_length=60, title="Diagnostics: list Home Assistant entities containing")
 
     @model_validator(mode="after")
     def _check(self):
@@ -585,6 +590,9 @@ async def sample_job(ctx: JobContext) -> None:
         if time.monotonic() - _pruned["at"] > 3600:
             _pruned["at"] = time.monotonic()
             await hist.prune(session, s, ha_cache.now())
+        if s.detect_events:
+            if await detect_events(session, s, ha_cache.now()):
+                await _broadcast(ha_cache.now())
         fresh = [d for d in hist.tracked(s) if d.key not in _import_tried]
         if fresh and ctx.registry is not None and ctx.registry.is_enabled(HA):
             _import_tried.update(d.key for d in fresh)
@@ -724,18 +732,238 @@ async def set_positions(body: Positions, request: Request, user: User = Depends(
     return {"positions": {d["key"]: d["floorplan"] for d in devices if d["floorplan"]}}
 
 
+# ---- dumps, refills and tank usage -----------------------------------------------------------------
+DETECT_DAYS = 45
+EVENT_KINDS = {"grey": "dump", "black": "dump", "fresh": "refill"}
+
+
+def _event_dict(e: CompassEvent) -> dict:
+    return {"id": e.id, "device_key": e.device_key, "kind": e.kind, "at": e.at, "source": e.source,
+            "inferred": e.source == "inferred", "from_pct": e.from_pct, "to_pct": e.to_pct, "note": e.note,
+            "dismissed": e.dismissed, "created_by": e.created_by, "created_at": e.created_at}
+
+
+def _tanks(s: CompassSettings) -> list[DeviceConfig]:
+    return [d for d in hist.tracked(s) if d.kind == "holding_tank" and d.tank_type in EVENT_KINDS]
+
+
+async def detect_events(session: AsyncSession, s: CompassSettings, now: datetime) -> int:
+    """Add inferred dumps/refills found in the recent history. Existing ones (dismissed too) are never re-added."""
+    tanks = _tanks(s)
+    if not tanks:
+        return 0
+    start = now - timedelta(days=DETECT_DAYS)
+    pts = await hist.series(session, [d.key for d in tanks], start, now)
+    have = set((await session.execute(select(CompassEvent.device_key, CompassEvent.kind, CompassEvent.at)
+                                      .where(CompassEvent.source == "inferred", CompassEvent.at >= start))).all())
+    n = 0
+    for d in tanks:
+        for f in ev.infer([(at, v) for at, v in pts[d.key]], d.tank_type, timedelta(minutes=s.settle_minutes), now):
+            if (d.key, f.kind, f.at) in have:
+                continue
+            session.add(CompassEvent(device_key=d.key, kind=f.kind, at=f.at, source="inferred", from_pct=f.from_pct,
+                                     to_pct=f.to_pct, note="", dismissed=False, created_at=now))
+            have.add((d.key, f.kind, f.at))
+            n += 1
+    if n:
+        await session.commit()
+    return n
+
+
+def _visible_tanks(s: CompassSettings, role: str) -> dict[str, DeviceConfig]:
+    return {d.key: d for d in _tanks(s) if visible(s, d, role)}
+
+
+@router.get("/events")
+async def list_events(request: Request, device: str | None = None, include_dismissed: bool = False,
+                      limit: int = Query(100, ge=1, le=500), user: User = Depends(current_user),
+                      db: AsyncSession = Depends(get_db)) -> dict:
+    """Dumps and refills, newest first: logged by hand, or inferred (always marked inferred)."""
+    tanks = _visible_tanks(settings_from(request.app.state.registry), user.role)
+    keys = [k for k in tanks if device is None or k == device]
+    q = select(CompassEvent).where(CompassEvent.device_key.in_(keys or [""]))
+    if not include_dismissed:
+        q = q.where(CompassEvent.dismissed.is_(False))
+    rows = (await db.execute(q.order_by(CompassEvent.at.desc()).limit(limit))).scalars().all()
+    return {"events": [_event_dict(e) | {"device_name": tanks[e.device_key].name} for e in rows]}
+
+
+class NewEvent(BaseModel):
+    device: str = Field(min_length=1, max_length=32)
+    kind: Literal["dump", "refill"]
+    at: datetime | None = None
+    note: str = Field("", max_length=200)
+
+
+@router.post("/events", status_code=201)
+async def log_event(body: NewEvent, request: Request, user: User = Depends(require_role(Role.member)),
+                    db: AsyncSession = Depends(get_db)) -> dict:
+    """Log a dump or refill by hand. It is only a record: nothing is switched or completed."""
+    s = settings_from(request.app.state.registry)
+    d = _visible_tanks(s, user.role).get(body.device)
+    if d is None:
+        raise HTTPException(404, detail={"code": "not_found", "message": "No such tank."})
+    if EVENT_KINDS[d.tank_type] != body.kind:
+        raise HTTPException(422, detail={"code": "bad_kind",
+                                         "message": f"{d.name} takes a {EVENT_KINDS[d.tank_type]}, not a {body.kind}."})
+    now = ha_cache.now()
+    at = body.at or now
+    if at.tzinfo is None or at > now + timedelta(minutes=5):
+        raise HTTPException(422, detail={"code": "bad_time", "message": "Give a time with a time zone, not in the future."})
+    e = CompassEvent(device_key=d.key, kind=body.kind, at=at, source="manual", note=body.note.strip(),
+                     dismissed=False, created_by=user.id, created_at=now)
+    db.add(e)
+    audit.record(db, "compass.event_logged", actor_id=user.id, target=d.key, detail={"kind": body.kind})
+    await db.commit()
+    await _broadcast(now)
+    return _event_dict(e)
+
+
+class EventPatch(BaseModel):
+    dismissed: bool
+
+
+async def _event_for(db: AsyncSession, request: Request, user: User, event_id: int) -> CompassEvent:
+    e = await db.get(CompassEvent, event_id)
+    if e is None or e.device_key not in _visible_tanks(settings_from(request.app.state.registry), user.role):
+        raise HTTPException(404, detail={"code": "not_found", "message": "No such event."})
+    return e
+
+
+@router.patch("/events/{event_id}")
+async def patch_event(event_id: int, body: EventPatch, request: Request, user: User = Depends(require_role(Role.member)),
+                      db: AsyncSession = Depends(get_db)) -> dict:
+    """Dismiss a wrong inferred event (or restore it). Dismissed events are kept so detection skips them."""
+    e = await _event_for(db, request, user, event_id)
+    e.dismissed = body.dismissed
+    await db.commit()
+    await _broadcast(ha_cache.now())
+    return _event_dict(e)
+
+
+@router.delete("/events/{event_id}")
+async def delete_event(event_id: int, request: Request, user: User = Depends(require_role(Role.member)),
+                       db: AsyncSession = Depends(get_db)) -> dict:
+    """Delete a manual entry (its author or an admin). Inferred events can only be dismissed."""
+    e = await _event_for(db, request, user, event_id)
+    if e.source != "manual":
+        raise HTTPException(409, detail={"code": "inferred", "message": "Inferred events can be dismissed, not deleted."})
+    if e.created_by != user.id and not ROLE_RANK[Role(user.role)] >= ROLE_RANK[Role.admin]:
+        raise HTTPException(403, detail={"code": "forbidden", "message": "Only the person who logged it or an admin."})
+    await db.delete(e)
+    await db.commit()
+    await _broadcast(ha_cache.now())
+    return {"deleted": event_id}
+
+
+@router.get("/usage")
+async def tank_usage(request: Request, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict:
+    """Per tank: last dump (grey/black) or refill (fresh), days since, average days between, and when the
+    level reached each step afterwards. Built from stepped sensors, so every figure is approximate."""
+    s = settings_from(request.app.state.registry)
+    tanks = _visible_tanks(s, user.role)
+    now = ha_cache.now()
+    out = {}
+    for d in tanks.values():
+        start = now - timedelta(days=d.keep_days)
+        pts = (await hist.series(db, [d.key], start, now))[d.key]
+        rows = (await db.execute(select(CompassEvent).where(CompassEvent.device_key == d.key,
+                                                            CompassEvent.dismissed.is_(False))
+                                 .order_by(CompassEvent.at))).scalars().all()
+        u = ev.usage([(at, v) for at, v in pts], [_event_dict(e) for e in rows], d.tank_type, now)
+        out[d.key] = {"name": d.name, "tank_type": d.tank_type, **u}
+    return {"at": now, "detect_events": s.detect_events, "settle_minutes": s.settle_minutes, "tanks": out}
+
+
+# ---- advanced diagnostics -------------------------------------------------------------------------
+@router.get("/diagnostics")
+async def diagnostics(request: Request, _: User = Depends(require_role(Role.admin)),
+                      db: AsyncSession = Depends(get_db)) -> dict:
+    """Everything Home Assistant reports for the Compass entities, raw, for troubleshooting. Read only.
+
+    The relay 'DTC' attributes are passed through untouched and marked unverified. Nothing here can
+    clear faults, pair, reset the controller or clear the motion lockout. Entities that match the
+    prefix but are not configured are listed as discovered: they are not assumed to exist on this RV.
+    """
+    reg = request.app.state.registry
+    s = settings_from(reg)
+    conn = await connection_info(db, reg)
+    configured = {d.entity_id: d for d in s.devices}
+    gateway = {e: role for role, e in s.gateway.items() if e}
+    q = select(HAEntity)
+    prefix = s.entity_prefix.strip()
+    if prefix:
+        q = q.where((HAEntity.entity_id.in_(list(configured) + list(gateway))) | HAEntity.entity_id.contains(prefix))
+    else:
+        q = q.where(HAEntity.entity_id.in_(list(configured) + list(gateway) or [""]))
+    rows = {r.entity_id: r for r in (await db.execute(q.order_by(HAEntity.entity_id))).scalars()}
+    cached = await _cached(db, sorted(set(configured) | set(gateway)))
+    health = st.gateway_health(s.gateway, cached, conn["state"])
+    entities = []
+    for eid in sorted(set(rows) | set(configured) | set(gateway)):
+        r = rows.get(eid)
+        d = configured.get(eid)
+        c = cached.get(eid) or (st.Cached(True, r.state, r.attributes or {}, r.unit, r.last_changed,
+                                          r.last_reported or r.last_updated) if r is not None and r.present else st.MISSING)
+        entities.append({
+            "entity_id": eid, "device_key": d.key if d else None, "name": d.name if d else (r.friendly_name if r else None),
+            "kind": d.kind if d else None, "gateway_role": gateway.get(eid),
+            "status": "configured" if d or eid in gateway else "discovered",
+            "found": r is not None and r.present, "state": r.state if r is not None and r.present else None,
+            "unit": r.unit if r else None, "attributes": (r.attributes or {}) if r is not None and r.present else {},
+            "last_changed": r.last_changed if r else None, "last_updated": r.last_updated if r else None,
+            "last_reported": r.last_reported if r else None, "raw_diagnostics": st.raw_diagnostics(c),
+        })
+    return {"at": ha_cache.now(), "health": health,
+            "connection": {k: conn[k] for k in ("state", "last_success_at", "last_error", "live")},
+            "prefix": prefix, "entities": entities,
+            "note": "Raw values as Home Assistant reports them. Relay codes (dtc_*) are unverified: not confirmed faults, "
+                    "not amps or watts."}
+
+
+# ---- read-only status for the travel checklist -------------------------------------------------------
+@router.get("/checklist-status")
+async def checklist_status(request: Request, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict:
+    """Facts shown next to the travel checklist, for reference only. Checklist tasks are never ticked from
+    these values: slide and awning sensors report movement status (such as Stopped), not position."""
+    reg = request.app.state.registry
+    snap = await snapshot(db, reg, user.role)
+    items = []
+    for v in snap["devices"]:
+        if v["kind"] in ("slide", "awning", "leveler"):
+            items.append({"key": v["key"], "group": "motion", "name": v["name"],
+                          "text": v["state"] if v["available"] else "Unavailable", "available": v["available"],
+                          "note": "Movement status, not position" if v["kind"] != "leveler" else None})
+        elif v["kind"] == "holding_tank":
+            items.append({"key": v["key"], "group": "tanks", "name": v["name"],
+                          "text": v["fill_label"] if v["value"] is not None else "Unavailable",
+                          "available": v["value"] is not None, "severity": v.get("severity")})
+        elif v["kind"] in ("water_pump", "tank_heater"):
+            text = "Unavailable" if v.get("is_on") is None else ("On" if v["is_on"] else "Off")
+            items.append({"key": v["key"], "group": "water", "name": v["name"], "text": text,
+                          "available": v.get("is_on") is not None})
+    lights_on = [v["name"] for v in snap["devices"] if v["submodule"] == "lighting" and v.get("is_on")]
+    lockout = snap["health"]["in_motion_lockout"]
+    return {"at": snap["at"], "health": {k: snap["health"][k] for k in ("status", "label")},
+            "in_motion_lockout": lockout, "lights_on": lights_on, "items": items,
+            "note": "For reference only. Nothing here ticks a checklist task."}
+
+
 manifest = ModuleManifest(
-    id=MODULE, name="Compass Connect", version="0.12.0",
+    id=MODULE, name="Compass Connect", version="0.13.0",
     description="Grand Design Compass Connect (Lippert OneControl) through Home Assistant: lights with dimming, "
-                "scenes and a floorplan, holding tanks with history and alerts, water pump and tank heater, gateway health. Commands only for lights, water pump and tank heater; "
+                "scenes and a floorplan, holding tanks with history, alerts and dump/refill tracking, water pump and tank heater, "
+                "slide/awning/leveler status, gateway health and raw diagnostics. Commands only for lights, water pump and tank heater; "
                 "slides, awnings, leveling and generator are monitoring only.",
     depends_on=("control_center", HA), settings_model=CompassSettings,
     nav=[NavEntry(id="compass.lighting", label="Lighting", path="/lighting", icon="bulb"),
-         NavEntry(id="compass.tanks", label="Tanks", path="/tanks", icon="tank")],
+         NavEntry(id="compass.tanks", label="Tanks", path="/tanks", icon="tank"),
+         NavEntry(id="compass.status", label="Compass", path="/compass", icon="gauge")],
     cards=[CardSpec(id="compass.lighting", title="Lighting", default_order=8),
            CardSpec(id="compass.tanks", title="Holding tanks", default_order=9),
            CardSpec(id="compass.floorplan", title="Floorplan", default_order=7),
            CardSpec(id="compass.utilities", title="Water & utilities", default_order=10),
+           CardSpec(id="compass.motion", title="Slides & leveling", default_order=11),
            CardSpec(id="compass.health", title="Compass", default_order=40)],
     router=router, alert_conditions=alert_conditions,
     jobs=[JobSpec(name="sample", interval_seconds=300, run=sample_job)],

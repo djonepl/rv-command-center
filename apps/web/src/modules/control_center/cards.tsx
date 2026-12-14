@@ -14,7 +14,7 @@ import { TripMapCard } from "../trips/TripMapCard";
 import { MaintenanceCard } from "../maintenance/MaintenanceCard";
 import { PropaneCard } from "../propane/PropaneCard";
 import { InverterCard, SolarCard } from "../tbb_power/cards";
-import { CompassHealthCard, FloorplanCard, HoldingTanksCard, LightingCard, UtilitiesCard } from "../compass/cards";
+import { CompassHealthCard, FloorplanCard, HoldingTanksCard, LightingCard, MotionCard, UtilitiesCard } from "../compass/cards";
 import { useModules } from "../../core/hooks";
 
 export interface CardProps {
@@ -536,4 +536,5 @@ export const CARDS: Record<string, (p: CardProps) => ReactNode> = {
   "compass.health": CompassHealthCard,
   "compass.floorplan": FloorplanCard,
   "compass.utilities": UtilitiesCard,
+  "compass.motion": MotionCard,
 };
