@@ -4,6 +4,21 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-14
+
+### Added
+- **TBB Power** module: the TBB SF100-50 MPPT solar charger, read from the TBB Power v0.1.0 integration in Home Assistant through the existing Home Assistant connection. The token stays on the server. Monitoring only: nothing is ever sent to the charger.
+- **Solar charger card** for the dashboard and wall display: solar output, PV voltage, battery voltage, charging current (also as a share of the maximum charge current), internal temperature, device status and time since the last update.
+- **Solar page**: live values, Home Assistant connection status and last successful update, rated battery voltage and maximum charge current, and charts for solar production, PV voltage, battery voltage and charging current over 6 h, 24 h, 7 d and 30 d. A table lists each mapped entity with its value, status and report time.
+- Devices and the Home Assistant entity for each measurement are settings (Modules › TBB Power), seeded with the seven TBB Power entities. Devices have a kind, so other TBB devices such as the NH2000L inverter can be added as new kinds once their entities exist.
+- Battery voltage and charging current show 2 decimals, PV voltage and temperature 1. Units come from each entity in Home Assistant.
+- Unavailable, unknown, missing, stale (no report for 60 s, a setting) and disconnected readings are shown as such and never as 0. A stale value stays visible, dimmed and marked stale. History leaves gaps instead of storing zeros.
+- History is stored every 60 s and kept for 365 days. The last 10 days are imported from Home Assistant's history on first start, or with **Import history from Home Assistant**. See docs/TBB-POWER.md.
+- Home Assistant module: **Read live entities every** (5 s by default). Modules can ask for a few entities to be read this often on top of the 30 s full read.
+
+### Fixed
+- A propane test depended on the time of day.
+
 ## [0.8.0] - 2026-12-14
 
 ### Added

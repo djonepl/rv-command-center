@@ -32,7 +32,7 @@ class HAClient:
     async def __aexit__(self, *exc) -> None:
         await self._http.aclose()
 
-    async def _get(self, path: str, params: dict | None = None) -> Any:
+    async def _get(self, path: str, params: dict | None = None, *, missing_ok: bool = False) -> Any:
         last: Exception | None = None
         for attempt in range(self.retries + 1):
             if attempt:
@@ -52,6 +52,8 @@ class HAClient:
             if r.status_code == 403:
                 raise AdapterError("Home Assistant refused access (HTTP 403). Check the user's permissions.")
             if r.status_code == 404:
+                if missing_ok:
+                    return None
                 raise AdapterError(f"Home Assistant has no {path.split('?')[0]} (HTTP 404).")
             if r.status_code >= 500:
                 last = AdapterError(f"Home Assistant answered HTTP {r.status_code}.")
@@ -78,8 +80,10 @@ class HAClient:
             raise AdapterError("Home Assistant sent an unexpected answer for /api/states.")
         return data
 
-    async def state(self, entity_id: str) -> dict:
-        return await self._get(f"/api/states/{entity_id}")
+    async def state(self, entity_id: str, *, missing_ok: bool = False) -> dict | None:
+        """GET /api/states/<entity_id>. With missing_ok, an entity Home Assistant does not have gives None."""
+        data = await self._get(f"/api/states/{entity_id}", missing_ok=missing_ok)
+        return data if isinstance(data, dict) else None
 
     async def history(self, entity_ids: list[str], start: datetime, end: datetime | None = None) -> list[list[dict]]:
         """State changes per entity from Home Assistant's recorder (10 days by default)."""

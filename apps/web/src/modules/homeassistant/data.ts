@@ -15,5 +15,5 @@ export const useHAEntities = (f: EntityFilter, enabled = true) =>
   });
 
 export const STATE_LABEL: Record<HAStatus["state"], string> = {
-  not_set_up: "Not set up", connecting: "Connecting…", connected: "Connected", stale: "No recent data", error: "Connection problem",
+  not_set_up: "Not set up", connecting: "Connecting…", connected: "Connected", stale: "No recent data", error: "Connection problem", disabled: "Turned off",
 };

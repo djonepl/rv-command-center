@@ -17,10 +17,11 @@ The token is stored on the RV server in the module's secret settings, apart from
 
 ### How data flows
 
-- Every **30 seconds** (the *Read Home Assistant every* setting) the server reads all states with one `GET /api/states` request and keeps them in its own cache. Each request has a **5 second** timeout (also a setting), with one retry.
+- Every **30 seconds** (the *Read all of Home Assistant every* setting) the server reads all states with one `GET /api/states` request and keeps them in its own cache. Each request has a **5 second** timeout (also a setting), with one retry.
 - After 3 failed reads in a row it waits longer between attempts, up to 5 minutes, and raises a **Home Assistant not reachable** alert. The alert clears by itself when reads work again.
 - The settings panel shows the connection status, the last successful read, the last error, the entity count and the Home Assistant version.
-- Modules (propane today) read the cache and are told when it changes. A later version can subscribe to Home Assistant's WebSocket `state_changed` events for instant updates. Those events will feed the same cache, so no module has to change.
+- Live screens can also ask for a few entities to be read faster. Every **5 seconds** (the *Read live entities every* setting) the server reads just those entities, one `GET /api/states/<entity id>` each. The TBB solar charger uses this. The full read and the fast read take turns writing the cache.
+- Modules (propane and TBB Power today) read the cache and are told when it changes. A later version can subscribe to Home Assistant's WebSocket `state_changed` events for instant updates. Those events will feed the same cache, so no module has to change.
 
 ### Any Home Assistant sensor on the existing cards
 
@@ -63,7 +64,8 @@ Colours: green is normal, amber is a warning, red is critical, and gray is offli
 | Critical sensor battery | 10% | Critical sensor battery (%) |
 | Poor reading quality | below 50% | Poor reading quality below (%) |
 | Stale sensor | 10 minutes without a report | Stale after (minutes) |
-| Home Assistant polling | 30 seconds | Home Assistant module: Read every (seconds) |
+| Home Assistant polling | 30 seconds | Home Assistant module: Read all of Home Assistant every (seconds) |
+| Live entities (solar charger) | 5 seconds | Home Assistant module: Read live entities every (seconds) |
 
 - An unavailable sensor is **never** shown as an empty tank. The tank turns gray and keeps its last known reading, marked with its age.
 - If a tank has never had a reading, the combined total says **Incomplete** and shows *at least* the known pounds. It never counts the missing tank as zero.

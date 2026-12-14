@@ -46,7 +46,7 @@ export function HAPanel() {
         </div>
       )}
       {s?.last_error && <p className="small error">Last error{s.last_error_at ? ` (${ago(s.last_error_at)})` : ""}: {s.last_error}{s.consecutive_failures > 1 ? ` · ${s.consecutive_failures} failures in a row, retrying` : ""}</p>}
-      <p className="muted small">The token is stored on the RV server only. It is never sent to browsers or written to logs. Read every {s?.poll_seconds ?? 30} seconds; screens get the cached values.</p>
+      <p className="muted small">The token is stored on the RV server only. It is never sent to browsers or written to logs. Everything is read every {s?.poll_seconds ?? 30} s{s?.watched_entities ? `, and the ${s.watched_entities} entities live screens watch every ${s.fast_poll_seconds} s` : ""}; screens get the cached values.</p>
 
       <h3>ENTITIES</h3>
       <div className="row ha-filters">

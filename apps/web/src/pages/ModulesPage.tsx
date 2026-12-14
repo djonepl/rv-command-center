@@ -5,11 +5,13 @@ import { useModules } from "../core/hooks";
 import type { ModuleInfo } from "../core/types";
 import { HAPanel } from "../modules/homeassistant/HAPanel";
 import { PropaneSettings } from "../modules/propane/PropaneSettings";
+import { TbbSettings } from "../modules/tbb_power/TbbSettings";
 
 /** Modules whose settings need more than the generic form. */
 const CUSTOM_SETTINGS: Record<string, (m: ModuleInfo) => ReactNode> = {
   homeassistant: (m) => <><ModuleSettings module={m} /><HAPanel /></>,
   propane: () => <PropaneSettings />,
+  tbb_power: () => <TbbSettings />,
 };
 
 export function ModulesPage() {

@@ -34,8 +34,40 @@ def on_update(module_id: str, fn: Listener) -> None:
         _listeners.append((module_id, fn))
 
 
-async def notify(session: AsyncSession, registry: Any, changed: set[str]) -> None:
+# Watchers: (module id, fn(registry) -> entity ids). The Home Assistant module reads these entities
+# every few seconds (fast_poll_seconds) on top of the full poll, while the watching module is enabled.
+# A WebSocket subscription could later replace this without changing the watching modules.
+Watcher = Callable[[Any], list[str]]
+_watchers: list[tuple[str, Watcher]] = []
+
+
+def watch(module_id: str, fn: Watcher) -> None:
+    if (module_id, fn) not in _watchers:
+        _watchers.append((module_id, fn))
+
+
+def watched(registry: Any) -> dict[str, set[str]]:
+    """Entity id -> the enabled modules that watch it."""
+    out: dict[str, set[str]] = {}
+    for module_id, fn in list(_watchers):
+        if registry is not None and not registry.is_enabled(module_id):
+            continue
+        try:
+            ids = fn(registry)
+        except Exception:
+            log.exception("Home Assistant watcher %s failed", module_id)
+            continue
+        for eid in ids:
+            if eid and "." in eid:
+                out.setdefault(eid, set()).add(module_id)
+    return out
+
+
+async def notify(session: AsyncSession, registry: Any, changed: set[str], only: set[str] | None = None) -> None:
+    """Call consumers back. `only` limits it to those modules (the fast watch tells just its watchers)."""
     for module_id, fn in list(_listeners):
+        if only is not None and module_id not in only:
+            continue
         if registry is not None and not registry.is_enabled(module_id):
             continue
         try:
@@ -95,6 +127,17 @@ async def apply_states(session: AsyncSession, states: list[dict], *, full: bool 
                                   .values(present=False, state=None))
             changed.update(gone)
     return changed
+
+
+async def mark_gone(session: AsyncSession, entity_ids: list[str]) -> set[str]:
+    """Entities Home Assistant no longer has (HTTP 404 on a single read). Returns those that were present."""
+    if not entity_ids:
+        return set()
+    present = set((await session.execute(select(HAEntity.entity_id).where(
+        HAEntity.entity_id.in_(entity_ids), HAEntity.present.is_(True)))).scalars())
+    if present:
+        await session.execute(update(HAEntity).where(HAEntity.entity_id.in_(present)).values(present=False, state=None))
+    return present
 
 
 async def connection(session: AsyncSession) -> HAConnection:
