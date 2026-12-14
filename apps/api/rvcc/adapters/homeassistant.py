@@ -1,0 +1,120 @@
+"""Home Assistant REST API client (read-only).
+
+Uses a long-lived access token sent as "Authorization: Bearer". Only GET endpoints are used,
+so nothing in Home Assistant can be changed from here.
+
+The token is kept inside the client's headers. It is never put in an error message, a URL,
+a log line or anything returned to the browser.
+"""
+
+import asyncio
+from datetime import datetime
+from typing import Any
+
+import httpx
+
+from . import AdapterError
+
+
+class HAClient:
+    def __init__(self, base_url: str, token: str, *, timeout: float = 5.0, retries: int = 1,
+                 transport: httpx.AsyncBaseTransport | None = None) -> None:
+        self.base = base_url.rstrip("/")
+        self.retries = max(0, retries)
+        self._http = httpx.AsyncClient(
+            timeout=timeout, transport=transport, follow_redirects=False,
+            headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+        )
+
+    async def __aenter__(self) -> "HAClient":
+        return self
+
+    async def __aexit__(self, *exc) -> None:
+        await self._http.aclose()
+
+    async def _get(self, path: str, params: dict | None = None) -> Any:
+        last: Exception | None = None
+        for attempt in range(self.retries + 1):
+            if attempt:
+                await asyncio.sleep(min(2.0, 0.5 * attempt))  # short backoff before a retry
+            try:
+                r = await self._http.get(self.base + path, params=params)
+            except httpx.TimeoutException as exc:
+                last = AdapterError(f"Home Assistant at {self.base} did not answer in time.")
+                last.__cause__ = exc
+                continue
+            except httpx.HTTPError as exc:
+                last = AdapterError(f"Home Assistant not reachable at {self.base} ({exc.__class__.__name__}).")
+                last.__cause__ = exc
+                continue
+            if r.status_code == 401:
+                raise AdapterError("Home Assistant rejected the access token (HTTP 401). Create a new long-lived token.")
+            if r.status_code == 403:
+                raise AdapterError("Home Assistant refused access (HTTP 403). Check the user's permissions.")
+            if r.status_code == 404:
+                raise AdapterError(f"Home Assistant has no {path.split('?')[0]} (HTTP 404).")
+            if r.status_code >= 500:
+                last = AdapterError(f"Home Assistant answered HTTP {r.status_code}.")
+                continue
+            if r.status_code >= 400:
+                raise AdapterError(f"Home Assistant answered HTTP {r.status_code}.")
+            try:
+                return r.json()
+            except ValueError as exc:
+                raise AdapterError("Home Assistant sent an answer that is not JSON. Is the address right?") from exc
+        assert last is not None
+        raise last
+
+    async def ping(self) -> dict:
+        """GET /api/ -> {"message": "API running."}"""
+        return await self._get("/api/")
+
+    async def config(self) -> dict:
+        return await self._get("/api/config")
+
+    async def states(self) -> list[dict]:
+        data = await self._get("/api/states")
+        if not isinstance(data, list):
+            raise AdapterError("Home Assistant sent an unexpected answer for /api/states.")
+        return data
+
+    async def state(self, entity_id: str) -> dict:
+        return await self._get(f"/api/states/{entity_id}")
+
+    async def history(self, entity_ids: list[str], start: datetime, end: datetime | None = None) -> list[list[dict]]:
+        """State changes per entity from Home Assistant's recorder (10 days by default)."""
+        if not entity_ids:
+            return []
+        params: dict[str, str] = {"filter_entity_id": ",".join(entity_ids), "no_attributes": "",
+                                  "significant_changes_only": "0"}
+        if end is not None:
+            params["end_time"] = end.isoformat()
+        data = await self._get(f"/api/history/period/{start.isoformat()}", params)
+        return data if isinstance(data, list) else []
+
+
+def parse_history(raw: list[list[dict]]) -> dict[str, list[tuple[datetime, str]]]:
+    """[[{entity_id, state, last_changed}, ...], ...] -> {entity_id: [(time, state), ...]}"""
+    out: dict[str, list[tuple[datetime, str]]] = {}
+    for series in raw or []:
+        if not series:
+            continue
+        eid = next((p.get("entity_id") for p in series if p.get("entity_id")), None)
+        if not eid:
+            continue
+        points = []
+        for p in series:
+            at = parse_time(p.get("last_reported") or p.get("last_changed") or p.get("last_updated"))
+            if at is not None:
+                points.append((at, str(p.get("state"))))
+        out[eid] = sorted(points)
+    return out
+
+
+def parse_time(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None

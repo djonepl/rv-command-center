@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { ChecklistHome } from "./checklist/ChecklistHome";
 import { ControlCenterHome } from "./control_center/ControlCenterHome";
 import { MaintenancePage } from "./maintenance/MaintenancePage";
+import { PropanePage } from "./propane/PropanePage";
 import { StaysPage } from "./reservations/StaysPage";
 import { TripsPage } from "./trips/TripsPage";
 
@@ -17,4 +18,5 @@ export const modulePages: Record<string, { path: string; element: ReactNode }[]>
   reservations: [{ path: "/stays", element: <StaysPage /> }],
   trips: [{ path: "/trips", element: <TripsPage /> }],
   maintenance: [{ path: "/maintenance", element: <MaintenancePage /> }],
+  propane: [{ path: "/propane", element: <PropanePage /> }],
 };

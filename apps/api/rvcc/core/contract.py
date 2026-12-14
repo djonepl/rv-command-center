@@ -57,6 +57,25 @@ EventHandler = Callable[["Event", "AsyncSession"], Awaitable[None]]
 
 
 @dataclass(frozen=True)
+class AlertCondition:
+    """A condition a module currently sees. The alerts module raises, updates and clears alerts from these.
+
+    The key identifies the condition: while it keeps being reported the alert stays (no repeat
+    notification); a change to a more severe level re-notifies; when it is no longer reported it clears.
+    """
+
+    key: str
+    severity: str  # info, warning, critical
+    title: str
+    detail: str
+    module: str
+    entity_id: str | None = None
+
+
+AlertSource = Callable[["AsyncSession", Any], Awaitable[list[AlertCondition]]]
+
+
+@dataclass(frozen=True)
 class TestResult:
     ok: bool
     detail: str
@@ -81,6 +100,8 @@ class ModuleManifest:
     # event type -> handler. Handlers must be idempotent (events can be redelivered).
     event_handlers: dict[str, EventHandler] = field(default_factory=dict)
     test_connection: Callable[[dict[str, Any]], Awaitable[TestResult]] | None = None
+    # Optional: called by the alerts module on each check while this module is enabled.
+    alert_conditions: AlertSource | None = None
 
     def public(self) -> dict[str, Any]:
         return {

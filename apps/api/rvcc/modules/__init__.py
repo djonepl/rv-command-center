@@ -8,9 +8,11 @@ def builtin_manifests() -> list[ModuleManifest]:
     from rvcc.modules.checklist import manifest as checklist
     from rvcc.modules.control_center import manifest as control_center
     from rvcc.modules.location import manifest as location
+    from rvcc.modules.homeassistant import manifest as homeassistant
     from rvcc.modules.maintenance import manifest as maintenance
     from rvcc.modules.network import manifest as network
     from rvcc.modules.power import manifest as power
+    from rvcc.modules.propane import manifest as propane
     from rvcc.modules.reservations import manifest as reservations
     from rvcc.modules.rv_sensors import manifest as rv_sensors
     from rvcc.modules.starlink import manifest as starlink
@@ -18,4 +20,5 @@ def builtin_manifests() -> list[ModuleManifest]:
     from rvcc.modules.unifi import manifest as unifi
     from rvcc.modules.weather import manifest as weather
 
-    return [control_center, checklist, power, rv_sensors, location, weather, network, starlink, unifi, reservations, trips, maintenance, alerts]
+    return [control_center, checklist, power, rv_sensors, location, weather, network, starlink, unifi, reservations, trips, maintenance,
+            homeassistant, propane, alerts]

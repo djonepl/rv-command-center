@@ -12,6 +12,8 @@ import {
 import type { DataStatus, EquipmentWithReading } from "./types";
 import { TripMapCard } from "../trips/TripMapCard";
 import { MaintenanceCard } from "../maintenance/MaintenanceCard";
+import { PropaneCard } from "../propane/PropaneCard";
+import { useModules } from "../../core/hooks";
 
 export interface CardProps {
   units: Units;
@@ -101,7 +103,9 @@ export function PowerCard(_: CardProps) {
 // ---- Tanks ---------------------------------------------------------------------------
 export function TanksCard(_: CardProps) {
   const q = useSensors();
-  const tanks = q.data?.tanks ?? [];
+  // With the Propane module on, propane comes from Home Assistant on its own card, not here.
+  const propaneOn = useModules().data?.find((m) => m.id === "propane")?.enabled ?? false;
+  const tanks = (q.data?.tanks ?? []).filter((t) => !(propaneOn && t.config.tank_type === "propane"));
   return (
     <Card title="Tanks" status={tanks.length ? worstStatus(tanks.map((t) => t.reading.status)) : undefined}>
       {q.isLoading ? <Empty>Loading…</Empty> : tanks.length === 0 ? <SetupHint what="tanks" /> : (
@@ -509,4 +513,5 @@ export const CARDS: Record<string, (p: CardProps) => ReactNode> = {
   "checklist.progress": ChecklistCard,
   "trips.map": TripMapCard,
   "maintenance.card": MaintenanceCard,
+  "propane.card": PropaneCard,
 };

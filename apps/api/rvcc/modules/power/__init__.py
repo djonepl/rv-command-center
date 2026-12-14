@@ -1,7 +1,7 @@
 """Power: batteries, solar, shore power, loads, voltages and inverter/charger state.
 
 Which of these exist is configured as equipment (Control Center > Equipment), never hardcoded.
-Providers: simulated (demo). Victron/MQTT and Home Assistant adapters come in Phase 4.
+Providers: simulated (demo). With the homeassistant provider, each item's Source key is a Home Assistant entity id.
 """
 
 from typing import Literal
@@ -21,12 +21,19 @@ MODULE = "power"
 
 
 class PowerSettings(BaseModel):
-    provider: Literal["simulated"] = Field("simulated", title="Provider")
+    provider: Literal["simulated", "homeassistant"] = Field(
+        "simulated", title="Provider",
+        description="homeassistant reads each equipment item's Source key as a Home Assistant entity id.")
     poll_seconds: int = Field(10, ge=2, le=3600, title="Update every (seconds)")
 
 
 async def poll(ctx: JobContext, session: AsyncSession) -> list[telemetry.Reading]:
     s = PowerSettings.model_validate(ctx.settings)
+    if s.provider == "homeassistant":
+        from rvcc.modules.homeassistant.equipment import readings_for
+
+        return await readings_for(session, await equipment_for(session, MODULE), ctx.registry,
+                                  freshness=max(900, s.poll_seconds * 4))
     at = telemetry.now()
     return [
         telemetry.Reading(e.id, simulate.value_for(e, at), simulate.unit_for(e), at,

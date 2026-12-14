@@ -1,7 +1,7 @@
 """RV sensors: tanks, temperatures, humidity, leak and door sensors.
 
 Which sensors exist is configured as equipment (Control Center > Equipment), never hardcoded.
-Providers: simulated (demo). Home Assistant / MQTT adapters come in Phase 4.
+Providers: simulated (demo). With the homeassistant provider, each item's Source key is a Home Assistant entity id.
 """
 
 from typing import Literal
@@ -21,12 +21,19 @@ MODULE = "rv_sensors"
 
 
 class SensorSettings(BaseModel):
-    provider: Literal["simulated"] = Field("simulated", title="Provider")
+    provider: Literal["simulated", "homeassistant"] = Field(
+        "simulated", title="Provider",
+        description="homeassistant reads each equipment item's Source key as a Home Assistant entity id.")
     poll_seconds: int = Field(15, ge=2, le=3600, title="Update every (seconds)")
 
 
 async def poll(ctx: JobContext, session: AsyncSession) -> list[telemetry.Reading]:
     s = SensorSettings.model_validate(ctx.settings)
+    if s.provider == "homeassistant":
+        from rvcc.modules.homeassistant.equipment import readings_for
+
+        return await readings_for(session, await equipment_for(session, MODULE), ctx.registry,
+                                  freshness=max(900, s.poll_seconds * 4))
     at = telemetry.now()
     return [
         telemetry.Reading(e.id, simulate.value_for(e, at), simulate.unit_for(e), at,

@@ -155,7 +155,7 @@ Please keep within the [OpenStreetMap tile usage policy](https://operations.osmf
 
 ## Alerts
 
-Alerts are raised automatically from equipment thresholds, weather warnings and overdue maintenance (see [MAINTENANCE.md](MAINTENANCE.md)), and clear themselves when the condition goes away. Tap **Seen** to acknowledge one; if it gets worse (warning to critical) it needs acknowledging again. **Control Center > Alerts** keeps the history.
+Alerts are raised automatically from equipment thresholds, weather warnings, overdue maintenance (see [MAINTENANCE.md](MAINTENANCE.md)), propane levels and sensors, and a lost Home Assistant connection (see [HOME-ASSISTANT.md](HOME-ASSISTANT.md)), and clear themselves when the condition goes away. Tap **Seen** to acknowledge one; if it gets worse (warning to critical) it needs acknowledging again. **Control Center > Alerts** keeps the history.
 
 Weather alerts are supplemental. Never rely on them as your only severe weather warning.
 

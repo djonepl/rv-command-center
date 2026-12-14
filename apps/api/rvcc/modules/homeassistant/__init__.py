@@ -1,0 +1,284 @@
+"""Home Assistant: the hardware abstraction layer. Read-only (monitoring only, no commands).
+
+One background job reads every entity state from Home Assistant's REST API (GET /api/states)
+on a schedule and keeps them in a server-side cache (table ha_entities). Browsers never talk
+to Home Assistant: modules such as propane read the cache and are called back when it changes
+(cache.on_update). A WebSocket subscription to state_changed events can later feed the same
+cache through cache.apply_states(..., full=False) without changing any consumer.
+
+The long-lived access token is a secret setting: stored apart from other settings, never
+returned by the API, never logged and never put in an error message.
+"""
+
+import logging
+import time
+from datetime import timedelta
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field, SecretStr, field_validator
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from rvcc.adapters import AdapterError
+from rvcc.adapters.homeassistant import HAClient, parse_history
+from rvcc.core.contract import AlertCondition, JobContext, JobSpec, ModuleManifest, TestResult
+from rvcc.core.deps import current_user, require_role
+from rvcc.core.models import ModuleState, Role, User
+from rvcc.db import db as database
+from rvcc.db import get_db
+
+from . import cache
+from .cache import on_update  # noqa: F401  (re-exported for consumer modules)
+from .models import HAConnection, HAEntity
+
+log = logging.getLogger("rvcc.homeassistant")
+
+MODULE = "homeassistant"
+DEFAULT_URL = "http://10.100.0.20"
+
+
+class HASettings(BaseModel):
+    url: str = Field(DEFAULT_URL, title="Home Assistant address",
+                     description="For example http://10.100.0.20 or http://argus.home (no /api at the end).")
+    token: SecretStr | None = Field(None, title="Long-lived access token",
+                                    description="Create it in Home Assistant under your profile > Security.")
+    poll_seconds: int = Field(30, ge=5, le=3600, title="Read Home Assistant every (seconds)")
+    timeout_seconds: float = Field(5, ge=1, le=60, title="Request timeout (seconds)")
+    retries: int = Field(1, ge=0, le=5, title="Retries after a failed request")
+
+    @field_validator("url")
+    @classmethod
+    def _url(cls, v: str) -> str:
+        v = v.strip().rstrip("/")
+        if v.endswith("/api"):
+            v = v[:-4]
+        if v and not v.startswith(("http://", "https://")):
+            v = "http://" + v
+        return v
+
+
+class NotSetUp(Exception):
+    pass
+
+
+def client_for(settings: dict) -> HAClient:
+    """A client from full settings (with the token). Raises NotSetUp when there is no token."""
+    s = HASettings.model_validate(settings)
+    token = s.token.get_secret_value().strip() if s.token else ""
+    if not s.url or not token:
+        raise NotSetUp("enter the Home Assistant address and access token")
+    return HAClient(s.url, token, timeout=s.timeout_seconds, retries=s.retries)
+
+
+async def _set_health(session: AsyncSession, health: str, detail: str | None) -> None:
+    row = await session.get(ModuleState, MODULE)
+    if row is not None and (row.health != health or row.health_detail != detail):
+        row.health, row.health_detail, row.health_checked_at = health, detail, cache.now()
+
+
+async def refresh(session: AsyncSession, settings: dict, registry=None) -> int:
+    """Read every state from Home Assistant into the cache and tell consumers. Returns the entity count."""
+    conn = await cache.connection(session)
+    conn.last_attempt_at = cache.now()
+    try:
+        async with client_for(settings) as client:
+            states = await client.states()
+            if conn.ha_version is None or conn.consecutive_failures:
+                try:
+                    cfg = await client.config()
+                    conn.ha_version = str(cfg.get("version") or "")[:32] or None
+                    conn.location_name = str(cfg.get("location_name") or "")[:120] or None
+                except AdapterError:
+                    pass
+    except NotSetUp as exc:
+        conn.last_error, conn.last_error_at = f"Not set up yet: {exc}", cache.now()
+        await _set_health(session, "unknown", f"Not set up yet: {exc}")
+        await session.commit()
+        await cache.notify(session, registry, set())  # consumers re-check freshness
+        return 0
+    except AdapterError as exc:
+        conn.consecutive_failures = (conn.consecutive_failures or 0) + 1
+        conn.last_error, conn.last_error_at = str(exc)[:500], cache.now()
+        await _set_health(session, "error", str(exc)[:300])
+        await session.commit()
+        await cache.notify(session, registry, set())
+        raise
+    changed = await cache.apply_states(session, states)
+    conn.consecutive_failures, conn.last_success_at, conn.entity_count = 0, cache.now(), len(states)
+    conn.last_error = None
+    await _set_health(session, "ok", f"{len(states)} entities")
+    await session.commit()
+    await cache.notify(session, registry, changed)
+    return len(states)
+
+
+_backoff = {"until": 0.0}
+
+
+async def poll_job(ctx: JobContext) -> None:
+    """Runs every poll_seconds. After repeated failures it waits longer (up to 5 minutes) between tries."""
+    if time.monotonic() < _backoff["until"]:
+        return
+    async with database.session() as session:
+        full = await ctx.registry.full_settings(session, MODULE) if ctx.registry else ctx.settings
+        try:
+            await refresh(session, {**ctx.settings, **full}, ctx.registry)
+            _backoff["until"] = 0.0
+        except AdapterError as exc:
+            conn = await session.get(HAConnection, 1)
+            n = conn.consecutive_failures if conn else 1
+            poll = float(ctx.settings.get("poll_seconds") or 30)
+            wait = 0.0 if n < 3 else min(300.0, poll * 2 ** (n - 2))
+            _backoff["until"] = time.monotonic() + wait
+            log.warning("Home Assistant read failed (%s in a row): %s", n, exc)
+
+
+async def test_connection(settings: dict) -> TestResult:
+    try:
+        async with client_for(settings) as client:
+            ping = await client.ping()
+            cfg = await client.config()
+            states = await client.states()
+    except NotSetUp as exc:
+        return TestResult(False, f"Not set up yet: {exc}.")
+    except AdapterError as exc:
+        return TestResult(False, str(exc))
+    name = cfg.get("location_name") or "Home Assistant"
+    return TestResult(True, f"{ping.get('message', 'API running.')} {name}, version {cfg.get('version', '?')}, "
+                            f"{len(states)} entities visible to this user.")
+
+
+# ---- API -------------------------------------------------------------------------------------
+router = APIRouter(prefix="/api/homeassistant", tags=["homeassistant"])
+Admin = Depends(require_role(Role.admin))
+
+
+@router.get("/status")
+async def status(request: Request, _: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict:
+    """Connection health for screens and the settings page. Never includes the token."""
+    s = request.app.state.registry.settings_for(MODULE)
+    full = await request.app.state.registry.full_settings(db, MODULE)
+    conn = await db.get(HAConnection, 1)
+    row = await db.get(ModuleState, MODULE)
+    last_ok = conn.last_success_at if conn else None
+    poll = int(s.get("poll_seconds") or 30)
+    if not full.get("token"):
+        state = "not_set_up"
+    elif last_ok is None:
+        state = "error" if conn and conn.consecutive_failures else "connecting"
+    elif conn.consecutive_failures:
+        state = "error"
+    elif cache.now() - last_ok > timedelta(seconds=max(120, poll * 4)):
+        state = "stale"
+    else:
+        state = "connected"
+    return {
+        "state": state, "url": s.get("url"), "token_set": bool(full.get("token")),
+        "poll_seconds": poll, "timeout_seconds": s.get("timeout_seconds"),
+        "last_success_at": last_ok, "last_attempt_at": conn.last_attempt_at if conn else None,
+        "last_error": conn.last_error if conn else None, "last_error_at": conn.last_error_at if conn else None,
+        "consecutive_failures": conn.consecutive_failures if conn else 0,
+        "entity_count": conn.entity_count if conn else 0,
+        "ha_version": conn.ha_version if conn else None, "location_name": conn.location_name if conn else None,
+        "health": row.health if row else "unknown", "health_detail": row.health_detail if row else None,
+    }
+
+
+@router.post("/discover")
+async def discover(request: Request, _: User = Admin, db: AsyncSession = Depends(get_db)) -> dict:
+    """Read every entity from Home Assistant now (instead of waiting for the next poll)."""
+    registry = request.app.state.registry
+    full = {**registry.settings_for(MODULE), **await registry.full_settings(db, MODULE)}
+    try:
+        count = await refresh(db, full, registry)
+    except AdapterError as exc:
+        raise HTTPException(502, detail={"code": "homeassistant_error", "message": str(exc)}) from exc
+    conn = await db.get(HAConnection, 1)
+    if count == 0 and conn and conn.last_error:
+        raise HTTPException(400, detail={"code": "not_set_up", "message": conn.last_error})
+    return {"entity_count": count}
+
+
+def entity_out(r: HAEntity) -> dict:
+    v = cache.value_of(r.entity_id, r)
+    return {"entity_id": r.entity_id, "domain": r.domain, "name": r.friendly_name, "state": r.state,
+            "unit": r.unit, "device_class": r.device_class, "state_class": r.state_class,
+            "available": v.available, "present": r.present, "last_changed": r.last_changed,
+            "last_updated": r.last_updated, "last_reported": r.last_reported, "fetched_at": r.fetched_at}
+
+
+@router.get("/entities")
+async def entities(q: str = "", domain: str = "", device_class: str = "", unit: str = "",
+                   include_gone: bool = False, limit: int = Query(200, ge=1, le=5000),
+                   _: User = Admin, db: AsyncSession = Depends(get_db)) -> dict:
+    """The entity browser: cached entities filtered by text, domain, device class and unit."""
+    query = select(HAEntity)
+    if not include_gone:
+        query = query.where(HAEntity.present.is_(True))
+    if domain:
+        query = query.where(HAEntity.domain == domain)
+    if device_class:
+        query = query.where(HAEntity.device_class == device_class)
+    if unit:
+        query = query.where(HAEntity.unit == unit)
+    for word in q.lower().split():
+        like = f"%{word}%"
+        query = query.where(func.lower(HAEntity.entity_id).like(like) | func.lower(HAEntity.friendly_name).like(like))
+    total = await db.scalar(select(func.count()).select_from(query.subquery()))
+    rows = (await db.execute(query.order_by(HAEntity.entity_id).limit(limit))).scalars().all()
+    present = select(HAEntity).where(HAEntity.present.is_(True)).subquery()
+
+    async def facet(col):
+        return [v for v in (await db.execute(select(col).distinct().order_by(col))).scalars() if v]
+
+    return {
+        "total": total, "items": [entity_out(r) for r in rows],
+        "domains": await facet(present.c.domain), "device_classes": await facet(present.c.device_class),
+        "units": await facet(present.c.unit),
+    }
+
+
+@router.get("/entities/{entity_id}")
+async def entity(entity_id: str, _: User = Admin, db: AsyncSession = Depends(get_db)) -> dict:
+    row = await db.get(HAEntity, entity_id)
+    if row is None:
+        raise HTTPException(404, detail={"code": "not_found", "message": "Not in the cache. Discover entities first."})
+    return entity_out(row) | {"attributes": row.attributes}
+
+
+@router.get("/history")
+async def history(request: Request, entity_id: list[str] = Query(...), hours: int = Query(24, ge=1, le=24 * 30),
+                  _: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict:
+    """Numeric history straight from Home Assistant's recorder (10 days by default there)."""
+    registry = request.app.state.registry
+    full = {**registry.settings_for(MODULE), **await registry.full_settings(db, MODULE)}
+    start = cache.now() - timedelta(hours=hours)
+    try:
+        async with client_for(full) as client:
+            raw = await client.history(entity_id[:20], start)
+    except NotSetUp as exc:
+        raise HTTPException(400, detail={"code": "not_set_up", "message": str(exc)}) from exc
+    except AdapterError as exc:
+        raise HTTPException(502, detail={"code": "homeassistant_error", "message": str(exc)}) from exc
+    series = parse_history(raw)
+    return {"series": {eid: [[t.isoformat(), cache.to_number(s)] for t, s in pts] for eid, pts in series.items()}}
+
+
+async def alert_conditions(session: AsyncSession, registry) -> list[AlertCondition]:
+    """One alert while Home Assistant cannot be read (after 3 failed polls in a row)."""
+    conn = await session.get(HAConnection, 1)
+    if conn is None or (conn.consecutive_failures or 0) < 3:
+        return []
+    since = f"since {conn.last_success_at:%Y-%m-%d %H:%M} UTC" if conn.last_success_at else "yet"
+    return [AlertCondition("homeassistant:connection", "warning", "Home Assistant not reachable",
+                           f"No data {since}. {conn.last_error or ''}".strip(), MODULE, None)]
+
+
+manifest = ModuleManifest(
+    id=MODULE, name="Home Assistant", version="0.8.0",
+    description="Reads sensors from Home Assistant (Argus) for other modules, such as propane. Monitoring only: "
+                "it never sends commands.",
+    settings_model=HASettings, router=router, test_connection=test_connection,
+    alert_conditions=alert_conditions,
+    jobs=[JobSpec(name="poll", interval_seconds=30, run=poll_job, interval_setting="poll_seconds")],
+)
