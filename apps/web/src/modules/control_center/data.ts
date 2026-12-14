@@ -75,6 +75,7 @@ const TELEMETRY_KEYS: Record<string, string[][]> = {
   network: [["cc", "network"]],
   starlink: [["cc", "starlink"], ["cc", "network"]],
   unifi: [["cc", "unifi"]],
+  propane: [["propane"]],
 };
 
 /** Refreshes Control Center data when the server pushes changes. Telemetry is throttled to 1/s per module. */
@@ -106,6 +107,9 @@ export function useControlCenterLiveSync() {
         qc.invalidateQueries({ queryKey: ["cc"] });
       } else if (e.type.startsWith("checklist.")) {
         qc.invalidateQueries({ queryKey: ["checklist", "status"] });
+      } else if (e.type === "module.settings_updated" && String(e.payload.module).match(/^(propane|homeassistant)$/)) {
+        qc.invalidateQueries({ queryKey: ["propane"] });
+        qc.invalidateQueries({ queryKey: ["homeassistant"] });
       } else if (e.type.startsWith("module.")) {
         qc.invalidateQueries({ queryKey: ["cc"] });
       }

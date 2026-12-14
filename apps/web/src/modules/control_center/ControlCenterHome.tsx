@@ -1,4 +1,4 @@
-import { Link, NavLink, Route, Routes } from "react-router-dom";
+import { Link, NavLink, Route, Routes, useLocation, useSearchParams } from "react-router-dom";
 import { useMe } from "../../core/hooks";
 import { atLeast } from "../../core/types";
 import { AlertsPage } from "./AlertsPage";
@@ -9,6 +9,10 @@ import { EquipmentPage } from "./EquipmentPage";
 export function ControlCenterHome() {
   useControlCenterLiveSync();
   const me = useMe().data!;
+  const loc = useLocation();
+  const [params, setParams] = useSearchParams();
+  const onDashboard = loc.pathname.replace(/\/$/, "") === "/control-center";
+  const customizing = params.get("customize") === "1";
   return (
     <section>
       <div className="row">
@@ -18,6 +22,9 @@ export function ControlCenterHome() {
           <NavLink to="/control-center/alerts">Alerts</NavLink>
           {atLeast(me.role, "admin") && <NavLink to="/control-center/equipment">Equipment</NavLink>}
         </nav>
+        {onDashboard && (
+          <button onClick={() => setParams(customizing ? {} : { customize: "1" })}>{customizing ? "Done" : "Customize"}</button>
+        )}
         <Link className="button-link" to="/kiosk">Wall display</Link>
       </div>
       <Routes>

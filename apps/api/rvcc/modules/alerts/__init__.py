@@ -7,7 +7,6 @@ itself when the condition goes away; acknowledging it only records that someone 
 
 import logging
 import uuid
-from dataclasses import dataclass
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -15,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from rvcc.core.contract import CardSpec, JobContext, JobSpec, ModuleManifest
+from rvcc.core.contract import AlertCondition, CardSpec, JobContext, JobSpec, ModuleManifest
 from rvcc.core.deps import current_user, require_role
 from rvcc.core.events import emit
 from rvcc.core.models import Role, User
@@ -34,14 +33,7 @@ class AlertSettings(BaseModel):
     check_seconds: int = Field(15, ge=5, le=600, title="Check every (seconds)")
 
 
-@dataclass(frozen=True)
-class Condition:
-    key: str
-    severity: str
-    title: str
-    detail: str
-    module: str
-    entity_id: str | None
+Condition = AlertCondition  # modules can report their own conditions (ModuleManifest.alert_conditions)
 
 
 def _fmt(v: float, unit: str | None, imperial: bool = False) -> str:
@@ -132,6 +124,8 @@ async def maintenance_conditions(session: AsyncSession, level: str) -> list[Cond
 async def evaluate(session: AsyncSession, registry, settings: AlertSettings) -> None:
     equipment = (await session.execute(select(Equipment).where(Equipment.enabled.is_(True)))).scalars().all()
     equipment = [e for e in equipment if registry is None or registry.is_enabled(e.module)]
+    if registry is not None and registry.is_enabled("propane"):  # the propane module alerts on its own tanks
+        equipment = [e for e in equipment if not (e.kind == "tank" and (e.config or {}).get("tank_type") == "propane")]
     extra = ["weather.current", "network.status", "starlink.status", "unifi.status"]
     ids = [e.id for e in equipment] + extra
     rows = await telemetry.latest(session, ids)
@@ -153,6 +147,16 @@ async def evaluate(session: AsyncSession, registry, settings: AlertSettings) -> 
         level = (registry.settings_for("maintenance") if registry else {}).get("alert_level", "overdue")
         for c in await maintenance_conditions(session, level):
             found[c.key] = c
+
+    for m in (registry.manifests.values() if registry is not None else []):
+        if m.alert_conditions is not None and registry.is_enabled(m.id):
+            try:
+                for c in await m.alert_conditions(session, registry):
+                    found[c.key] = c
+            except Exception:  # one module's checks must not stop the others
+                log.exception("alert conditions of %s failed", m.id)
+                await session.rollback()
+                return  # keep current alerts as they are rather than clearing them all
 
     active = {a.key: a for a in (await session.execute(select(Alert).where(Alert.cleared_at.is_(None)))).scalars()}
     changed = False
@@ -239,7 +243,8 @@ async def evaluate_now(request: Request, _: User = Depends(require_role(Role.adm
 
 manifest = ModuleManifest(
     id="alerts", name="Alerts", version="0.7.0",
-    description="Raises and clears alerts from equipment thresholds, weather warnings, internet failover, Starlink, Wi-Fi "
+    description="Raises and clears alerts from equipment thresholds, weather warnings, internet failover, Starlink, Wi-Fi, "
+                "propane, Home Assistant "
                 "and overdue maintenance.",
     depends_on=("control_center",), settings_model=AlertSettings,
     cards=[CardSpec(id="alerts.card", title="Alerts", default_order=5)],

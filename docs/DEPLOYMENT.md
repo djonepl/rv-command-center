@@ -43,6 +43,8 @@ The repository is private, so Portainer needs a read-only GitHub token first.
 
 **Updating:** open the stack and click **Pull and redeploy**. Portainer fetches the new code and the stack rebuilds the images (`pull_policy: build`), reusing cached layers so an update takes a minute or two. Migrations run automatically. Check the version under **Account**, which shows the server and app versions. Open browsers and the kiosk tablet reload themselves within about five minutes.
 
+**Home Assistant:** the RV server must be able to reach Home Assistant (`http://10.100.0.20`, port 80). Nothing needs to change in the stack; the address and token are entered in the app. See [HOME-ASSISTANT.md](HOME-ASSISTANT.md).
+
 **If an update does not seem to arrive** (the version under Account stays the same):
 
 1. Confirm Portainer pulled the new commit: the stack page shows the current Git commit next to the repository.

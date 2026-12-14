@@ -1,15 +1,28 @@
-import { useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, errorMessage, post, put } from "../core/api";
 import { useModules } from "../core/hooks";
 import type { ModuleInfo } from "../core/types";
+import { HAPanel } from "../modules/homeassistant/HAPanel";
+import { PropaneSettings } from "../modules/propane/PropaneSettings";
+
+/** Modules whose settings need more than the generic form. */
+const CUSTOM_SETTINGS: Record<string, (m: ModuleInfo) => ReactNode> = {
+  homeassistant: (m) => <><ModuleSettings module={m} /><HAPanel /></>,
+  propane: () => <PropaneSettings />,
+};
 
 export function ModulesPage() {
   const modules = useModules();
   const qc = useQueryClient();
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<{ id: string; dependents: string[] } | null>(null);
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(() => window.location.hash.slice(1) || null);
+  useEffect(() => {
+    if (open && modules.data) document.getElementById(`module-${open}`)?.scrollIntoView({ block: "start" });
+    // Only on first load, for links such as /settings/modules#propane.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [Boolean(modules.data)]);
 
   const toggle = useMutation({
     mutationFn: ({ id, enable, cascade }: { id: string; enable: boolean; cascade?: boolean }) =>
@@ -47,7 +60,7 @@ export function ModulesPage() {
       )}
       <div className="tile list">
         {sorted.map((m) => (
-          <div key={m.id} className="list-item">
+          <div key={m.id} id={`module-${m.id}`} className="list-item">
             <div className="row">
               <div className="grow">
                 <strong>{m.name}</strong> {m.is_app && <span className="badge">App</span>}
@@ -70,7 +83,7 @@ export function ModulesPage() {
                 <span>{m.enabled ? "On" : "Off"}</span>
               </label>
             </div>
-            {open === m.id && <ModuleSettings module={m} />}
+            {open === m.id && (CUSTOM_SETTINGS[m.id] ? CUSTOM_SETTINGS[m.id](m) : <ModuleSettings module={m} />)}
           </div>
         ))}
       </div>
@@ -126,6 +139,7 @@ function ModuleSettings({ module }: { module: ModuleInfo }) {
     <form className="settings" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
       {Object.entries(props).map(([key, spec]) => {
         const type = spec.type ?? spec.anyOf?.find((t) => t.type !== "null")?.type ?? "string";
+        if (type === "array" || type === "object") return null;
         const secret = settings.data!.secret_fields.includes(key);
         const value = key in draft ? draft[key] : settings.data!.values[key];
         if (type === "boolean")

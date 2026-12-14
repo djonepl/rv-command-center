@@ -19,6 +19,7 @@ Every feature, including the two top-level apps, is a module. The core finds mod
 | `jobs` | Background loops that run only while the module is enabled. `interval_setting` names a setting (such as `poll_seconds`) that overrides the interval. |
 | `event_handlers` | `{"event.type": async handler}`. These are called only while the module is enabled. |
 | `test_connection` | Optional "Test connection" button in Module settings. |
+| `alert_conditions` | Optional. Returns the alert conditions the module currently sees. The alerts module raises, updates and clears alerts from them by key. |
 
 ## Enable and disable
 
@@ -33,7 +34,8 @@ Every feature, including the two top-level apps, is a module. The core finds mod
 2. Put its models in that package, with table names prefixed `<id>_`. Then generate a migration: `cd apps/api && alembic revision --autogenerate -m "<id>: ..."`.
 3. Add the manifest to `builtin_manifests()` in `rvcc/modules/__init__.py`.
 4. For a data provider, depend on `control_center` and use `providers.polling_job(...)` to write readings in the telemetry contract. Add its card to `CARDS` in the web app.
-5. Add its pages under `apps/web/src/modules/<id>/` and register them in `apps/web/src/modules/index.tsx`.
-6. Add tests, including a test that the module's data survives being disabled and enabled again.
+5. For data from Home Assistant, depend on `homeassistant`, read `rvcc.modules.homeassistant.cache.values(...)` and register `cache.on_update(...)` to hear about new states. Never call Home Assistant from the browser.
+6. Add its pages under `apps/web/src/modules/<id>/` and register them in `apps/web/src/modules/index.tsx`.
+7. Add tests, including a test that the module's data survives being disabled and enabled again.
 
 New modules ship through a normal code update (`git pull && make up`). Uploading executable plugins at runtime is deliberately not supported.

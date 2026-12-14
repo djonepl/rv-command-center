@@ -4,6 +4,25 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-14
+
+### Added
+- **Home Assistant** module: reads every sensor from Home Assistant (Argus, `http://10.100.0.20` by default) through its REST API every 30 seconds into a server-side cache, with a 5 second timeout, a retry, and longer waits after repeated failures. It is monitoring only and never sends commands. Settings: address, long-lived access token (stored on the server, shown as `********`, never sent to browsers or written to logs), read interval, timeout and retries.
+- **Test connection**, **Discover entities**, and a searchable **entity browser** filtered by domain, device class and unit. Connection status shows the last successful read, the last error and the entity count. A **Home Assistant not reachable** alert is raised after 3 failed reads in a row.
+- **Propane** module, the first to use Home Assistant: real levels for the two 30 lb Mopeka-equipped tanks, replacing the simulated propane tank. Tanks, capacities and the Home Assistant entity for each measurement are settings, seeded with the Argus entity ids. The fill % comes from Home Assistant's percentage helpers. If a tank has no percentage entity, the % is calculated from liquid height (15 in = full, as a setting).
+- **Propane card** for the dashboard and wall display: two tank graphics with %, estimated pounds, capacity, battery, temperature, reading quality, availability and last report, plus the combined %, pounds, a bar and the system status. Tap it for the detail page.
+- **Propane page**: tank level, combined level, estimated daily use, temperature, battery and reading quality charts for 24 h, 7 d, 30 d and 90 d. Also detected refills, average use and days remaining (only once there is enough reliable history), and sensor diagnostics with each entity's state and report time.
+- Propane **alerts** (low 20%, critical 10%, sensor battery 20% and 10%, reading quality below 50%, no report for 10 minutes), all configurable. They are raised once and not repeated, with a margin so noise near a threshold does not repeat them. An unavailable sensor is never treated as empty: the last reading is kept and marked stale, and a total with a missing tank is shown as incomplete.
+- Propane history is stored every 5 minutes for 400 days. The last 10 days are imported from Home Assistant on first start, or with **Import history from Home Assistant**.
+- **Power** and **RV sensors** can use the new `homeassistant` provider: each equipment item reads the Home Assistant entity in its Source key.
+- See docs/HOME-ASSISTANT.md.
+
+### Changed
+- **Tidier dashboard and wall display:** cards stack in columns with no empty gaps, keeping your card order. Card headers line up, and cards without a Live badge (Alerts, Checklist, Stay) show a › link instead. **Customize** moved up next to Wall display.
+- **Location card:** sunrise and sunset no longer wrap, the coordinates and map link share one footer line, and the "open over HTTPS" hint is gone. The phone button still appears on HTTPS.
+- **Internet card:** lists each connection (in use, standby, down) with this month's data. When Starlink is in use, its speeds stay on the Starlink card instead of showing twice.
+- While the Propane module is on, propane equipment is left off the Tanks card and its threshold alerts, so the simulated tank no longer shows next to the real ones.
+
 ## [0.7.0] - 2026-12-14
 
 ### Added

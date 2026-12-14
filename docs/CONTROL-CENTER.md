@@ -155,13 +155,13 @@ Please keep within the [OpenStreetMap tile usage policy](https://operations.osmf
 
 ## Alerts
 
-Alerts are raised automatically from equipment thresholds, weather warnings and overdue maintenance (see [MAINTENANCE.md](MAINTENANCE.md)), and clear themselves when the condition goes away. Tap **Seen** to acknowledge one; if it gets worse (warning to critical) it needs acknowledging again. **Control Center > Alerts** keeps the history.
+Alerts are raised automatically from equipment thresholds, weather warnings, overdue maintenance (see [MAINTENANCE.md](MAINTENANCE.md)), propane levels and sensors, and a lost Home Assistant connection (see [HOME-ASSISTANT.md](HOME-ASSISTANT.md)), and clear themselves when the condition goes away. Tap **Seen** to acknowledge one; if it gets worse (warning to critical) it needs acknowledging again. **Control Center > Alerts** keeps the history.
 
 Weather alerts are supplemental. Never rely on them as your only severe weather warning.
 
 ## Your dashboard
 
-**Customize** on the dashboard lets each person hide cards and change their order. Layouts are saved per account, so the wall tablet's account can have its own.
+**Customize** (next to Wall display) lets each person hide cards and change their order. Layouts are saved per account, so the wall tablet's account can have its own.
 
 ## Wall tablet (kiosk)
 
