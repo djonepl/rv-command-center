@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, errorMessage, post, put } from "../core/api";
 import { useModules } from "../core/hooks";
 import type { ModuleInfo } from "../core/types";
+import { CompassSettings } from "../modules/compass/CompassSettings";
 import { HAPanel } from "../modules/homeassistant/HAPanel";
 import { PropaneSettings } from "../modules/propane/PropaneSettings";
 import { TbbSettings } from "../modules/tbb_power/TbbSettings";
@@ -12,6 +13,7 @@ const CUSTOM_SETTINGS: Record<string, (m: ModuleInfo) => ReactNode> = {
   homeassistant: (m) => <><ModuleSettings module={m} /><HAPanel /></>,
   propane: () => <PropaneSettings />,
   tbb_power: () => <TbbSettings />,
+  compass: () => <CompassSettings />,
 };
 
 export function ModulesPage() {

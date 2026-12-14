@@ -1,4 +1,14 @@
-"""Home Assistant: the hardware abstraction layer. Read-only (monitoring only, no commands).
+"""Home Assistant: the hardware abstraction layer.
+
+Live updates: a WebSocket subscription to state_changed (setting `websocket`, on by default)
+feeds the cache within about a second of a change, including physical wall switches. While it is
+connected the fast watch below is skipped; the full poll keeps running as a safety net, and both
+take over again whenever the WebSocket is down.
+
+Commands: call_service() is the only way anything is sent to Home Assistant. It only passes
+services listed in ALLOWED_SERVICES (lights, switches), and only after the calling module has
+validated the request against its own equipment settings (see the compass module). Everything
+else stays read-only.
 
 A second, fast job (every fast_poll_seconds, 5 s by default) reads only the entities that
 consumer modules watch (cache.watch), one GET /api/states/<id> each, so live screens such as
@@ -52,6 +62,9 @@ class HASettings(BaseModel):
                                    description="Entities that live screens watch, such as the solar charger.")
     timeout_seconds: float = Field(5, ge=1, le=60, title="Request timeout (seconds)")
     retries: int = Field(1, ge=0, le=5, title="Retries after a failed request")
+    websocket: bool = Field(True, title="Live updates over WebSocket",
+                            description="Subscribe to Home Assistant's state changes for instant updates. "
+                                        "Polling continues as a fallback.")
 
     @field_validator("url")
     @classmethod
@@ -191,7 +204,7 @@ async def _refresh_watched(session: AsyncSession, settings: dict, registry=None)
 
 async def watch_job(ctx: JobContext) -> None:
     """Runs every fast_poll_seconds while some enabled module watches entities. Shares the poll's backoff."""
-    if time.monotonic() < _backoff["until"] or not cache.watched(ctx.registry):
+    if time.monotonic() < _backoff["until"] or not cache.watched(ctx.registry) or live["state"] == "connected":
         return
     async with database.session() as session:
         full = await ctx.registry.full_settings(session, MODULE) if ctx.registry else ctx.settings
@@ -204,6 +217,120 @@ async def watch_job(ctx: JobContext) -> None:
                 poll = float(ctx.settings.get("fast_poll_seconds") or 5)
                 _backoff["until"] = time.monotonic() + min(300.0, poll * 2 ** (n - 2))
             log.warning("Home Assistant live read failed (%s in a row): %s", n, exc)
+
+# ---- live updates (WebSocket) -------------------------------------------------------------------
+live: dict = {"state": "off", "since": None, "last_event_at": None, "last_error": None, "events": 0, "failures": 0}
+
+
+def _live(state: str, error: str | None = None) -> None:
+    if live["state"] != state:
+        live["state"], live["since"] = state, cache.now()
+    live["last_error"] = error
+
+
+async def apply_live(states: list[dict], removed: list[str], registry=None) -> set[str]:
+    """Put WebSocket state changes into the cache and tell consumers. Returns the changed entity ids."""
+    live["last_event_at"] = cache.now()
+    live["events"] += len(states) + len(removed)
+    async with _write_lock:
+        async with database.session() as session:
+            changed = await cache.apply_states(session, states, full=False)
+            changed |= await cache.mark_gone(session, removed)
+            conn = await cache.connection(session)
+            was_failing = bool(conn.consecutive_failures)
+            conn.last_success_at, conn.consecutive_failures, conn.last_error = cache.now(), 0, None
+            if was_failing:
+                await _set_health(session, "ok", f"{conn.entity_count or 0} entities")
+            await session.commit()
+            if changed:
+                await cache.notify(session, registry, changed)
+    return changed
+
+
+async def ws_job(ctx: JobContext) -> None:
+    """Holds the WebSocket open while the module is on. Returns (and is restarted) when it drops."""
+    from rvcc.adapters import homeassistant_ws as hws
+
+    if not ctx.settings.get("websocket", True):
+        _live("off")
+        await asyncio.sleep(25)  # settings changes restart this job
+        return
+    async with database.session() as session:
+        full = {**ctx.settings, **(await ctx.registry.full_settings(session, MODULE) if ctx.registry else {})}
+    s = HASettings.model_validate(full)
+    token = s.token.get_secret_value().strip() if s.token else ""
+    if not s.url or not token:
+        _live("off", "Not set up yet")
+        await asyncio.sleep(25)
+        return
+    _live("connecting", live["last_error"])
+
+    async def connected() -> None:
+        live["failures"] = 0
+        _live("connected")
+        # Catch up on anything that changed while the socket was down.
+        async with database.session() as session:
+            try:
+                await refresh(session, full, ctx.registry)
+            except AdapterError as exc:
+                log.warning("Home Assistant catch-up read failed: %s", exc)
+
+    try:
+        await hws.stream_states(s.url, token, lambda st, rm: apply_live(st, rm, ctx.registry),
+                                on_connected=connected, timeout=max(5.0, s.timeout_seconds * 2))
+        _live("disconnected", "Home Assistant closed the WebSocket")
+    except asyncio.CancelledError:
+        _live("off")  # module turned off or settings changed; the job restarts if still wanted
+        raise
+    except AdapterError as exc:
+        live["failures"] += 1
+        _live("disconnected", str(exc)[:300])
+        log.warning("Home Assistant WebSocket: %s", exc)
+    # The job loop waits 5 s before reconnecting; wait longer after repeated failures (max 2 min).
+    await asyncio.sleep(min(115.0, 5.0 * (2 ** min(live["failures"], 5) - 1)))
+
+
+# ---- commands -----------------------------------------------------------------------------------
+# The only Home Assistant services RV Central may call. Consumer modules also check their own
+# equipment settings; this list is the last guard, so nothing else can be sent by mistake.
+ALLOWED_SERVICES: frozenset[tuple[str, str]] = frozenset({
+    ("light", "turn_on"), ("light", "turn_off"), ("switch", "turn_on"), ("switch", "turn_off"),
+})
+ALLOWED_DATA = {"entity_id", "brightness_pct", "effect"}
+
+
+class NotAllowed(Exception):
+    pass
+
+
+async def call_service(session: AsyncSession, registry, domain: str, service: str, data: dict) -> list[dict]:
+    """Send one allow-listed service call and put the states Home Assistant reports into the cache.
+
+    Home Assistant answers with the states it changed. Integrations may update optimistically, so
+    callers must not treat that answer as proof the device switched. Raises NotAllowed, NotSetUp
+    or AdapterError.
+    """
+    if (domain, service) not in ALLOWED_SERVICES:
+        raise NotAllowed(f"{domain}.{service} is not a service RV Central may call.")
+    extra = set(data) - ALLOWED_DATA
+    if extra:
+        raise NotAllowed(f"Not allowed in a command: {', '.join(sorted(extra))}.")
+    ids = data.get("entity_id")
+    ids = [ids] if isinstance(ids, str) else list(ids or [])
+    if not ids or any(not isinstance(e, str) or not e.startswith(domain + ".") for e in ids):
+        raise NotAllowed(f"{domain}.{service} needs {domain} entities.")
+    if registry is not None and not registry.is_enabled(MODULE):
+        raise NotSetUp("the Home Assistant module is turned off")
+    full = {**(registry.settings_for(MODULE) if registry else {}),
+            **(await registry.full_settings(session, MODULE) if registry else {})}
+    async with client_for(full) as client:
+        states = await client.call_service(domain, service, data)
+    if states:
+        async with _write_lock:
+            changed = await cache.apply_states(session, states, full=False)
+            await session.commit()
+        await cache.notify(session, registry, changed)
+    return states
 
 
 async def test_connection(settings: dict) -> TestResult:
@@ -242,7 +369,7 @@ async def connection_info(session: AsyncSession, registry) -> dict:
         state = "error" if conn and conn.consecutive_failures else "connecting"
     elif conn.consecutive_failures:
         state = "error"
-    elif cache.now() - last_ok > timedelta(seconds=max(120, poll * 4)):
+    elif cache.now() - last_ok > timedelta(seconds=max(120, poll * 4)) and live["state"] != "connected":
         state = "stale"
     else:
         state = "connected"
@@ -256,6 +383,8 @@ async def connection_info(session: AsyncSession, registry) -> dict:
         "entity_count": conn.entity_count if conn else 0,
         "ha_version": conn.ha_version if conn else None, "location_name": conn.location_name if conn else None,
         "health": row.health if row else "unknown", "health_detail": row.health_detail if row else None,
+        "live": {"state": live["state"] if registry.is_enabled(MODULE) else "off", "since": live["since"],
+                 "last_event_at": live["last_event_at"], "last_error": live["last_error"]},
     }
 
 
@@ -356,11 +485,12 @@ async def alert_conditions(session: AsyncSession, registry) -> list[AlertConditi
 
 
 manifest = ModuleManifest(
-    id=MODULE, name="Home Assistant", version="0.9.0",
-    description="Reads sensors from Home Assistant (Argus) for other modules, such as propane. Monitoring only: "
-                "it never sends commands.",
+    id=MODULE, name="Home Assistant", version="0.11.0",
+    description="Reads sensors from Home Assistant (Argus) for other modules, with live updates over WebSocket. "
+                "Sends only allow-listed light and switch commands that another module has validated.",
     settings_model=HASettings, router=router, test_connection=test_connection,
     alert_conditions=alert_conditions,
     jobs=[JobSpec(name="poll", interval_seconds=30, run=poll_job, interval_setting="poll_seconds"),
-          JobSpec(name="watch", interval_seconds=5, run=watch_job, interval_setting="fast_poll_seconds")],
+          JobSpec(name="watch", interval_seconds=5, run=watch_job, interval_setting="fast_poll_seconds"),
+          JobSpec(name="websocket", interval_seconds=5, run=ws_job)],
 )

@@ -1,0 +1,98 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api, errorMessage, post } from "../../core/api";
+import type { CompassNow, DeviceNow, HealthStatus, KindsInfo } from "./types";
+
+// Under ["compass"] so the live sync refreshes it whenever Home Assistant reports a change.
+export const useCompass = (enabled = true, includeHidden = false) =>
+  useQuery<CompassNow>({
+    queryKey: ["compass", "current", includeHidden],
+    queryFn: () => api(`/api/compass/current${includeHidden ? "?include_hidden=true" : ""}`),
+    refetchInterval: 30_000, enabled,
+  });
+
+export const useCompassKinds = () => useQuery<KindsInfo>({ queryKey: ["compass", "kinds"], queryFn: () => api("/api/compass/kinds"), staleTime: Infinity });
+
+export interface CommandVars { key: string; action: "on" | "off"; brightness_pct?: number }
+
+/** Send a command. The screen shows the requested state right away; Home Assistant's reports then take over. */
+export function useCommand(onError?: (msg: string) => void) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ key, ...body }: CommandVars) => post<DeviceNow>(`/api/compass/devices/${encodeURIComponent(key)}/command`, body),
+    onMutate: async (v) => {
+      await qc.cancelQueries({ queryKey: ["compass", "current"] });
+      qc.setQueriesData<CompassNow>({ queryKey: ["compass", "current"] }, (old) => old && {
+        ...old,
+        devices: old.devices.map((d) => d.key !== v.key ? d : {
+          ...d,
+          pending: { action: v.action, brightness_pct: v.brightness_pct ?? null, sent_at: new Date().toISOString(), status: "sent", error: null },
+        }),
+      });
+    },
+    onSuccess: (view) => {
+      qc.setQueriesData<CompassNow>({ queryKey: ["compass", "current"] }, (old) => old && {
+        ...old, devices: old.devices.map((d) => (d.key === view.key ? { ...d, ...view } : d)),
+      });
+    },
+    onError: (err) => onError?.(errorMessage(err)),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["compass", "current"] }),
+  });
+}
+
+export function useGroupCommand(onDone?: (msg: string | null) => void) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ action, room }: { action: "on" | "off"; room?: string }) =>
+      post<{ sent: string[]; skipped: { name: string; reason: string | null }[]; errors?: string[] }>(`/api/compass/lights/${action}`, room ? { room } : {}),
+    onSuccess: (r) => {
+      const notes = [...(r.errors ?? []), ...r.skipped.map((s) => `${s.name}: ${s.reason ?? "skipped"}`)];
+      onDone?.(notes.length ? notes.join(" · ") : null);
+    },
+    onError: (err) => onDone?.(errorMessage(err)),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["compass", "current"] }),
+  });
+}
+
+/** What the light looks like right now: the requested state while a command is on its way. */
+export function shownState(d: DeviceNow): { on: boolean | null; brightness: number | null } {
+  const p = d.pending;
+  if (p && p.status === "sent") {
+    if (p.action === "off") return { on: false, brightness: null };
+    return { on: true, brightness: p.brightness_pct ?? d.brightness_pct ?? d.last_brightness_pct ?? null };
+  }
+  return { on: d.is_on ?? null, brightness: d.brightness_pct ?? null };
+}
+
+export const isLight = (d: DeviceNow) => d.submodule === "lighting";
+export const isTank = (d: DeviceNow) => d.kind === "holding_tank";
+
+/** Lights grouped by room, rooms in the order of their first light. */
+export function byRoom(devices: DeviceNow[]): [string, DeviceNow[]][] {
+  const m = new Map<string, DeviceNow[]>();
+  for (const d of devices) {
+    const room = d.room || "Other";
+    if (!m.has(room)) m.set(room, []);
+    m.get(room)!.push(d);
+  }
+  return [...m.entries()];
+}
+
+export const HEALTH_CLASS: Record<HealthStatus, string> = {
+  healthy: "ds-live", degraded: "ds-stale", disconnected: "ds-offline", auth_problem: "ds-offline", ha_unavailable: "ds-offline", not_configured: "",
+};
+
+export const TANK_TYPE_LABEL: Record<string, string> = { fresh: "Fresh", grey: "Grey", black: "Black" };
+
+/** "Approaching full", "Low"... for the tank's alert level. */
+export function levelLabel(d: DeviceNow): string | null {
+  switch (d.level) {
+    case "low": return d.value === 0 ? "Empty" : "Low";
+    case "approaching": return "Approaching full";
+    case "full": return "Full";
+    default: return null;
+  }
+}
+
+export function pctText(v: number | null | undefined): string {
+  return v === null || v === undefined || !Number.isFinite(v) ? "—" : `${Math.round(v)}%`;
+}

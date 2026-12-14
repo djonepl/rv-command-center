@@ -1,0 +1,96 @@
+import { useEffect, useRef, useState } from "react";
+import { shownState, useCommand } from "./data";
+import type { DeviceNow } from "./types";
+
+const PRESETS = [10, 25, 50, 75, 100];
+
+/** Outlined light bulb: muted grey when off, warm amber when on, crossed when unavailable. */
+export function Bulb({ on, unavailable, size = 30 }: { on: boolean | null; unavailable?: boolean; size?: number }) {
+  return (
+    <svg className={`bulb ${on ? "bulb-on" : ""} ${unavailable ? "bulb-na" : ""}`} width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+      <path className="bulb-glass" d="M9 17.5h6M9.5 20h5M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.4 1.1 2.2v1.5h5V16c0-.8.4-1.6 1.1-2.2A6 6 0 0 0 12 3z" />
+      {unavailable && <path className="bulb-x" d="M4 4l16 16" />}
+    </svg>
+  );
+}
+
+function stateText(d: DeviceNow, on: boolean | null, brightness: number | null): string {
+  if (!d.available) return d.found ? "Unavailable" : "Not found in Home Assistant";
+  if (on === null) return "Unknown";
+  if (!on) return d.kind === "dimmable_light" && d.last_brightness_pct ? `Off · was ${d.last_brightness_pct}%` : "Off";
+  return brightness !== null && d.kind === "dimmable_light" ? `On · ${brightness}%` : "On";
+}
+
+/** Brightness slider that only sends when you let go (or pause), so dragging doesn't flood the Bluetooth link. */
+export function Dimmer({ d, onError }: { d: DeviceNow; onError: (m: string) => void }) {
+  const cmd = useCommand(onError);
+  const { on, brightness } = shownState(d);
+  const [drag, setDrag] = useState<number | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const value = drag ?? (on ? brightness : d.last_brightness_pct) ?? 50;
+  const send = (pct: number) => {
+    clearTimeout(timer.current);
+    setDrag(null);
+    if (on && pct === brightness) return;
+    cmd.mutate({ key: d.key, action: "on", brightness_pct: pct });
+  };
+  const commit = () => { if (drag !== null) send(drag); };
+  const disabled = !d.can_control;
+  return (
+    <div className={`dimmer ${on ? "" : "dimmer-off"}`}>
+      <div className="row">
+        <input type="range" min={1} max={100} step={1} value={value} disabled={disabled}
+          aria-label={`${d.name} brightness`} aria-valuetext={`${value}%`}
+          onChange={(e) => {
+            const v = Number(e.target.value);
+            setDrag(v);
+            clearTimeout(timer.current);
+            timer.current = setTimeout(() => send(v), 700);
+          }}
+          onPointerUp={commit} onKeyUp={commit} onTouchEnd={commit} />
+        <strong className="dimmer-pct">{drag !== null || on ? `${value}%` : "Off"}</strong>
+      </div>
+      <div className="dimmer-presets" role="group" aria-label={`${d.name} presets`}>
+        {PRESETS.map((p) => (
+          <button key={p} type="button" disabled={disabled} className={on && brightness === p ? "primary" : ""} onClick={() => send(p)}>{p}%</button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * One light: tap to toggle. Dimmable lights show a slider and presets (always on the lighting
+ * page; behind the ⋯ button on compact dashboard tiles).
+ */
+export function LightTile({ d, compact = false, onError }: { d: DeviceNow; compact?: boolean; onError: (m: string) => void }) {
+  const cmd = useCommand(onError);
+  const [open, setOpen] = useState(false);
+  const { on, brightness } = shownState(d);
+  const pending = d.pending?.status === "sent";
+  const failed = d.pending && d.pending.status !== "sent" ? d.pending : null;
+  const dimmable = d.kind === "dimmable_light";
+  const title = d.can_control ? `${on ? "Turn off" : "Turn on"} ${d.name}` : d.control_blocked?.message ?? undefined;
+  return (
+    <div className={`light ${on ? "light-on" : ""} ${d.available ? "" : "light-na"} ${compact ? "light-compact" : ""}`}>
+      <div className="row light-head">
+        <button type="button" className="light-toggle grow" disabled={!d.can_control}
+          aria-pressed={on ?? undefined} title={title}
+          onClick={() => cmd.mutate({ key: d.key, action: on ? "off" : "on" })}>
+          <Bulb on={on} unavailable={!d.available} />
+          <span className="light-text">
+            <strong>{d.name}</strong>
+            <span className="small muted">{stateText(d, on, brightness)}{pending && <span className="spinner" aria-label="Sending" />}</span>
+          </span>
+        </button>
+        {compact && dimmable && d.can_control && (
+          <button type="button" className="light-more" aria-expanded={open} aria-label={`${d.name} brightness`} onClick={() => setOpen(!open)}>⋯</button>
+        )}
+      </div>
+      {dimmable && (!compact || open) && <Dimmer d={d} onError={onError} />}
+      {failed && <p className="small notice light-err">{failed.status === "failed" ? "Command failed" : "Not confirmed"}: {failed.error}</p>}
+      {!compact && !d.can_control && d.control_blocked && d.available && <p className="small muted light-err">{d.control_blocked.message}</p>}
+    </div>
+  );
+}

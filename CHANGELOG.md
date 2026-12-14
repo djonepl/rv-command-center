@@ -4,6 +4,19 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-14
+
+### Added
+- **Compass Connect** module (Phase 1): the Grand Design Compass Connect system (Lippert UNITY X270D) through the OneControl integration in Home Assistant. Home Assistant stays the only link to the controller: no Bluetooth or Lippert cloud connection from RV Central.
+- **Lighting** (menu: Lighting, and a dashboard card): tap a light to switch it, brightness sliders and 10/25/50/75/100% presets for the four dimmable lights, lights grouped by room with Room on/off, and **All lights off**. A slider only sends its value when you let go (or pause), so dragging doesn't flood the Bluetooth link. Turning a dimmable light back on lets the integration restore its previous brightness, and the last brightness is shown while it is off. A command shows a small spinner until Home Assistant reports the new state; a failed or unconfirmed command says so.
+- **Holding tanks** (menu: Tanks, and a dashboard card): five drawn tank gauges with level marks at empty, 1/3, 2/3 and full, blue fresh, slate grey and brown black water, a slowly moving surface (a cheap CSS transform that stops with reduced motion), the level in words ("About 2/3 full") and warnings. The sensors are stepped, and the screens say so. An unavailable tank shows a dashed tank with a question mark, never 0%. Gallons only appear when you enter a tank's own capacity, and are labelled estimates. Defaults: fresh water warns at 1/3 or below; grey and black warn at 2/3 (approaching full) and are critical when full. All thresholds are settings.
+- **Compass health** (dashboard card, and on both pages): Connected and healthy, Connected but degraded, Disconnected, Authentication problem or Home Assistant unavailable, from the integration's own gateway connected, authenticated and data healthy entities, plus an expandable diagnostics panel (device count, table ID, protocol version, Bluetooth adapter, transport, last event age, in-motion lockout). An unchanged reading is never treated as stale. The card also shows the Compass DC voltage, kept separate from the TBB battery voltage.
+- **Settings** (Modules › Compass Connect): eight submodules that can be turned on and off, and every device with display name, room, installed / not installed / unverified, enabled, dashboard, display order, who can see it, who can control it, notifications, and for tanks the type, capacity, thresholds and history retention. Seeded with all 27 entities from the 3904BH. The generator submodule is off by default. The Slide Ceiling Light is hidden and unverified until its function is known. The AC voltage and system temperature only show when they have data. Renaming never changes the Home Assistant entity. Settings only affect RV Central, never the Lippert controller.
+- Home Assistant **live updates over WebSocket**: one subscription to `state_changed` feeds the shared cache within about a second (including wall switches), with automatic reconnect and a catch-up read. Polling stays as the fallback.
+
+### Changed
+- The Home Assistant module can now send commands, but only `light.turn_on/turn_off` and `switch.turn_on/turn_off`, only for entities of that domain, and only with `brightness_pct` or `effect` as extra data. The Compass module checks every request first: the device exists, is enabled, is not marked not installed, its submodule is on, your role may control it (lights: member and up; water pump and tank heater: adult and up), the gateway is healthy and the entity is available. Every command is written to the audit log. Slides, awnings, the leveler and the generator have no commands at all.
+
 ## [0.10.0] - 2026-12-14
 
 ### Added

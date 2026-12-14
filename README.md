@@ -41,6 +41,7 @@ Open `http://<server-ip>:8088`. The first visit asks you to create the admin acc
 - [docs/MAINTENANCE.md](docs/MAINTENANCE.md): vehicles, scheduled maintenance, the service log and reminders
 - [docs/HOME-ASSISTANT.md](docs/HOME-ASSISTANT.md): connecting Home Assistant (Argus) and the propane module
 - [docs/TBB-POWER.md](docs/TBB-POWER.md): the TBB solar charger and inverter through Home Assistant
+- [docs/COMPASS.md](docs/COMPASS.md): Grand Design Compass Connect lights, holding tanks and gateway health through Home Assistant
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the system fits together
 - [docs/MODULES.md](docs/MODULES.md): the module contract and how to add a module
 - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md): installing, updating, backups, HTTPS
@@ -50,4 +51,4 @@ Open `http://<server-ip>:8088`. The first visit asks you to create the admin acc
 
 ## Safety
 
-The integrations are read-only, and the system never operates slides, awnings, jacks, propane or any other equipment. The checklist demo templates are examples and are not approved procedures. Weather alerts supplement your official warnings and do not replace them.
+The integrations are read-only, with one exception: the Compass Connect module can switch and dim the RV's lights (and, from a later version, the water pump and tank heater) through Home Assistant, after checking each request against its settings. The system never operates slides, awnings, jacks, the leveler, the generator, propane or any other equipment. The checklist demo templates are examples and are not approved procedures. Weather alerts supplement your official warnings and do not replace them.

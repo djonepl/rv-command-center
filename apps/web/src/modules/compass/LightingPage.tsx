@@ -1,0 +1,50 @@
+import { useState } from "react";
+import { errorMessage } from "../../core/api";
+import { HealthPanel } from "./Health";
+import { LightTile } from "./LightControl";
+import { byRoom, isLight, shownState, useCompass, useGroupCommand } from "./data";
+
+/** All lights by room, with brightness sliders, room on/off and All off. */
+export function LightingPage() {
+  const q = useCompass();
+  const [msg, setMsg] = useState<string | null>(null);
+  const group = useGroupCommand(setMsg);
+  if (!q.data) return <section><h1>Lighting</h1><p className="muted">{q.isError ? errorMessage(q.error) : "Loading…"}</p></section>;
+  const lights = q.data.devices.filter(isLight);
+  const anyOn = lights.some((d) => shownState(d).on);
+  return (
+    <section className="cp-page">
+      <div className="row">
+        <h1 className="grow">Lighting</h1>
+        <button type="button" className="primary" disabled={!anyOn || group.isPending} onClick={() => { setMsg(null); group.mutate({ action: "off" }); }}>All lights off</button>
+      </div>
+      {msg && <p className="small notice">{msg}</p>}
+      {lights.length === 0 && <p className="muted">No lights are enabled. An admin can set them up under Modules › Compass Connect.</p>}
+      <div className="cp-rooms">
+        {byRoom(lights).map(([room, items]) => {
+          const roomOn = items.some((d) => shownState(d).on);
+          const controllable = items.some((d) => d.can_control);
+          return (
+            <div key={room} className="tile cp-room">
+              <div className="row cp-room-head">
+                <h3 className="grow">{room.toUpperCase()}</h3>
+                <button type="button" disabled={!controllable || group.isPending}
+                  onClick={() => { setMsg(null); group.mutate({ action: roomOn ? "off" : "on", room }); }}>
+                  {roomOn ? "Room off" : "Room on"}
+                </button>
+              </div>
+              {items.map((d) => <LightTile key={d.key} d={d} onError={setMsg} />)}
+            </div>
+          );
+        })}
+      </div>
+      <h2 id="health" className="pt-h2">Compass connection</h2>
+      <div className="tile"><HealthPanel data={q.data} open /></div>
+      <p className="muted small">
+        Commands go through Home Assistant to the Lippert controller over Bluetooth. The integration updates its state
+        before the controller answers, so a light that shows "On" right away is what Home Assistant reports, not a
+        separate confirmation from the light itself. Wall switch changes show up as soon as the controller reports them.
+      </p>
+    </section>
+  );
+}
