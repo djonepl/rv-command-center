@@ -1,0 +1,85 @@
+import { useState } from "react";
+import { Link } from "react-router-dom";
+import type { CardProps } from "../control_center/cards";
+import { useNow } from "../tbb_power/cards";
+import { HealthBadge, HealthPanel } from "./Health";
+import { LightTile } from "./LightControl";
+import { TankRow } from "./Tanks";
+import { isLight, isTank, shownState, useCompass, useGroupCommand } from "./data";
+
+function Head({ title, to, badge }: { title: string; to: string; badge?: React.ReactNode }) {
+  return (
+    <header className="cc-card-head">
+      <h3><Link to={to}>{title.toUpperCase()}</Link></h3>
+      {badge ?? <Link to={to} className="cc-more" aria-label={`Open ${title}`}>›</Link>}
+    </header>
+  );
+}
+
+/** Dashboard lights: tap to toggle, ⋯ for brightness, and All off. */
+export function LightingCard({ kiosk }: CardProps) {
+  const q = useCompass();
+  const [msg, setMsg] = useState<string | null>(null);
+  const group = useGroupCommand(setMsg);
+  const lights = (q.data?.devices ?? []).filter((d) => isLight(d) && d.dashboard);
+  const anyOn = lights.some((d) => shownState(d).on);
+  return (
+    <section className="tile cc-card cp-card">
+      <Head title="Lighting" to="/lighting" badge={q.data && q.data.health.status !== "healthy" ? <HealthBadge data={q.data} /> : undefined} />
+      {!q.data ? <p className="muted cc-empty">{q.isError ? "Lighting unavailable." : "Loading…"}</p>
+        : lights.length === 0 ? <p className="muted cc-empty">No lights shown. An admin can choose them under Modules › Compass Connect.</p> : (
+          <>
+            <div className={`light-grid ${kiosk ? "light-grid-kiosk" : ""}`}>
+              {lights.map((d) => <LightTile key={d.key} d={d} compact onError={setMsg} />)}
+            </div>
+            <div className="row cp-actions">
+              <button type="button" disabled={!anyOn || group.isPending || lights.every((d) => !d.can_control)}
+                onClick={() => { setMsg(null); group.mutate({ action: "off" }); }}>All lights off</button>
+              {msg && <span className="small notice grow">{msg}</span>}
+            </div>
+          </>
+        )}
+    </section>
+  );
+}
+
+/** Dashboard tanks: five graphical tanks side by side. */
+export function HoldingTanksCard({ kiosk }: CardProps) {
+  const q = useCompass();
+  const now = useNow(10_000);
+  const tanks = (q.data?.devices ?? []).filter((d) => isTank(d) && d.dashboard);
+  const worst = tanks.some((t) => t.severity === "critical") ? "critical" : tanks.some((t) => t.severity === "warning") ? "warning" : null;
+  return (
+    <section className={`tile cc-card cp-card cp-tanks-card ${worst ? `cp-${worst}` : ""}`}>
+      <Head title="Holding tanks" to="/tanks" />
+      {!q.data ? <p className="muted cc-empty">{q.isError ? "Tanks unavailable." : "Loading…"}</p>
+        : tanks.length === 0 ? <p className="muted cc-empty">No tanks shown.</p>
+          : <TankRow tanks={tanks} size={kiosk ? 0.62 : 0.56} now={now} link />}
+      {q.data && tanks.length > 0 && <p className="muted small tk-note">Stepped sensors: empty, 1/3, 2/3, full.</p>}
+    </section>
+  );
+}
+
+/** Compass gateway health and the Compass DC voltage. */
+export function CompassHealthCard(_: CardProps) {
+  const q = useCompass();
+  const volts = q.data?.devices.find((d) => d.kind === "dc_voltage");
+  return (
+    <section className="tile cc-card cp-card">
+      <Head title="Compass" to="/lighting#health" />
+      {!q.data ? <p className="muted cc-empty">{q.isError ? "Compass unavailable." : "Loading…"}</p> : (
+        <>
+          <HealthPanel data={q.data} />
+          {volts && (
+            <div className="cc-stats">
+              <div title={`${volts.entity_id} (separate from the TBB battery voltage)`}>
+                <span className="muted small">{volts.name}</span>
+                <strong>{volts.value == null ? "—" : `${volts.value.toFixed(2)} ${volts.unit ?? "V"}`}</strong>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  );
+}

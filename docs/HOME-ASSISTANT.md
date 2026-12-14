@@ -1,6 +1,6 @@
 # Home Assistant and propane
 
-Home Assistant (the **Argus** VM on TrueNAS) is the hardware layer: it talks to Bluetooth, Zigbee, Matter and other devices. RV Command Center reads from it and handles the screens, alerts, history and RV logic. The integration is **monitoring only**: it only uses GET requests, so it can never switch or change anything in Home Assistant.
+Home Assistant (the **Argus** VM on TrueNAS) is the hardware layer: it talks to Bluetooth, Zigbee, Matter and other devices. RV Command Center reads from it and handles the screens, alerts, history and RV logic. Reading uses GET requests. Since 0.11.0 the only thing it can send is a short allow-list of service calls (`light.turn_on`, `light.turn_off`, `switch.turn_on`, `switch.turn_off`), and only after the Compass Connect module has checked the request against its equipment settings. Nothing else can be switched or changed in Home Assistant. See [COMPASS.md](COMPASS.md).
 
 ## Set up the connection
 
@@ -21,7 +21,8 @@ The token is stored on the RV server in the module's secret settings, apart from
 - After 3 failed reads in a row it waits longer between attempts, up to 5 minutes, and raises a **Home Assistant not reachable** alert. The alert clears by itself when reads work again.
 - The settings panel shows the connection status, the last successful read, the last error, the entity count and the Home Assistant version.
 - Live screens can also ask for a few entities to be read faster. Every **5 seconds** (the *Read live entities every* setting) the server reads just those entities, one `GET /api/states/<entity id>` each. The TBB solar charger and inverter use this. The full read and the fast read take turns writing the cache.
-- Modules (propane and TBB Power today) read the cache and are told when it changes. A later version can subscribe to Home Assistant's WebSocket `state_changed` events for instant updates. Those events will feed the same cache, so no module has to change.
+- **Live updates (0.11.0):** the server keeps one WebSocket open to Home Assistant (`ws://<address>/api/websocket`), authenticates with the same token and subscribes to `state_changed`. Changes, including a light switched at the wall, reach the cache and the screens in about a second. A non-admin user like `rvcontrol` is allowed to subscribe. While the WebSocket is up the 5 second read is skipped. The 30 second full read keeps running as a safety net. If the WebSocket drops, the server reconnects (5 s, then longer up to 2 minutes), does a full read to catch up, and polling covers the gap. Turn it off with the *Live updates over WebSocket* setting. The settings panel and the Compass page show whether updates are live or polled.
+- Modules (propane, TBB Power, Compass Connect) read the cache and are told when it changes.
 
 ### Any Home Assistant sensor on the existing cards
 

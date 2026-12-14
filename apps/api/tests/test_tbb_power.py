@@ -151,6 +151,7 @@ async def test_settings_validation_and_remapping(admin, app, argus):
 # ---- reading and status --------------------------------------------------------------------------
 async def test_fast_watch_reads_only_watched_entities_read_only(admin, app, argus):
     await connect(admin)
+    assert (await admin.post("/api/modules/compass/disable")).status_code == 200  # it watches entities too
     ids = {s["entity_id"] for s in tbb_states()}
     assert set(ha_cache.watched(app.state.registry)) == ids and len(ids) == 7 + 5 + 12
     argus.requests.clear()
@@ -336,7 +337,7 @@ async def test_module_can_be_turned_off(admin, app, argus):
     await connect(admin)
     assert (await admin.post("/api/modules/tbb_power/disable")).status_code == 200
     assert (await admin.get("/api/tbb/current")).status_code == 403
-    assert ha_cache.watched(app.state.registry) == {}
+    assert not any("tbb_power" in m for m in ha_cache.watched(app.state.registry).values())
     await admin.post("/api/modules/tbb_power/enable")
     assert (await admin.get("/api/tbb/current")).status_code == 200
 

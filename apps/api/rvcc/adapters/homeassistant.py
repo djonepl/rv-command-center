@@ -1,7 +1,9 @@
-"""Home Assistant REST API client (read-only).
+"""Home Assistant REST API client.
 
-Uses a long-lived access token sent as "Authorization: Bearer". Only GET endpoints are used,
-so nothing in Home Assistant can be changed from here.
+Uses a long-lived access token sent as "Authorization: Bearer". Reads use GET. The only write is
+call_service(), and the Home Assistant module only lets it through for an allow-listed set of
+services (see rvcc.modules.homeassistant.ALLOWED_SERVICES); consumer modules validate every
+request against their own equipment settings first.
 
 The token is kept inside the client's headers. It is never put in an error message, a URL,
 a log line or anything returned to the browser.
@@ -66,6 +68,35 @@ class HAClient:
                 raise AdapterError("Home Assistant sent an answer that is not JSON. Is the address right?") from exc
         assert last is not None
         raise last
+
+    async def call_service(self, domain: str, service: str, data: dict) -> list[dict]:
+        """POST /api/services/<domain>/<service>. Returns the states Home Assistant reports as changed.
+
+        Never retried: a command that timed out may still have been carried out.
+        """
+        path = f"/api/services/{domain}/{service}"
+        try:
+            r = await self._http.post(self.base + path, json=data)
+        except httpx.TimeoutException as exc:
+            raise AdapterError(f"Home Assistant did not answer the {domain}.{service} command in time. "
+                               "It may still have been carried out.") from exc
+        except httpx.HTTPError as exc:
+            raise AdapterError(f"Home Assistant not reachable at {self.base} ({exc.__class__.__name__}).") from exc
+        if r.status_code == 401:
+            raise AdapterError("Home Assistant rejected the access token (HTTP 401). Create a new long-lived token.")
+        if r.status_code == 403:
+            raise AdapterError(f"Home Assistant refused {domain}.{service} (HTTP 403). Check the user's permissions.")
+        if r.status_code == 400:
+            raise AdapterError(f"Home Assistant refused {domain}.{service} as invalid (HTTP 400).")
+        if r.status_code == 404:
+            raise AdapterError(f"Home Assistant has no service {domain}.{service} (HTTP 404).")
+        if r.status_code >= 400:
+            raise AdapterError(f"Home Assistant answered HTTP {r.status_code} to {domain}.{service}.")
+        try:
+            body = r.json()
+        except ValueError:
+            return []
+        return [x for x in body if isinstance(x, dict)] if isinstance(body, list) else []
 
     async def ping(self) -> dict:
         """GET /api/ -> {"message": "API running."}"""

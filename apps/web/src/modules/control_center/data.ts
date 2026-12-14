@@ -76,6 +76,7 @@ const TELEMETRY_KEYS: Record<string, string[][]> = {
   starlink: [["cc", "starlink"], ["cc", "network"]],
   unifi: [["cc", "unifi"]],
   propane: [["propane"]],
+  compass: [["compass", "current"]],
   tbb_power: [["tbb"]],
 };
 
@@ -94,7 +95,7 @@ export function useControlCenterLiveSync() {
         timers.set(module, setTimeout(() => {
           timers.delete(module);
           (TELEMETRY_KEYS[module] ?? [["cc"]]).forEach((queryKey) => qc.invalidateQueries({ queryKey }));
-        }, 1000));
+        }, module === "compass" ? 250 : 1000)); // lights should follow wall switches quickly
       } else if (e.type.startsWith("alert.")) {
         qc.invalidateQueries({ queryKey: ["cc", "alerts"] });
       } else if (e.type === "reservation.updated") {

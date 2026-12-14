@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
 import { ChecklistHome } from "./checklist/ChecklistHome";
 import { ControlCenterHome } from "./control_center/ControlCenterHome";
+import { LightingPage } from "./compass/LightingPage";
+import { TanksPage } from "./compass/TanksPage";
 import { MaintenancePage } from "./maintenance/MaintenancePage";
 import { PropanePage } from "./propane/PropanePage";
 import { StaysPage } from "./reservations/StaysPage";
@@ -21,5 +23,6 @@ export const modulePages: Record<string, { path: string; element: ReactNode }[]>
   maintenance: [{ path: "/maintenance", element: <MaintenancePage /> }],
   propane: [{ path: "/propane", element: <PropanePage /> }],
   // /solar is the 0.9.0 address, kept for bookmarks and wall tablets.
+  compass: [{ path: "/lighting", element: <LightingPage /> }, { path: "/tanks", element: <TanksPage /> }],
   tbb_power: [{ path: "/tbb-power", element: <TbbPowerPage /> }, { path: "/solar", element: <TbbPowerPage /> }],
 };

@@ -327,3 +327,84 @@ strong.tbb-online { color: var(--good); } strong.tbb-degraded, strong.tbb-stale 
 .tbb-dot.tbb-online { background: var(--good); } .tbb-dot.tbb-degraded, .tbb-dot.tbb-stale { background: var(--warn); } .tbb-dot.tbb-offline, .tbb-dot.tbb-disconnected { background: var(--bad); }
 .tbb-page .pt-filters .pt-h2 { margin: 0; }
 @media (max-width: 640px) { .tbb-page .tbb-entity { display: none; } }
+
+/* ---- Compass Connect: lights, holding tanks, gateway health ---- */
+:root, [data-theme="dark"] { --lamp: #ffc44d; --lamp-glow: rgba(255, 196, 77, .35); --water-fresh: #3d93e0; --water-grey: #7f93a8; --water-black: #8c5a26; }
+[data-theme="light"] { --lamp: #e09a00; --lamp-glow: rgba(224, 154, 0, .25); --water-fresh: #2a7fcc; --water-grey: #6e8196; --water-black: #7a4a1c; }
+.bulb { flex: none; }
+.bulb .bulb-glass { fill: none; stroke: var(--muted); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; transition: fill .2s, stroke .2s; }
+.bulb.bulb-on .bulb-glass { fill: var(--lamp); stroke: var(--lamp); filter: drop-shadow(0 0 5px var(--lamp-glow)); }
+.bulb.bulb-on .bulb-glass { fill-opacity: .9; }
+.bulb.bulb-na .bulb-glass { stroke-dasharray: 2 2; opacity: .6; }
+.bulb .bulb-x { stroke: var(--bad); stroke-width: 1.7; stroke-linecap: round; }
+.light-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; }
+.light-grid-kiosk { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
+.light { border: 1px solid var(--border); border-radius: 12px; padding: 4px 6px; background: var(--panel); }
+.cp-room .light { border: 0; border-top: 1px solid var(--border); border-radius: 0; padding: 6px 0; background: none; }
+.light.light-on { border-color: color-mix(in srgb, var(--lamp) 55%, var(--border)); background: color-mix(in srgb, var(--lamp) 8%, var(--panel)); }
+.cp-room .light.light-on { background: none; }
+.light-head { gap: 4px; flex-wrap: nowrap; }
+.light-toggle { display: flex; align-items: center; gap: 10px; background: none; border: 0; text-align: left; padding: 6px 4px; min-height: 52px; color: inherit; min-width: 0; }
+.light-toggle:disabled { opacity: 1; cursor: default; }
+.light-text { display: flex; flex-direction: column; min-width: 0; }
+.light-text strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.light-na .light-text strong { color: var(--muted); }
+.light-more { min-height: 40px; min-width: 40px; padding: 0 8px; font-size: 20px; line-height: 1; }
+.light-err { margin: 2px 4px 4px; }
+.dimmer { padding: 0 4px 6px; }
+.dimmer .row { flex-wrap: nowrap; }
+.dimmer input[type="range"] { flex: 1; accent-color: var(--lamp); min-height: 36px; }
+.dimmer-off input[type="range"] { accent-color: var(--muted); }
+.dimmer-pct { min-width: 48px; text-align: right; font-variant-numeric: tabular-nums; }
+.dimmer-presets { display: flex; gap: 6px; flex-wrap: wrap; }
+.dimmer-presets button { min-height: 34px; padding: 2px 10px; font-size: 14px; }
+.spinner { display: inline-block; width: 10px; height: 10px; margin-left: 6px; border: 2px solid var(--muted); border-right-color: transparent; border-radius: 50%; animation: cp-spin .8s linear infinite; vertical-align: -1px; }
+@keyframes cp-spin { to { transform: rotate(360deg); } }
+.cp-actions { margin-top: 10px; }
+.cp-rooms { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; margin: 12px 0; }
+.cp-rooms > .tile { margin: 0; }
+.cp-room-head h3 { margin: 0; }
+.cp-health .row { gap: 8px; }
+.cp-health p { margin: 6px 0; }
+.cp-dev summary { cursor: pointer; padding: 6px 0; }
+.cp-dev .badge { margin-left: 6px; }
+/* holding tanks */
+.tk-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; }
+@media (min-width: 900px) { .cp-page .tk-row { grid-template-columns: repeat(5, 1fr); } }
+.tk-col { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 2px; color: inherit; text-decoration: none; border-radius: 10px; padding: 6px 2px; }
+a.tk-col:hover { background: var(--panel-2); }
+.tk-name { font-weight: 650; font-size: 14px; letter-spacing: .02em; }
+.tk-pct { font-size: 26px; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.tk-warn { color: var(--warn); border-color: var(--warn); }
+.tk-warn.sev-critical { color: var(--bad); border-color: var(--bad); font-weight: 650; }
+.tk-avail { font-size: 12px; }
+.tk-note { margin: 6px 0 0; text-align: center; }
+.tk .tk-body { fill: var(--panel-2); }
+.tk .tk-cap { fill: var(--panel-2); stroke: var(--button-border); stroke-width: 2; }
+.tk .tk-outline { fill: none; stroke: var(--button-border); stroke-width: 2.5; }
+.tk .tk-mark line { stroke: var(--text); stroke-width: 1.2; opacity: .35; }
+.tk .tk-q { fill: var(--muted); font-size: 28px; font-weight: 600; }
+.tk.tk-unknown .tk-outline { stroke-dasharray: 6 5; }
+.tk.tk-warning .tk-outline { stroke: var(--warn); }
+.tk.tk-critical .tk-outline { stroke: var(--bad); stroke-width: 3.5; }
+.tk-fresh .tk-liquid-top { stop-color: color-mix(in srgb, var(--water-fresh) 75%, #fff); }
+.tk-fresh .tk-liquid-bottom { stop-color: var(--water-fresh); }
+.tk-grey .tk-liquid-top { stop-color: color-mix(in srgb, var(--water-grey) 80%, #fff); }
+.tk-grey .tk-liquid-bottom { stop-color: var(--water-grey); }
+.tk-black .tk-liquid-top { stop-color: color-mix(in srgb, var(--water-black) 85%, #fff); }
+.tk-black .tk-liquid-bottom { stop-color: var(--water-black); }
+/* The surface drifts one wavelength every 7 s: a transform only, so it stays cheap on the wall tablet. */
+.tk-wave { animation: tk-drift 7s linear infinite; will-change: transform; }
+@keyframes tk-drift { from { transform: translateX(0); } to { transform: translateX(40px); } }
+@media (prefers-reduced-motion: reduce) { .tk-wave, .spinner { animation: none; } }
+.cp-tanks-card.cp-critical { border-color: var(--bad); box-shadow: 0 0 0 1px var(--bad); }
+.cp-tanks-card.cp-warning { border-color: color-mix(in srgb, var(--warn) 60%, var(--border)); }
+.cp-tanks-card .tk-row { grid-template-columns: repeat(auto-fit, minmax(54px, 1fr)); gap: 2px; }
+.cp-tanks-card .tk-col { padding: 4px 0; }
+.cp-tanks-card .tk-name { font-size: 12px; line-height: 1.2; min-height: 2.4em; display: flex; align-items: flex-end; }
+.cp-tanks-card .tk-pct { font-size: 20px; }
+.cp-tanks-card .tk-col > .small { font-size: 12px; line-height: 1.25; }
+.cp-tanks-card .tk-warn { font-size: 11px; padding: 1px 6px; white-space: normal; }
+.tk-col svg { max-width: 100%; height: auto; }
+.cp-page .tk-row { grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); }
+@media (max-width: 640px) { .cp-page .tbb-entity { display: none; } .cp-page .tk-pct { font-size: 22px; } }
