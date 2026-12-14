@@ -17,12 +17,21 @@ export function useDashboardCards(includeHidden = false): CardEntry[] {
   return sortCards(offered, layout).filter((c) => includeHidden || !layout.hidden.includes(c.id));
 }
 
+/**
+ * User order first. A card the user has not placed yet (a newly added module card) goes right after
+ * the placed card that comes before it by default order, so it lands next to related cards
+ * (an inverter card next to the solar card) instead of at the very end.
+ */
 export function sortCards(cards: CardEntry[], layout: Layout): CardEntry[] {
-  const pos = (id: string) => {
-    const i = layout.order.indexOf(id);
-    return i === -1 ? Number.MAX_SAFE_INTEGER : i;
+  const placed = cards.filter((c) => layout.order.includes(c.id));
+  const pos = (c: CardEntry): number => {
+    const i = layout.order.indexOf(c.id);
+    if (i !== -1) return i;
+    if (placed.length === 0) return Number.MAX_SAFE_INTEGER;
+    const before = placed.filter((p) => p.default_order <= c.default_order).sort((x, y) => y.default_order - x.default_order)[0];
+    return before ? layout.order.indexOf(before.id) + 0.5 : -0.5;
   };
-  return [...cards].sort((a, b) => pos(a.id) - pos(b.id) || a.default_order - b.default_order);
+  return [...cards].sort((a, b) => pos(a) - pos(b) || a.default_order - b.default_order);
 }
 
 /**

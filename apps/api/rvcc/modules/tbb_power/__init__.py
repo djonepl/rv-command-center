@@ -1,13 +1,13 @@
-"""TBB Power: TBB devices (today the SF100-50 MPPT solar charger) through Home Assistant. Read-only.
+"""TBB Power: TBB devices (SF100-50 solar charger, NH2000L inverter) through Home Assistant. Read-only.
 
 Readings come from the TBB Power custom integration in Home Assistant, via the Home Assistant
 module's server-side cache. This module never talks to Home Assistant for live values itself and
 never sends anything to it: it asks the Home Assistant module to watch its entities (read every
 fast_poll_seconds, 5 s by default) and is called back when they change.
 
-Devices and which entity provides each measurement are settings (seeded with the solar charger's
-entities from TBB Power v0.1.0). Device kinds and their measurements are in devices.py; a future
-kind such as the NH2000L inverter is added there.
+Devices and which entity provides each measurement are settings (seeded with the TBB Power v0.2.3
+entities). Device kinds and their measurements are in devices.py. Device status comes from the
+integration's last_successful_communication entity (see devices.device_view).
 
 A missing, unavailable, unknown or stale reading is reported as such and never replaced by 0.
 History is stored here (a row per device every sample_seconds), since Home Assistant keeps 10 days.
@@ -50,6 +50,8 @@ class DeviceConfig(BaseModel):
     model: str = Field("", max_length=40, title="Model")
     kind: str = Field(title="Device kind")
     entities: dict[str, str | None] = Field(default_factory=dict, title="Home Assistant entity per measurement")
+    rated_power_w: float | None = Field(None, gt=0, le=100000, title="Nominal capacity (W)",
+                                        description="From the nameplate. Shown as a rating only.")
     enabled: bool = True
 
     @field_validator("kind")
@@ -77,12 +79,18 @@ class DeviceConfig(BaseModel):
 
 def default_devices() -> list[DeviceConfig]:
     return [DeviceConfig(key="solar", name="Solar charger", model="SF100-50", kind=dev.SOLAR_CHARGER.key,
-                         entities=dict(dev.SOLAR_CHARGER.defaults))]
+                         entities=dict(dev.SOLAR_CHARGER.defaults)),
+            DeviceConfig(key="inverter", name="Inverter", model="NH2000L-LV-BYP", kind=dev.INVERTER.key,
+                         entities=dict(dev.INVERTER.defaults), rated_power_w=2000)]
 
 
 class TBBSettings(BaseModel):
     devices: list[DeviceConfig] = Field(default_factory=default_devices, max_length=12, title="Devices")
-    stale_seconds: int = Field(60, ge=10, le=3600, title="Stale after (seconds without a report)")
+    online_within_seconds: int = Field(15, ge=2, le=3600, title="Online: communication within (seconds)")
+    stale_after_seconds: int = Field(45, ge=3, le=7200, title="Stale: no communication for (seconds)",
+                                     description="Between the two: degraded.")
+    fallback_stale_seconds: int = Field(60, ge=10, le=7200, title="Devices without a communication entity: "
+                                        "stale after (seconds without a report)")
     sample_seconds: int = Field(60, ge=10, le=3600, title="History: store a sample every (seconds)")
     keep_days: int = Field(365, ge=7, le=3650, title="History: keep (days)")
 
@@ -91,7 +99,12 @@ class TBBSettings(BaseModel):
         keys = [d.key for d in self.devices]
         if len(keys) != len(set(keys)):
             raise ValueError("Each device needs its own short id.")
+        if self.stale_after_seconds <= self.online_within_seconds:
+            raise ValueError("Stale must be later than online.")
         return self
+
+    def freshness(self) -> dev.Freshness:
+        return dev.Freshness(self.online_within_seconds, self.stale_after_seconds, self.fallback_stale_seconds)
 
     def active(self) -> list[DeviceConfig]:
         return [d for d in self.devices if d.enabled]
@@ -123,10 +136,10 @@ async def snapshot(session: AsyncSession, registry, s: TBBSettings | None = None
     conn = await connection_info(session, registry)
     devices = s.active()
     values = await ha_cache.values(session, [e for d in devices for e in d.ids()])
-    stale = timedelta(seconds=s.stale_seconds)
     views = [dev.device_view(d.key, d.name, d.model, dev.KINDS[d.kind],
                              {m.key: _reading(d.entity(m.key), values.get(d.entity(m.key) or ""))
-                              for m in dev.KINDS[d.kind].measures}, at, stale, conn["state"])
+                              for m in dev.KINDS[d.kind].measures}, at, s.freshness(), conn["state"],
+                             extra={"rated_power_w": d.rated_power_w})
              for d in devices]
     return {
         "at": at, "devices": views,
@@ -221,7 +234,8 @@ async def import_history(session: AsyncSession, s: TBBSettings, ha_settings: dic
         return out
     end = ha_cache.now()
     start = end - timedelta(days=days)
-    live = {d.key: [m.key for m in dev.KINDS[d.kind].measures if m.role == "live" and d.entity(m.key)] for d in todo}
+    live = {d.key: [m.key for m in dev.KINDS[d.kind].measures
+                    if m.role == "live" and m.value == "number" and d.entity(m.key)] for d in todo}
     ids = sorted({d.entity(m) for d in todo for m in live[d.key]})
     async with client_for(ha_settings) as client:
         series = parse_history(await client.history(ids, start, end))
@@ -255,14 +269,16 @@ router = APIRouter(prefix="/api/tbb", tags=["tbb_power"])
 @router.get("/kinds")
 async def kinds(_: User = Depends(current_user)) -> dict:
     """Device kinds and their measurements (labels, display precision), for settings and screens."""
-    return {"kinds": [k.public() | {"defaults": k.defaults} for k in dev.KINDS.values()]}
+    return {"kinds": [k.public() for k in dev.KINDS.values()]}
 
 
 @router.get("/current")
 async def current(request: Request, _: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict:
     reg = request.app.state.registry
     s = settings_from(reg)
-    return await snapshot(db, reg, s) | {"stale_seconds": s.stale_seconds}
+    return await snapshot(db, reg, s) | {"thresholds": {
+        "online_within_seconds": s.online_within_seconds, "stale_after_seconds": s.stale_after_seconds,
+        "fallback_stale_seconds": s.fallback_stale_seconds}}
 
 
 @router.get("/history")
@@ -279,7 +295,7 @@ async def history(request: Request, device: str, range: Literal["6h", "24h", "7d
         select(TBBSample).where(TBBSample.device_key == d.key, TBBSample.at >= start).order_by(TBBSample.at))).scalars()]
     series = {}
     for m in kind.measures:
-        if not m.chart:
+        if not m.chart or not d.entity(m.key):
             continue
         pts, unit = dev.bucket_series(rows, m.key, start, end)
         series[m.key] = {"label": m.label, "decimals": m.decimals, "unit": unit, "points": pts}
@@ -304,12 +320,13 @@ async def import_now(request: Request, days: int = Query(10, ge=1, le=30), _: Us
 
 
 manifest = ModuleManifest(
-    id=MODULE, name="TBB Power", version="0.9.0",
-    description="TBB solar charger (and later inverter) readings and history from the TBB Power integration in "
-                "Home Assistant. Monitoring only: it never sends commands.",
+    id=MODULE, name="TBB Power", version="0.10.0",
+    description="TBB solar charger and inverter readings, communication diagnostics and history from the TBB Power "
+                "integration in Home Assistant. Monitoring only: it never sends commands.",
     depends_on=("control_center", HA), settings_model=TBBSettings,
-    nav=[NavEntry(id="tbb_power.page", label="Solar", path="/solar", icon="sun")],
-    cards=[CardSpec(id="tbb_power.solar", title="Solar charger", default_order=11)],
+    nav=[NavEntry(id="tbb_power.page", label="Solar & inverter", path="/tbb-power", icon="sun")],
+    cards=[CardSpec(id="tbb_power.solar", title="Solar charger", default_order=11),
+           CardSpec(id="tbb_power.inverter", title="Inverter", default_order=12)],
     router=router,
     jobs=[JobSpec(name="sample", interval_seconds=60, run=sample_job, interval_setting="sample_seconds")],
 )

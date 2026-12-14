@@ -4,6 +4,21 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-14
+
+### Added
+- **Inverter** support in TBB Power for the NH2000L-LV-BYP (TBB Power integration v0.2.3): a new **Inverter card** next to the solar charger card shows AC input voltage and frequency, AC output voltage and frequency, battery voltage and the 2,000 W nominal capacity (a setting from the nameplate). AC output power and operating mode are not shown because the integration does not provide them yet.
+- **Communication diagnostics** for both devices, expandable on each card and open on the page: last successful communication, Bluetooth signal strength at connection (measured when the session connects, not live), session uptime (as hours, minutes and seconds), reconnect cycles, total communication failures and consecutive failures.
+- History charts for every available electrical measurement of each device. A missing measurement (for example AC input without shore power) is a gap, never 0.
+- The page (menu: **Solar & inverter**, now at `/tbb-power`; `/solar` still works) switches between devices and lists every mapped entity with its value and status.
+- Device kinds can now have text and timestamp measurements, ready for future integration releases (solar energy harvest, charging stage, inverter operating mode, shore power detection). None of those are invented now.
+
+### Changed
+- **Device status now comes from the integration's `last_successful_communication` entity**: Online (communication within 15 s), Degraded (15 to 45 s, or consecutive communication failures above 0), Stale (more than 45 s), Offline (no valid communication timestamp), and HA disconnected (Home Assistant itself not reachable). Both thresholds are settings. A value that does not change is no longer marked stale while the device keeps communicating. Unavailable or unknown measurements are still shown per measurement. Total failure counts are diagnostics and never make a device offline.
+- Existing setups are upgraded automatically: the inverter and the twelve diagnostic entities are added, and entity ids you already set are kept.
+- Maximum charge current and rated battery voltage show 0 decimals.
+- A dashboard card from a newly added module now appears next to related cards in your saved order instead of at the end.
+
 ## [0.9.0] - 2026-12-14
 
 ### Added

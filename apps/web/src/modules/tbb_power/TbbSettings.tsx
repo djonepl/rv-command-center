@@ -5,17 +5,21 @@ import { useHAEntities } from "../homeassistant/data";
 import { useTBBKinds } from "./data";
 import type { KindDef } from "./types";
 
-interface Device { key: string; name: string; model: string; kind: string; entities: Record<string, string | null>; enabled: boolean }
+interface Device {
+  key: string; name: string; model: string; kind: string; entities: Record<string, string | null>; rated_power_w: number | null; enabled: boolean;
+}
 type Values = Record<string, unknown> & { devices: Device[] };
 
 const NUMBERS: { key: string; label: string }[] = [
-  { key: "stale_seconds", label: "Stale after (seconds without a report)" },
+  { key: "online_within_seconds", label: "Online: device communicated within (seconds)" },
+  { key: "stale_after_seconds", label: "Stale: no communication for (seconds); degraded in between" },
+  { key: "fallback_stale_seconds", label: "Devices without a communication entity: stale after (seconds)" },
   { key: "sample_seconds", label: "History: store a sample every (seconds)" },
   { key: "keep_days", label: "History: keep (days)" },
 ];
 
 const blankDevice = (n: number, kind: KindDef): Device => ({
-  key: `${kind.key.split("_")[0]}${n}`, name: `${kind.label} ${n}`, model: "", kind: kind.key, enabled: true,
+  key: `${kind.key.split("_")[0]}${n}`, name: `${kind.label} ${n}`, model: "", kind: kind.key, enabled: true, rated_power_w: null,
   entities: Object.fromEntries(kind.measures.map((m) => [m.key, null])),
 });
 
@@ -51,7 +55,7 @@ export function TbbSettings() {
       <datalist id="tbb-ha-sensors">
         {(sensors.data?.items ?? []).map((e) => <option key={e.entity_id} value={e.entity_id}>{e.name}</option>)}
       </datalist>
-      <p className="muted small">Readings come from the TBB Power integration in Home Assistant, using the Home Assistant module's connection. Monitoring only.</p>
+      <p className="muted small">Readings come from the TBB Power integration in Home Assistant, using the Home Assistant module's connection. Monitoring only. Leave an entity empty when the device or integration does not have it.</p>
       <h3>DEVICES ({draft.devices.length})</h3>
       {draft.devices.map((d, i) => {
         const kind = kinds.find((k) => k.key === d.kind) ?? kinds[0];
@@ -67,13 +71,18 @@ export function TbbSettings() {
                 </select>
               </label>
               <label className="field"><span>Short id (history is kept under it)</span><input value={d.key} maxLength={24} pattern="[a-z0-9_\-]+" onChange={(e) => setDevice(i, { key: e.target.value })} /></label>
+              <label className="field"><span>Nominal capacity (W, from the nameplate)</span><input type="number" step="any" value={d.rated_power_w ?? ""} onChange={(e) => setDevice(i, { rated_power_w: e.target.value === "" ? null : Number(e.target.value) })} /></label>
             </div>
-            {kind.measures.map((m) => {
+            {kind.measures.map((m, j) => {
               const value = d.entities[m.key] ?? "";
               const e = value ? byId.get(value) : undefined;
               return (
-                <label key={m.key} className="field">
-                  <span>{m.label} entity<span className="muted"> · usually {m.unit_hint}</span></span>
+                <div key={m.key}>
+                {m.role === "diagnostic" && kind.measures[j - 1]?.role !== "diagnostic" && (
+                  <p className="small"><strong>Communication diagnostics</strong> <span className="muted">· the last successful communication entity sets the device status</span></p>
+                )}
+                <label className="field">
+                  <span>{m.label} entity{m.unit_hint && <span className="muted"> · usually {m.unit_hint}</span>}</span>
                   <input list="tbb-ha-sensors" value={value} placeholder="sensor.… (leave empty if the device has none)"
                     onChange={(ev) => setDevice(i, { entities: { ...d.entities, [m.key]: ev.target.value || null } })} />
                   {value && sensors.data && (
@@ -82,6 +91,7 @@ export function TbbSettings() {
                     </small>
                   )}
                 </label>
+                </div>
               );
             })}
             <div className="row">
