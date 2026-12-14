@@ -161,7 +161,7 @@ Weather alerts are supplemental. Never rely on them as your only severe weather 
 
 ## Your dashboard
 
-**Customize** on the dashboard lets each person hide cards and change their order. Layouts are saved per account, so the wall tablet's account can have its own.
+**Customize** (next to Wall display) lets each person hide cards and change their order. Layouts are saved per account, so the wall tablet's account can have its own.
 
 ## Wall tablet (kiosk)
 

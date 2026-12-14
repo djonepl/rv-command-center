@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { errorMessage, put } from "../../core/api";
 import { useModules } from "../../core/hooks";
@@ -24,31 +25,89 @@ export function sortCards(cards: CardEntry[], layout: Layout): CardEntry[] {
   return [...cards].sort((a, b) => pos(a.id) - pos(b.id) || a.default_order - b.default_order);
 }
 
+/**
+ * Cards in columns with no gaps (masonry). Cards keep the user's order across the rows: each card
+ * goes to the column that is currently shortest, measured from the rendered heights.
+ */
 export function CardGrid({ kiosk = false }: { kiosk?: boolean }) {
   const cards = useDashboardCards();
   const units = useCCSettings().data?.units ?? "imperial";
   if (cards.length === 0) return <p className="muted">No dashboard cards. Turn on Control Center modules under Modules.</p>;
   return (
-    <div className={kiosk ? "cc-grid kiosk-grid" : "cc-grid"}>
-      {cards.map((c) => {
+    <Masonry kiosk={kiosk} minWidth={kiosk ? 280 : 320}
+      items={cards.map((c) => {
         const C = CARDS[c.id];
-        return <div key={c.id} className={`cc-slot slot-${c.id.replace(/\./g, "-")}`}><C units={units} kiosk={kiosk} /></div>;
-      })}
+        return { id: c.id, node: <C units={units} kiosk={kiosk} /> };
+      })} />
+  );
+}
+
+const GAP = 14;
+
+function Masonry({ items, minWidth, kiosk }: { items: { id: string; node: ReactNode }[]; minWidth: number; kiosk: boolean }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [cols, setCols] = useState(3);
+  const [heights, setHeights] = useState<Record<string, number>>({});
+  const slots = useRef(new Map<string, HTMLDivElement>());
+  const observer = useRef<ResizeObserver | null>(null);
+
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const fit = () => setCols(Math.max(1, Math.min(kiosk && window.innerWidth >= 1000 ? 4 : 6,
+      Math.floor((el.clientWidth + GAP) / (minWidth + GAP)))));
+    const measure = () => {
+      fit();
+      const next: Record<string, number> = {};
+      slots.current.forEach((n, id) => { next[id] = Math.round(n.getBoundingClientRect().height); });
+      setHeights((prev) => (Object.keys(next).length !== Object.keys(prev).length || Object.keys(next).some((k) => prev[k] !== next[k]) ? next : prev));
+    };
+    const ro = new ResizeObserver(measure);
+    observer.current = ro;
+    ro.observe(el);
+    slots.current.forEach((n) => ro.observe(n));
+    measure();
+    return () => { ro.disconnect(); observer.current = null; };
+  }, [minWidth, kiosk]);
+
+  const slotRef = (id: string) => (n: HTMLDivElement | null) => {
+    const old = slots.current.get(id);
+    if (old && old !== n) observer.current?.unobserve(old);
+    if (n) {
+      slots.current.set(id, n);
+      observer.current?.observe(n);
+    } else slots.current.delete(id);
+  };
+
+  // Shortest-column placement in order; unknown heights count as an average card.
+  const columns: { id: string; node: ReactNode }[][] = Array.from({ length: cols }, () => []);
+  const total = Array(cols).fill(0);
+  for (const it of items) {
+    const i = total.indexOf(Math.min(...total));
+    columns[i].push(it);
+    total[i] += (heights[it.id] ?? 300) + GAP;
+  }
+  return (
+    <div ref={box} className={kiosk ? "cc-grid kiosk-grid" : "cc-grid"} style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
+      {columns.map((col, i) => (
+        <div key={i} className="cc-col">
+          {col.map((it) => (
+            <div key={it.id} className={`cc-slot slot-${it.id.replace(/\./g, "-")}`}
+              ref={slotRef(it.id)}>
+              {it.node}
+            </div>
+          ))}
+        </div>
+      ))}
     </div>
   );
 }
 
 export function DashboardPage() {
-  const [customizing, setCustomizing] = useState(false);
-  return (
-    <>
-      <div className="row cc-toolbar">
-        <span className="grow" />
-        <button onClick={() => setCustomizing((v) => !v)}>{customizing ? "Done" : "Customize"}</button>
-      </div>
-      {customizing ? <Customize onDone={() => setCustomizing(false)} /> : <CardGrid />}
-    </>
-  );
+  // The Customize button lives in the Control Center header and sets ?customize=1.
+  const [params, setParams] = useSearchParams();
+  const customizing = params.get("customize") === "1";
+  return customizing ? <Customize onDone={() => setParams({})} /> : <CardGrid />;
 }
 
 function Customize({ onDone }: { onDone: () => void }) {

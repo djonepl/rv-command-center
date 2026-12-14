@@ -27,7 +27,7 @@ function Card({ title, status, observedAt, children, to, className = "" }: {
     <section className={`tile cc-card ${className}`}>
       <header className="cc-card-head">
         <h3>{to ? <Link to={to}>{title.toUpperCase()}</Link> : title.toUpperCase()}</h3>
-        {status && <DataBadge status={status} observedAt={observedAt} />}
+        {status ? <DataBadge status={status} observedAt={observedAt} /> : to ? <Link to={to} className="cc-more" aria-label={`Open ${title}`}>›</Link> : null}
       </header>
       {children}
     </section>
@@ -201,20 +201,22 @@ export function LocationCard({ units, kiosk }: CardProps) {
           {area && <p className="small">{area}</p>}
           <div className="cc-stats">
             <div><span className="muted small">{d.moving ? "Moving" : "Status"}</span><strong>{d.moving ? speed(d.speed_kph, units) : "Parked"}</strong></div>
+            {clock && <div><span className="muted small">Local time</span><strong>{clock}</strong></div>}
             {d.elevation_m !== undefined && d.elevation_m !== null && (
               <div><span className="muted small">Elevation</span><strong>{elevation(d.elevation_m, units)}</strong></div>
             )}
-            {clock && <div><span className="muted small">Local time</span><strong>{clock}</strong></div>}
-            {d.sunset && <div><span className="muted small">Sunrise / sunset</span><strong>{wallClock(d.sunrise)} / {wallClock(d.sunset)}</strong></div>}
+            {d.sunset && (
+              <div><span className="muted small">Sunrise · sunset</span><strong className="cc-sun">{wallClock(d.sunrise)} · {wallClock(d.sunset)}</strong></div>
+            )}
           </div>
-          <p className="muted small">
-            {d.latitude?.toFixed(5)}, {d.longitude?.toFixed(5)}
-            {d.accuracy_m ? ` ±${Math.round(d.accuracy_m)} m` : ""}
-            {d.source && SOURCE_LABEL[d.source] ? ` · ${SOURCE_LABEL[d.source]}` : ""}
-          </p>
-          {d.maps_url && (
-            <p className="small"><a href={d.maps_url} target="_blank" rel="noopener noreferrer">Open in {mapName(d.maps_url)} ↗</a></p>
-          )}
+          <div className="cc-foot">
+            <span className="muted tiny">
+              {d.latitude?.toFixed(4)}, {d.longitude?.toFixed(4)}
+              {d.accuracy_m ? ` ±${Math.round(d.accuracy_m)} m` : ""}
+              {d.source && SOURCE_LABEL[d.source] ? ` · ${SOURCE_LABEL[d.source]}` : ""}
+            </span>
+            {d.maps_url && <a className="small" href={d.maps_url} target="_blank" rel="noopener noreferrer">{mapName(d.maps_url)} ↗</a>}
+          </div>
         </>
       )}
       {!kiosk && me && atLeast(me.role, "adult") && <PhoneLocationButton />}
@@ -227,9 +229,8 @@ export function PhoneLocationButton() {
   const qc = useQueryClient();
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  if (!window.isSecureContext || !("geolocation" in navigator)) {
-    return <p className="muted tiny">Open the app over HTTPS (https://control.home) to set the location from this phone.</p>;
-  }
+  // Browsers only share a position with HTTPS pages; on plain http the button is left out (see docs).
+  if (!window.isSecureContext || !("geolocation" in navigator)) return null;
   const send = () => {
     setBusy(true);
     setMsg(null);
@@ -313,6 +314,9 @@ export function NetworkCard(_: CardProps) {
   const d = q.data;
   const ok = d && (d.status === "live" || d.status === "demo" || d.status === "stale");
   const active = d?.wans?.find((w) => w.name === d.active_wan);
+  // When the Starlink card is showing and Starlink carries the traffic, its speeds are on that card already.
+  const starlinkCard = useModules().data?.find((m) => m.id === "starlink")?.enabled ?? false;
+  const viaStarlink = starlinkCard && /starlink|satellite/i.test(d?.active_wan ?? "");
   return (
     <Card title="Internet" status={d?.status} observedAt={d?.observed_at}>
       {!ok ? <Empty>No network data.</Empty> : (
@@ -325,14 +329,20 @@ export function NetworkCard(_: CardProps) {
             <div className="cc-stats">
               <div><span className="muted small">Latency</span><strong>{active.latency_ms ?? "—"} ms</strong></div>
               <div><span className="muted small">Loss</span><strong>{active.loss_pct ?? "—"}%</strong></div>
-              <div><span className="muted small">Down / up</span><strong>{active.down_mbps ?? "—"} / {active.up_mbps ?? "—"}</strong></div>
+              {!viaStarlink && <div><span className="muted small">Down / up</span><strong>{active.down_mbps ?? "—"} / {active.up_mbps ?? "—"}</strong></div>}
               {active.signal_dbm !== null && <div><span className="muted small">Signal</span><strong>{active.signal_dbm} dBm</strong></div>}
+              {d.usage_gb_month !== undefined && <div><span className="muted small">This month</span><strong>{d.usage_gb_month} GB</strong></div>}
             </div>
           )}
-          <p className="muted small">
-            {(d.wans ?? []).map((w) => `${w.name} ${WAN_STATE[w.state] ?? w.state}`).join(" · ")}
-            {d.usage_gb_month !== undefined && ` · ${d.usage_gb_month} GB this month`}
-          </p>
+          <ul className="cc-sensors cc-wans">
+            {(d.wans ?? []).map((w) => (
+              <li key={w.name} className={w.name === d.active_wan ? "active" : ""}>
+                <span className={`dot st-${w.state}`} aria-hidden="true" />
+                <span className="grow">{w.name}</span>
+                <span className="small muted">{w.name === d.active_wan ? "In use" : w.state === "up" ? "Standby" : WAN_STATE[w.state] ?? w.state}</span>
+              </li>
+            ))}
+          </ul>
           {d.cellular && (
             <p className="small">
               Cellular: {d.cellular.carrier ?? "unknown carrier"}{d.cellular.technology ? ` ${d.cellular.technology}` : ""}
@@ -486,7 +496,10 @@ export function ChecklistCard(_: CardProps) {
   return (
     <Card title="Checklist" to="/checklist">
       {q.isLoading ? <Empty>Loading…</Empty> : !c ? (
-        <><div className="cc-mid">Camped</div><p className="muted small">No travel checklist running.</p></>
+        <>
+          <div className="cc-mid">Camped</div>
+          <p className="muted small">No travel checklist running. <Link to="/checklist">Start one before you travel</Link></p>
+        </>
       ) : (
         <>
           <div className="row"><span className="cc-mid grow">{c.name}</span><span className="cc-big">{Math.round((c.tasks_done / Math.max(1, c.tasks_total)) * 100)}%</span></div>

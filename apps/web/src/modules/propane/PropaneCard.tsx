@@ -13,12 +13,14 @@ function TankColumn({ t, units, kiosk }: { t: TankNow } & CardProps) {
       <div className="pt-loc">{t.location}</div>
       <TankGraphic percent={t.percent} status={t.is_current ? t.level_status : "offline"} stale={!t.is_current} size={kiosk ? 1.05 : 0.9} />
       <strong className="pt-pct">{pct(t.percent)}</strong>
-      <span className="small">{t.remaining_lb == null ? "—" : `${t.remaining_lb.toFixed(1)} of ${t.capacity_lb} lb`}<span className="muted"> est.</span></span>
+      <span className="small nowrap" title="Estimated from the fill percentage and rated capacity">{t.remaining_lb == null ? "—" : `≈ ${t.remaining_lb.toFixed(1)} / ${t.capacity_lb} lb`}</span>
       <ul className="pt-meta small">
         <li className={t.battery_status && t.battery_status !== "normal" ? `lvl-${t.battery_status}` : ""} title="Sensor battery">Battery {pct(t.battery_pct)}</li>
         <li title="Tank temperature">Temp {temp(t.temp_c, units)}</li>
         <li className={t.quality_status === "warning" ? "lvl-warning" : ""} title="Ultrasonic reading quality (not signal strength)">Quality {pct(t.quality_pct)}</li>
-        <li className={`pt-avail av-${t.availability}`}>● {AVAIL[t.availability]}{t.reported_at ? ` · ${ago(t.reported_at)}` : ""}</li>
+        <li className={`pt-avail av-${t.availability}`} title={t.reported_at ? `Last report ${new Date(t.reported_at).toLocaleString()}` : undefined}>
+          ● {AVAIL[t.availability]}{t.reported_at ? <span className="nowrap"> · {ago(t.reported_at)}</span> : ""}
+        </li>
       </ul>
     </Link>
   );

@@ -18,6 +18,9 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - See docs/HOME-ASSISTANT.md.
 
 ### Changed
+- **Tidier dashboard and wall display:** cards stack in columns with no empty gaps, keeping your card order. Card headers line up, and cards without a Live badge (Alerts, Checklist, Stay) show a › link instead. **Customize** moved up next to Wall display.
+- **Location card:** sunrise and sunset no longer wrap, the coordinates and map link share one footer line, and the "open over HTTPS" hint is gone. The phone button still appears on HTTPS.
+- **Internet card:** lists each connection (in use, standby, down) with this month's data. When Starlink is in use, its speeds stay on the Starlink card instead of showing twice.
 - While the Propane module is on, propane equipment is left off the Tanks card and its threshold alerts, so the simulated tank no longer shows next to the real ones.
 
 ## [0.7.0] - 2026-12-14
