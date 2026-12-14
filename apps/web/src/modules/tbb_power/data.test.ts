@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fmt, since, yBounds } from "./data";
+import { duration, fmt, since, yBounds } from "./data";
 
 describe("tbb formatting", () => {
   it("uses the measurement's precision and unit", () => {
@@ -18,6 +18,13 @@ describe("tbb formatting", () => {
   it("shows seconds for fresh readings", () => {
     expect(since(new Date(Date.now() - 8000).toISOString())).toBe("8 s ago");
     expect(since(null)).toBe("never");
+  });
+  it("formats session uptime as hours, minutes and seconds", () => {
+    expect(duration(5025)).toBe("1 h 23 min 45 s");
+    expect(duration(42)).toBe("42 s");
+    expect(duration(3600)).toBe("1 h 0 min 0 s");
+    expect(duration(90061)).toBe("1 d 1 h 1 min 1 s");
+    expect(duration(null)).toBe("—");
   });
   it("picks rounded chart bounds", () => {
     expect(yBounds([0, 412], true)).toEqual([0, 600]);

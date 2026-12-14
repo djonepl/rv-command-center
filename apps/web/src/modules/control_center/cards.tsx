@@ -13,7 +13,7 @@ import type { DataStatus, EquipmentWithReading } from "./types";
 import { TripMapCard } from "../trips/TripMapCard";
 import { MaintenanceCard } from "../maintenance/MaintenanceCard";
 import { PropaneCard } from "../propane/PropaneCard";
-import { SolarCard } from "../tbb_power/SolarCard";
+import { InverterCard, SolarCard } from "../tbb_power/cards";
 import { useModules } from "../../core/hooks";
 
 export interface CardProps {
@@ -529,4 +529,5 @@ export const CARDS: Record<string, (p: CardProps) => ReactNode> = {
   "maintenance.card": MaintenanceCard,
   "propane.card": PropaneCard,
   "tbb_power.solar": SolarCard,
+  "tbb_power.inverter": InverterCard,
 };

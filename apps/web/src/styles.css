@@ -304,7 +304,7 @@ button.linkish { background: none; border: 0; padding: 0; min-height: 0; color: 
 .kiosk .pt-tanks { gap: 4px; }
 
 /* ---- TBB Power (solar charger) ---- */
-.tbb-device { display: block; color: inherit; text-decoration: none; }
+.tbb-device { display: block; }
 .tbb-device + .tbb-device { border-top: 1px solid var(--border); margin-top: 10px; padding-top: 10px; }
 .tbb-hero { align-items: baseline; }
 .tbb-v { font-variant-numeric: tabular-nums; }
@@ -314,6 +314,16 @@ button.linkish { background: none; border: 0; padding: 0; min-height: 0; color: 
 .tbb-charge .bar i { background: var(--series-4); }
 .tbb-charge .bar.tbb-bar-stale i { background: var(--offline); }
 .tbb-fresh { margin: 4px 0 0; }
-strong.tbb-online { color: var(--good); } strong.tbb-partial, strong.tbb-stale { color: var(--warn); } strong.tbb-offline, strong.tbb-disconnected { color: var(--bad); }
+strong.tbb-online { color: var(--good); } strong.tbb-degraded, strong.tbb-stale { color: var(--warn); } strong.tbb-offline, strong.tbb-disconnected { color: var(--bad); }
+.tbb-device-link { display: block; color: inherit; text-decoration: none; }
+.tbb-ac { display: grid; grid-template-columns: max-content max-content max-content; align-items: baseline; gap: 6px 16px; margin: 6px 0 10px; }
+.tbb-ac > span { white-space: nowrap; }
+.tbb-ac strong { font-size: 20px; white-space: nowrap; }
+.tbb-diag { margin-top: 8px; border-top: 1px solid var(--border); padding-top: 6px; }
+.tbb-diag summary { cursor: pointer; color: var(--muted); padding: 4px 0; }
+.tbb-diag .cc-stats strong { font-size: 16px; }
+.tbb-tabs { margin-bottom: 12px; }
+.tbb-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-left: 6px; vertical-align: middle; background: var(--offline); }
+.tbb-dot.tbb-online { background: var(--good); } .tbb-dot.tbb-degraded, .tbb-dot.tbb-stale { background: var(--warn); } .tbb-dot.tbb-offline, .tbb-dot.tbb-disconnected { background: var(--bad); }
 .tbb-page .pt-filters .pt-h2 { margin: 0; }
 @media (max-width: 640px) { .tbb-page .tbb-entity { display: none; } }

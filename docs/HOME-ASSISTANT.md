@@ -20,7 +20,7 @@ The token is stored on the RV server in the module's secret settings, apart from
 - Every **30 seconds** (the *Read all of Home Assistant every* setting) the server reads all states with one `GET /api/states` request and keeps them in its own cache. Each request has a **5 second** timeout (also a setting), with one retry.
 - After 3 failed reads in a row it waits longer between attempts, up to 5 minutes, and raises a **Home Assistant not reachable** alert. The alert clears by itself when reads work again.
 - The settings panel shows the connection status, the last successful read, the last error, the entity count and the Home Assistant version.
-- Live screens can also ask for a few entities to be read faster. Every **5 seconds** (the *Read live entities every* setting) the server reads just those entities, one `GET /api/states/<entity id>` each. The TBB solar charger uses this. The full read and the fast read take turns writing the cache.
+- Live screens can also ask for a few entities to be read faster. Every **5 seconds** (the *Read live entities every* setting) the server reads just those entities, one `GET /api/states/<entity id>` each. The TBB solar charger and inverter use this. The full read and the fast read take turns writing the cache.
 - Modules (propane and TBB Power today) read the cache and are told when it changes. A later version can subscribe to Home Assistant's WebSocket `state_changed` events for instant updates. Those events will feed the same cache, so no module has to change.
 
 ### Any Home Assistant sensor on the existing cards

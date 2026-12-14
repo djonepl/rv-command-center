@@ -21,12 +21,37 @@ export function fmt(value: number | null | undefined, decimals: number | null, u
   return unit ? `${n} ${unit}` : n;
 }
 
-export const fmtMeasure = (m: MeasureNow | undefined) => (m ? fmt(m.value, m.decimals, m.unit) : "—");
+/** Session uptime and other durations: "1 h 23 min 45 s". */
+export function duration(seconds: number | null | undefined): string {
+  if (seconds === null || seconds === undefined || !Number.isFinite(seconds) || seconds < 0) return "—";
+  const s = Math.floor(seconds);
+  const d = Math.floor(s / 86400);
+  const h = Math.floor((s % 86400) / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const parts = [d ? `${d} d` : "", d || h ? `${h} h` : "", d || h || m ? `${m} min` : "", `${s % 60} s`];
+  return parts.filter(Boolean).join(" ");
+}
+
+/** A measurement for display: numbers with their precision and unit, timestamps as local time, text as is. */
+export function fmtMeasure(m: MeasureNow | undefined): string {
+  if (!m || m.value === null || m.value === undefined) return "—";
+  if (m.value_type === "timestamp") return new Date(String(m.value)).toLocaleString();
+  if (m.value_type === "text") return String(m.value);
+  if (typeof m.value !== "number") return "—";
+  if (m.key === "session_uptime" && (m.unit === "s" || !m.unit)) return duration(m.value);
+  return fmt(m.value, m.decimals, m.unit);
+}
+
+/** Seconds since the device's last successful communication, counted live between server updates. */
+export function commAge(d: DeviceNow, now = Date.now()): number | null {
+  if (d.communication.last_at) return Math.max(0, (now - Date.parse(d.communication.last_at)) / 1000);
+  return d.communication.age_seconds;
+}
 
 export const measureOf = (d: DeviceNow | undefined, key: string) => d?.measures.find((m) => m.key === key);
 
 export const DEVICE_LABEL: Record<DeviceStatus, string> = {
-  online: "Online", partial: "Some readings missing", stale: "Stale", offline: "Offline", disconnected: "Disconnected",
+  online: "Online", degraded: "Degraded", stale: "Stale", offline: "Offline", disconnected: "HA disconnected",
 };
 
 export const MEASURE_LABEL: Record<MeasureStatus, string> = {
@@ -40,7 +65,7 @@ export const CONNECTION_LABEL: Record<ConnectionState, string> = {
 
 /** Badge colour class (shared ds-* styles): live, stale, offline. */
 export function badgeClass(s: DeviceStatus): string {
-  return s === "online" ? "ds-live" : s === "partial" || s === "stale" ? "ds-stale" : "ds-offline";
+  return s === "online" ? "ds-live" : s === "degraded" || s === "stale" ? "ds-stale" : "ds-offline";
 }
 
 /** "8 s ago", finer than the shared ago() since readings arrive every few seconds. */
