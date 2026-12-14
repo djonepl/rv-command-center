@@ -38,6 +38,7 @@ Open `http://<server-ip>:8088`. The first visit asks you to create the admin acc
 
 - [docs/CHECKLIST.md](docs/CHECKLIST.md): how the Checklist works (for the family)
 - [docs/CONTROL-CENTER.md](docs/CONTROL-CENTER.md): setting up equipment, stays, alerts and the wall tablet
+- [docs/MAINTENANCE.md](docs/MAINTENANCE.md): vehicles, scheduled maintenance, the service log and reminders
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the system fits together
 - [docs/MODULES.md](docs/MODULES.md): the module contract and how to add a module
 - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md): installing, updating, backups, HTTPS

@@ -206,3 +206,17 @@ button.link { background: none; border: 0; color: var(--accent-2); text-align: l
 .trip-map .leaflet-control-attribution { font-size: 10px; }
 .leaflet-interactive.trip-now { animation: trip-pulse 2s ease-in-out infinite; }
 @keyframes trip-pulse { 50% { stroke-opacity: .3; } }
+
+/* Maintenance */
+.maint-vehicles { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); margin-top: 14px; }
+.maint-vehicle.status-overdue { border-color: var(--bad); }
+.maint-vehicle.status-due_soon { border-color: var(--warn); }
+.maint-meters { gap: 14px; flex-wrap: wrap; margin: 8px 0; }
+.maint-reading input { width: 150px; }
+.maint-items .list-item { align-items: flex-start; }
+.maint-attention h3 { margin-top: 0; }
+.cc-alert.sev-warning { border-left-color: var(--warn); }
+.badge.lvl-critical { border-color: var(--bad); }
+@media (max-width: 760px) { .maint-vehicles { grid-template-columns: 1fr; } }
+.maint-head { flex-wrap: wrap; }
+.maint-head h1 { min-width: 200px; }

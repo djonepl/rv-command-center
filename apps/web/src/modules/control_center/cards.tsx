@@ -11,6 +11,7 @@ import {
 } from "./data";
 import type { DataStatus, EquipmentWithReading } from "./types";
 import { TripMapCard } from "../trips/TripMapCard";
+import { MaintenanceCard } from "../maintenance/MaintenanceCard";
 
 export interface CardProps {
   units: Units;
@@ -507,4 +508,5 @@ export const CARDS: Record<string, (p: CardProps) => ReactNode> = {
   "reservations.card": StayCard,
   "checklist.progress": ChecklistCard,
   "trips.map": TripMapCard,
+  "maintenance.card": MaintenanceCard,
 };

@@ -4,6 +4,16 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-14
+
+### Added
+- **Maintenance** module: add your vehicles (RV, tow car, trailer, generator, boat...) with an odometer in miles or km and/or an engine hour meter, and the maintenance each one needs. Items repeat by time (days, weeks, months, years), distance and/or engine hours, whichever comes first. Nothing is built in; everything is your own list.
+- **Due soon and overdue reminders** on the Maintenance page, on a new dashboard and wall display card, and (overdue by default) on Alerts. Reminder leads are settings (14 days, 500 miles, 10 hours by default) and can be changed per item. Mileage items get an estimated date from your recent driving.
+- **Service log**: record what was done, when, at what mileage or hours, by whom and what it cost. One entry can cover several items, and logging it resets them. Edit or delete entries; history per vehicle with total cost.
+- Quick **odometer and hours update** on each vehicle card (members and up).
+- Events `maintenance.due_soon`, `maintenance.overdue` and `maintenance.ok` with a ready-made message, and `GET /api/maintenance/reminders`, ready for Home Assistant or other notifications later. See docs/MAINTENANCE.md.
+- Demo vehicles for admins to try the page, removable with one button.
+
 ## [0.6.0] - 2026-12-10
 
 ### Added

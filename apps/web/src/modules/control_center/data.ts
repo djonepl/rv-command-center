@@ -98,6 +98,8 @@ export function useControlCenterLiveSync() {
       } else if (e.type === "reservation.updated") {
         qc.invalidateQueries({ queryKey: ["cc", "stays"] });
         qc.invalidateQueries({ queryKey: ["trips"] });
+      } else if (e.type.startsWith("maintenance.")) {
+        qc.invalidateQueries({ queryKey: ["maintenance"] });
       } else if (e.type.startsWith("trips.")) {
         qc.invalidateQueries({ queryKey: ["trips"] });
       } else if (e.type.startsWith("control_center.")) {
