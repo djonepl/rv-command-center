@@ -115,6 +115,20 @@ def connectivity_conditions(views: dict[str, telemetry.ReadingView]) -> list[Con
     return out
 
 
+async def maintenance_conditions(session: AsyncSession, level: str) -> list[Condition]:
+    """Overdue (and optionally due soon) maintenance, from the status the maintenance module stored."""
+    from rvcc.modules.maintenance.models import Item, Vehicle
+
+    if level == "off":
+        return []
+    want = ["overdue"] if level == "overdue" else ["overdue", "due_soon"]
+    rows = (await session.execute(select(Item, Vehicle.name).join(Vehicle, Vehicle.id == Item.vehicle_id)
+                                  .where(Item.active.is_(True), Item.last_status.in_(want)))).all()
+    return [Condition(f"maintenance:{it.id}", "warning" if it.last_status == "overdue" else "info",
+                      f"Maintenance: {it.name} ({vehicle})", it.status_detail, "maintenance", str(it.id))
+            for it, vehicle in rows]
+
+
 async def evaluate(session: AsyncSession, registry, settings: AlertSettings) -> None:
     equipment = (await session.execute(select(Equipment).where(Equipment.enabled.is_(True)))).scalars().all()
     equipment = [e for e in equipment if registry is None or registry.is_enabled(e.module)]
@@ -133,6 +147,11 @@ async def evaluate(session: AsyncSession, registry, settings: AlertSettings) -> 
         found[c.key] = c
     if settings.weather_alerts and (registry is None or registry.is_enabled("weather")):
         for c in weather_conditions(telemetry.view("weather.current", rows.get("weather.current"), at)):
+            found[c.key] = c
+
+    if registry is None or registry.is_enabled("maintenance"):
+        level = (registry.settings_for("maintenance") if registry else {}).get("alert_level", "overdue")
+        for c in await maintenance_conditions(session, level):
             found[c.key] = c
 
     active = {a.key: a for a in (await session.execute(select(Alert).where(Alert.cleared_at.is_(None)))).scalars()}
@@ -219,8 +238,9 @@ async def evaluate_now(request: Request, _: User = Depends(require_role(Role.adm
 
 
 manifest = ModuleManifest(
-    id="alerts", name="Alerts", version="0.4.0",
-    description="Raises and clears alerts from equipment thresholds, weather warnings, internet failover, Starlink and Wi-Fi.",
+    id="alerts", name="Alerts", version="0.7.0",
+    description="Raises and clears alerts from equipment thresholds, weather warnings, internet failover, Starlink, Wi-Fi "
+                "and overdue maintenance.",
     depends_on=("control_center",), settings_model=AlertSettings,
     cards=[CardSpec(id="alerts.card", title="Alerts", default_order=5)],
     router=router,

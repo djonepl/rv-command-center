@@ -7,6 +7,7 @@ const paths: Record<string, string> = {
   audit: "M6 3h9l4 4v14H6zm9 0v4h4M9 12h7M9 16h7",
   calendar: "M4 6h16v14H4zm0 4h16M8 3v4m8-4v4",
   map: "M9 4 3 6v14l6-2 6 2 6-2V4l-6 2zm0 0v14m6-12v14",
+  wrench: "M14.5 3.5a5 5 0 0 0-6 6.4L3 15.4 5.6 18l2.6 2.6 5.5-5.5a5 5 0 0 0 6.4-6l-3 3-2.8-.7-.7-2.8z",
   square: "M5 5h14v14H5z",
 };
 
