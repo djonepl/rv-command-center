@@ -54,7 +54,23 @@ export interface DeviceNow {
   capacity_gal?: number | null;
   estimated_gal?: number | null;
   thresholds?: { low_pct: number | null; approaching_pct: number | null; full_pct: number | null };
+  // water pump, tank heater
+  on_seconds_24h?: number | null;
+  on_since?: string | null;
 }
+
+export interface SceneAction { device: string; on: boolean; brightness_pct: number | null }
+export interface Scene { key: string; name: string; icon: string; order: number; actions: SceneAction[] }
+
+export interface HistorySeries {
+  name: string;
+  kind: string;
+  tank_type: TankType | null;
+  points: [string, number | null][];
+  last_change: { at: string; from: number; to: number } | null;
+  on_seconds: number | null;
+}
+export interface CompassHistory { range: string; start: string; end: string; series: Record<string, HistorySeries> }
 
 export interface GatewayValue {
   label: string;
@@ -86,6 +102,8 @@ export interface CompassNow {
   };
   submodules: Record<string, { label: string; enabled: boolean }>;
   devices: DeviceNow[];
+  scenes: Scene[];
+  floorplan: { width: number; height: number; version: number } | null;
   require_healthy_gateway: boolean;
 }
 

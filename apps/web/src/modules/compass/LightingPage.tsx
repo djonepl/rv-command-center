@@ -1,5 +1,9 @@
 import { useState } from "react";
 import { errorMessage } from "../../core/api";
+import { useMe } from "../../core/hooks";
+import { atLeast } from "../../core/types";
+import { Floorplan } from "./Floorplan";
+import { SceneBar } from "./Scenes";
 import { HealthPanel } from "./Health";
 import { LightTile } from "./LightControl";
 import { byRoom, isLight, shownState, useCompass, useGroupCommand } from "./data";
@@ -7,6 +11,7 @@ import { byRoom, isLight, shownState, useCompass, useGroupCommand } from "./data
 /** All lights by room, with brightness sliders, room on/off and All off. */
 export function LightingPage() {
   const q = useCompass();
+  const me = useMe().data;
   const [msg, setMsg] = useState<string | null>(null);
   const group = useGroupCommand(setMsg);
   if (!q.data) return <section><h1>Lighting</h1><p className="muted">{q.isError ? errorMessage(q.error) : "Loading…"}</p></section>;
@@ -18,7 +23,11 @@ export function LightingPage() {
         <h1 className="grow">Lighting</h1>
         <button type="button" className="primary" disabled={!anyOn || group.isPending} onClick={() => { setMsg(null); group.mutate({ action: "off" }); }}>All lights off</button>
       </div>
+      <SceneBar scenes={q.data.scenes} onMessage={setMsg} />
       {msg && <p className="small notice">{msg}</p>}
+      {(q.data.floorplan || (me && atLeast(me.role, "admin"))) && (
+        <div className="tile"><Floorplan data={q.data} admin={Boolean(me && atLeast(me.role, "admin"))} onError={setMsg} /></div>
+      )}
       {lights.length === 0 && <p className="muted">No lights are enabled. An admin can set them up under Modules › Compass Connect.</p>}
       <div className="cp-rooms">
         {byRoom(lights).map(([room, items]) => {

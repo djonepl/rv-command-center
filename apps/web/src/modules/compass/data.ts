@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, errorMessage, post } from "../../core/api";
-import type { CompassNow, DeviceNow, HealthStatus, KindsInfo } from "./types";
+import type { CompassHistory, CompassNow, DeviceNow, HealthStatus, KindsInfo } from "./types";
 
 // Under ["compass"] so the live sync refreshes it whenever Home Assistant reports a change.
 export const useCompass = (enabled = true, includeHidden = false) =>
@@ -12,7 +12,7 @@ export const useCompass = (enabled = true, includeHidden = false) =>
 
 export const useCompassKinds = () => useQuery<KindsInfo>({ queryKey: ["compass", "kinds"], queryFn: () => api("/api/compass/kinds"), staleTime: Infinity });
 
-export interface CommandVars { key: string; action: "on" | "off"; brightness_pct?: number }
+export interface CommandVars { key: string; action: "on" | "off"; brightness_pct?: number; effect?: string }
 
 /** Send a command. The screen shows the requested state right away; Home Assistant's reports then take over. */
 export function useCommand(onError?: (msg: string) => void) {
@@ -95,4 +95,28 @@ export function levelLabel(d: DeviceNow): string | null {
 
 export function pctText(v: number | null | undefined): string {
   return v === null || v === undefined || !Number.isFinite(v) ? "—" : `${Math.round(v)}%`;
+}
+
+export const useCompassHistory = (range: "24h" | "7d" | "30d") =>
+  useQuery<CompassHistory>({ queryKey: ["compass", "history", range], queryFn: () => api(`/api/compass/history?range=${range}`), refetchInterval: 60_000, placeholderData: (p) => p });
+
+export function useScene(onDone?: (msg: string | null) => void) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (key: string) => post<{ sent: string[]; skipped: { name: string; reason: string | null }[]; errors: string[] }>(`/api/compass/scenes/${encodeURIComponent(key)}/activate`),
+    onSuccess: (r) => {
+      const notes = [...r.errors, ...r.skipped.map((s) => `${s.name}: ${s.reason ?? "skipped"}`)];
+      onDone?.(notes.length ? notes.join(" · ") : null);
+    },
+    onError: (err) => onDone?.(errorMessage(err)),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["compass", "current"] }),
+  });
+}
+
+/** "1 h 5 min", for pump and heater run time. */
+export function runtime(seconds: number | null | undefined): string {
+  if (seconds === null || seconds === undefined) return "—";
+  const m = Math.round(seconds / 60);
+  if (m < 60) return `${m} min`;
+  return `${Math.floor(m / 60)} h ${m % 60} min`;
 }

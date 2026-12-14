@@ -16,6 +16,42 @@ Turn the module on under **Modules › Compass Connect**. It needs the Home Assi
 - **Tanks** page (`/tanks`) and dashboard card: the five holding tanks as drawn gauges, with a table
   of levels, status and entities.
 - **Compass** dashboard card: connection health, gateway diagnostics and the Compass DC voltage.
+- **Floorplan** card and plan on the Lighting page, **Water & utilities** card, lighting **scenes**,
+  **tank history** and **tank alerts** (0.12.0, below).
+
+## Floorplan
+
+Upload the floorplan image under **Modules › Compass Connect › Floorplan**. The image is stored in
+the RV server's database (not in the code), and **Replace image** swaps it at any time. On the
+Lighting page an admin presses **Place icons**, picks a device and taps its spot, or drags an icon
+to move it, then **Save positions**. Positions are percentages of the image, so they survive a
+replaced image of another size.
+
+On the plan, tap a light to switch it. Hold it (or right-click) to open the brightness controls of a
+dimmable light. Icons: grey outline = off, amber = on (with brightness), dashed with a red mark =
+unavailable, spinning ring = command on its way. Tanks show their level and the pump and heater
+their state when placed.
+
+## Scenes
+
+A scene is a list of lights, each on or off, and dimmable lights optionally with a brightness
+(empty = the previous brightness). Create one in settings or with **Save current lights as a
+scene**. Running a scene sends only what differs from the current state and skips lights you may
+not control. Scenes are validated to contain lights only.
+
+## Water pump and tank heater
+
+Switch, state, availability, last change, "on since" and run time over 24 h, plus on/off history on
+the Tanks page. Adults and admins by default (a setting per device). They are separate from
+lighting: never in a scene or All lights off, and RV Central never switches them on by itself.
+
+## History and alerts
+
+Tank levels and pump/heater on/off are stored when they change (a gap when unavailable), imported
+from Home Assistant's recorder for the last 10 days on first start, and kept for each device's
+*Keep history* days. Charts are stepped. Alerts: fresh low or empty (warning), grey/black
+approaching full (warning) and full (critical), per tank thresholds, switchable per tank; and a
+warning while the gateway is disconnected or not authenticated.
 
 ## Equipment and settings
 
@@ -78,7 +114,7 @@ capacity, and then they are labelled estimates. Which numbered grey and black ta
 bathroom or the kitchen is not known yet: rename them freely, the entity stays the same.
 
 Default warnings (all settings): fresh water low at 1/3 or below; grey and black approaching full
-at 2/3, full (critical) at 100 %. Alerts and notifications from these come in Phase 2.
+at 2/3, full (critical) at 100 %. Alerts from these are raised since 0.12.0 (see History and alerts).
 
 ## Connection health
 
@@ -106,12 +142,15 @@ as amps or watts. The integration's decoder is not changed, and faults are never
 - `POST /api/compass/lights/off` (optionally `{"room": "Kitchen"}`) and `POST /api/compass/lights/on`
   with `{"room": ...}`.
 - `GET /api/compass/kinds`: kinds, submodules, gateway roles and the default equipment.
+- `POST /api/compass/scenes/{key}/activate`; commands also take `"effect"` for dimmable lights.
+- `GET /api/compass/history?range=24h|7d|30d`, `POST /api/compass/import-history` (admin).
+- `GET|PUT|DELETE /api/compass/floorplan` (PUT: the raw image as the body, admin) and
+  `PUT /api/compass/positions` with `{"positions": {"bedroom": {"x": 78, "y": 40}, "porch_light": null}}` (admin).
 
 ## Roadmap
 
-- **Phase 2:** floorplan with light icons placed on Lukas's uploaded 3904BH floorplan image (the
-  image is replaceable in settings), lighting scenes, tank history (24 h, 7 d, 30 d, stepped charts),
-  tank alerts and notifications, water pump and tank heater cards, Compass voltage on the power views.
+- **Phase 2 (0.12.0, done):** floorplan, scenes, effects, tank history and alerts, pump and heater
+  cards, Compass voltage on the Solar charger card.
 - **Phase 3:** tank usage, inferred dump and refill events plus manual logging, advanced diagnostics
   (including the unverified relay values), read-only slide, awning and leveler monitoring, checklist
   links only where reliable data exists.

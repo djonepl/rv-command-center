@@ -19,6 +19,8 @@ from rvcc.core.models import AuditEvent
 from rvcc.db import db
 from rvcc.modules import compass
 from rvcc.modules import homeassistant as ha
+from rvcc.modules.compass import floorplan as fp
+from rvcc.modules.compass import history as hist
 from rvcc.modules.compass import state as cstate
 from rvcc.modules.homeassistant import cache as ha_cache
 
@@ -117,6 +119,9 @@ def argus(monkeypatch):
     compass._pending.clear()
     compass._last_command.clear()
     compass._last_brightness.clear()
+    compass._import_tried.add("*")  # tests import history explicitly
+    hist._last.clear()
+    hist._loaded.clear()
     return fake
 
 
@@ -583,6 +588,199 @@ async def test_ws_job_feeds_cache_and_wall_switch_reaches_compass(admin, app, ar
 async def test_compass_module_listed(admin):
     mods = {m["id"]: m for m in (await admin.get("/api/modules")).json()}
     assert mods["compass"]["enabled"] is True
-    assert {c["id"] for c in mods["compass"]["cards"]} == {"compass.lighting", "compass.tanks", "compass.health"}
+    assert {c["id"] for c in mods["compass"]["cards"]} == {"compass.lighting", "compass.tanks", "compass.health",
+                                                           "compass.floorplan", "compass.utilities"}
     async with db.session() as s:
         await s.execute(text("select 1"))
+
+
+# ---- Phase 2: scenes, effects --------------------------------------------------------------------
+async def put_settings(admin, **values):
+    return await admin.put("/api/modules/compass/settings", json=values)
+
+
+async def test_scenes_only_take_lights(admin):
+    r = await put_settings(admin, scenes=[{"key": "x", "name": "Bad", "actions": [{"device": "water_pump", "on": True}]}])
+    assert r.status_code == 422 and "not a light" in r.text
+    r = await put_settings(admin, scenes=[{"key": "x", "name": "Bad", "actions": [{"device": "porch_light", "on": True,
+                                                                                    "brightness_pct": 40}]}])
+    assert r.status_code == 422
+    r = await put_settings(admin, scenes=[{"key": "x", "name": "Bad", "actions": [{"device": "generator", "on": True}]}])
+    assert r.status_code == 422
+
+
+async def test_scene_activation(admin, app, argus):
+    await setup(admin, app)
+    r = await put_settings(admin, scenes=[{"key": "movie", "name": "Movie", "actions": [
+        {"device": "kitchen_ceiling", "on": False}, {"device": "kitchen_accent", "on": True, "brightness_pct": 10},
+        {"device": "bedroom", "on": True, "brightness_pct": 10}, {"device": "porch_light", "on": True},
+        {"device": "slide_ceiling_light", "on": True}]}])
+    assert r.status_code == 200, r.text
+    assert (await admin.get("/api/compass/current")).json()["scenes"][0]["name"] == "Movie"
+    r = await admin.post("/api/compass/scenes/movie/activate")
+    assert r.status_code == 200, r.text
+    assert sorted(r.json()["sent"]) == ["bedroom", "kitchen_accent", "kitchen_ceiling"]  # porch already on
+    assert [x["key"] for x in r.json()["skipped"]] == ["slide_ceiling_light"]  # disabled
+    calls = sorted((d, sv, tuple(sorted(data["entity_id"])), data.get("brightness_pct")) for d, sv, data in argus.calls)
+    assert calls == [("light", "turn_off", (f"light.{GD}_kitchen_ceiling_light",), None),
+                     ("light", "turn_on", (f"light.{GD}_bedroom_light", f"light.{GD}_kitchen_accent_light"), 10)]
+    d = by_key((await admin.get("/api/compass/current")).json())
+    assert d["bedroom"]["brightness_pct"] == 10 and d["kitchen_ceiling"]["is_on"] is False
+    assert (await admin.post("/api/compass/scenes/nope/activate")).status_code == 404
+
+
+async def test_effects_are_advanced_and_validated(admin, app, argus):
+    await setup(admin, app)
+    r = await admin.post("/api/compass/devices/kitchen_accent/command", json={"action": "on", "effect": "Disco"})
+    assert r.status_code == 409
+    r = await admin.post("/api/compass/devices/porch_light/command", json={"action": "on", "effect": "Blink Slow"})
+    assert r.status_code == 409
+    r = await admin.post("/api/compass/devices/kitchen_accent/command", json={"action": "on", "effect": "Swell Slow"})
+    assert r.status_code == 200
+    assert argus.calls[-1] == ("light", "turn_on", {"entity_id": f"light.{GD}_kitchen_accent_light", "effect": "Swell Slow"})
+
+
+# ---- Phase 2: history, alerts --------------------------------------------------------------------
+def set_entity(fake, entity_id, state):
+    for s in fake.states:
+        if s["entity_id"] == entity_id:
+            s["state"] = str(state)
+            s["last_changed"] = s["last_updated"] = s["last_reported"] = iso(ha_cache.now())
+
+
+async def test_tank_history_is_stepped_with_gaps(admin, app, argus):
+    await setup(admin, app)
+    tank = f"sensor.{GD}_grey_tank_1_level"
+    for v in (66, 66, 100, "unavailable", 0):
+        set_entity(argus, tank, v)
+        await poll(app)
+    h = (await admin.get("/api/compass/history?range=24h")).json()["series"]
+    assert [p[1] for p in h["grey_1"]["points"]] == [66, 100, None, 0]  # unchanged 66 not repeated; gap kept
+    assert h["grey_1"]["last_change"]["from"] == 100 and h["grey_1"]["last_change"]["to"] == 0
+    assert "slide_1" not in h and "kitchen_accent" not in h
+
+
+async def test_pump_runtime(admin, app, argus):
+    await setup(admin, app)
+    async with db.session() as s:
+        await s.execute(text("DELETE FROM compass_samples WHERE device_key = 'water_pump'"))
+        now = ha_cache.now()
+        from rvcc.modules.compass.models import CompassSample
+        s.add_all([CompassSample(device_key="water_pump", at=now - timedelta(hours=3), value=1.0, source="live"),
+                   CompassSample(device_key="water_pump", at=now - timedelta(hours=2), value=0.0, source="live")])
+        await s.commit()
+    hist._last.clear()
+    hist._loaded.clear()
+    d = by_key((await admin.get("/api/compass/current")).json())
+    assert abs(d["water_pump"]["on_seconds_24h"] - 3600) < 5
+    assert d["water_pump"]["on_since"] is None
+
+
+async def test_history_import_from_home_assistant(admin, app, argus):
+    await setup(admin, app)
+    async with db.session() as s:
+        await s.execute(text("DELETE FROM compass_samples"))
+        await s.commit()
+    hist._last.clear()
+    hist._loaded.clear()
+    t0 = ha_cache.now() - timedelta(days=3)
+    tank = f"sensor.{GD}_black_tank_1_level"
+    argus.history = [[{"entity_id": tank, "state": "0", "last_changed": iso(t0)},
+                      {"state": "33", "last_changed": iso(t0 + timedelta(hours=5))},
+                      {"state": "33", "last_changed": iso(t0 + timedelta(hours=6))},
+                      {"state": "unavailable", "last_changed": iso(t0 + timedelta(hours=7))}]]
+    r = await admin.post("/api/compass/import-history?days=5")
+    assert r.status_code == 200, r.text
+    assert r.json()["imported"]["black_1"] == 3
+    h = (await admin.get("/api/compass/history?range=7d")).json()["series"]["black_1"]
+    assert [p[1] for p in h["points"]] == [0, 33, None]
+
+
+async def alerts_now(app):
+    async with db.session() as s:
+        return await compass.alert_conditions(s, app.state.registry)
+
+
+async def test_tank_and_gateway_alerts(admin, app, argus):
+    set_entity(argus, f"sensor.{GD}_black_tank_1_level", 100)
+    await setup(admin, app)
+    conds = {c.key: c for c in await alerts_now(app)}
+    assert conds["compass:tank:black_1"].severity == "critical"
+    assert conds["compass:tank:grey_1"].severity == "warning" and "approaching" in conds["compass:tank:grey_1"].title
+    assert conds["compass:tank:fresh"].severity == "warning" and "empty" in conds["compass:tank:fresh"].title
+    assert "compass:gateway" not in conds
+    assert not any("water_pump" in k or "porch" in k for k in conds)  # never from the relay "fault codes"
+    # Alerts can be turned off per tank; an unavailable tank raises nothing.
+    s = (await admin.get("/api/modules/compass/settings")).json()["values"]
+    for d in s["devices"]:
+        if d["key"] == "fresh":
+            d["alerts"] = False
+    await put_settings(admin, devices=s["devices"])
+    set_entity(argus, f"sensor.{GD}_black_tank_1_level", "unavailable")
+    set_entity(argus, f"binary_sensor.{GD}_gateway_connected", "off")
+    await poll(app)
+    conds = {c.key: c for c in await alerts_now(app)}
+    assert "compass:tank:fresh" not in conds and "compass:tank:black_1" not in conds
+    assert conds["compass:gateway"].severity == "warning"
+
+
+# ---- Phase 2: floorplan ------------------------------------------------------------------------
+def png(w, h):
+    import struct
+    import zlib
+    raw = b"".join(b"\x00" + b"\x80" * (w * 3) for _ in range(h))
+
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+def test_image_inspection():
+    assert fp.inspect(png(1440, 486)) == ("image/png", 1440, 486)
+    jpeg = (b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"
+            b"\xff\xc0\x00\x11\x08\x01\xe6\x05\xa0\x03\x01\x22\x00\x02\x11\x01\x03\x11\x01\xff\xd9")
+    assert fp.inspect(jpeg) == ("image/jpeg", 1440, 486)
+    with pytest.raises(fp.BadImage):
+        fp.inspect(b"<svg xmlns='http://www.w3.org/2000/svg'></svg>")
+    with pytest.raises(fp.BadImage):
+        fp.inspect(png(4, 4))
+
+
+async def test_floorplan_upload_replace_and_positions(admin, app, argus, make_client):
+    await setup(admin, app)
+    assert (await admin.get("/api/compass/current")).json()["floorplan"] is None
+    assert (await admin.get("/api/compass/floorplan")).status_code == 404
+    r = await admin.put("/api/compass/floorplan", content=b"not an image", headers={"content-type": "image/png"})
+    assert r.status_code == 422
+    r = await admin.put("/api/compass/floorplan", content=png(1440, 486), headers={"content-type": "image/png"})
+    assert r.status_code == 200 and r.json() == {"width": 1440, "height": 486, "version": 1}
+    img = await admin.get("/api/compass/floorplan")
+    assert img.status_code == 200 and img.headers["content-type"] == "image/png" and img.content[:4] == b"\x89PNG"
+    r = await admin.put("/api/compass/floorplan", content=png(800, 300), headers={"content-type": "image/png"})
+    assert r.json()["version"] == 2  # replaced
+    r = await admin.put("/api/compass/positions", json={"positions": {"bedroom": {"x": 80, "y": 30},
+                                                                      "kitchen_accent": {"x": 35.5, "y": 70}}})
+    assert r.status_code == 200, r.text
+    snap = (await admin.get("/api/compass/current")).json()
+    assert snap["floorplan"]["width"] == 800
+    assert by_key(snap)["bedroom"]["floorplan"] == {"x": 80, "y": 30}
+    assert (await admin.put("/api/compass/positions", json={"positions": {"bedroom": {"x": 120, "y": 3}}})).status_code == 422
+    assert (await admin.put("/api/compass/positions", json={"positions": {"nope": None}})).status_code == 404
+    r = await admin.put("/api/compass/positions", json={"positions": {"bedroom": None}})
+    assert by_key((await admin.get("/api/compass/current")).json())["bedroom"]["floorplan"] is None
+    kid = await make_user(admin, make_client, "kid2", "member")
+    assert (await kid.get("/api/compass/floorplan")).status_code == 200
+    assert (await kid.put("/api/compass/floorplan", content=png(100, 100))).status_code == 403
+    assert (await kid.put("/api/compass/positions", json={"positions": {}})).status_code == 403
+    assert (await admin.delete("/api/compass/floorplan")).json() == {"removed": True}
+
+
+async def test_missing_integration_is_not_a_disconnect_alert(admin, app, argus):
+    argus.states = argus_states()  # OneControl not installed: no gd_compass entities at all
+    await setup(admin, app)
+    snap = (await admin.get("/api/compass/current")).json()
+    assert snap["health"]["status"] == "not_configured"
+    assert "OneControl" in snap["health"]["detail"]
+    assert not [c for c in await alerts_now(app) if c.key == "compass:gateway"]

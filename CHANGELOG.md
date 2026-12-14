@@ -4,6 +4,17 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-15
+
+### Added
+- **Floorplan**: upload your RV's floorplan image under Modules › Compass Connect › Floorplan (PNG, JPEG or WebP, up to 8 MB). It is stored on the RV server and can be replaced at any time. On the Lighting page, admins use **Place icons** to put each light (and optionally the tanks, water pump and tank heater) at its real spot, by dragging. Positions are stored as percentages, so they stay right when the image is replaced. Tap a light on the plan to switch it. Hold (or right-click) a dimmable light to get its name, switch, brightness slider and presets. Off lights are grey outlined bulbs, on lights glow amber with their brightness, unavailable lights are dashed with a red mark, and a command in progress spins. A **Floorplan** dashboard card shows the same plan once an image is uploaded.
+- **Lighting scenes**: create them in settings, or use **Save current lights as a scene**. Each scene lists lights with on/off and, for dimmable lights, a brightness (or the previous one). Scene buttons are on the Lighting page and card. Scenes can only contain lights. Lights you may not control are skipped and named.
+- **Lighting effects** (Blink and Swell, slow, medium and fast) under **Advanced** on each dimmable light on the Lighting page. They are never started automatically, and **Solid** goes back to a steady light.
+- **Tank history**: 24 h, 7 d and 30 d stepped charts (levels hold until the next step, gaps mean no data, never 0), and the last observed level change for each tank. The last 10 days are imported from Home Assistant on first start. History is kept per tank for its *Keep history* days (90 by default).
+- **Tank alerts** on the Alerts card and page: fresh water low or empty (warning), grey and black approaching full (warning) and full (critical), using each tank's thresholds. **Raise alerts for this tank** can be turned off per tank. An unavailable tank raises nothing. A lost or unauthenticated Compass gateway raises a warning. The unverified relay "fault codes" never raise alerts.
+- **Water pump and tank heater** cards (dashboard card **Water & utilities**, and on the Tanks page): on/off switch, availability, last change, "on since" and run time over the last 24 hours, with on/off history charts. Adults and admins can switch them by default. They are never part of a scene or All lights off, and nothing turns them on by itself.
+- The **Compass DC voltage** appears on the Solar charger card, labelled as a separate source. It never replaces the TBB battery voltage.
+
 ## [0.11.0] - 2026-12-14
 
 ### Added

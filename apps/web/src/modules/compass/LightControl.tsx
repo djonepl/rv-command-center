@@ -60,6 +60,24 @@ export function Dimmer({ d, onError }: { d: DeviceNow; onError: (m: string) => v
   );
 }
 
+/** Advanced: the light's own effects. Never started automatically; "Solid" goes back to a steady light. */
+function Effects({ d, onError }: { d: DeviceNow; onError: (m: string) => void }) {
+  const cmd = useCommand(onError);
+  const [pick, setPick] = useState(d.effect_list![0]);
+  return (
+    <details className="cp-adv">
+      <summary className="small muted">Advanced{d.effect ? ` · effect: ${d.effect}` : ""}</summary>
+      <div className="row">
+        <select value={pick} onChange={(e) => setPick(e.target.value)} aria-label={`${d.name} effect`}>
+          {d.effect_list!.map((e) => <option key={e} value={e}>{e}</option>)}
+        </select>
+        <button type="button" onClick={() => cmd.mutate({ key: d.key, action: "on", effect: pick })}>Start effect</button>
+        <button type="button" onClick={() => cmd.mutate({ key: d.key, action: "on", brightness_pct: d.brightness_pct ?? d.last_brightness_pct ?? 100 })}>Solid</button>
+      </div>
+    </details>
+  );
+}
+
 /**
  * One light: tap to toggle. Dimmable lights show a slider and presets (always on the lighting
  * page; behind the ⋯ button on compact dashboard tiles).
@@ -89,6 +107,7 @@ export function LightTile({ d, compact = false, onError }: { d: DeviceNow; compa
         )}
       </div>
       {dimmable && (!compact || open) && <Dimmer d={d} onError={onError} />}
+      {dimmable && !compact && d.can_control && (d.effect_list?.length ?? 0) > 0 && <Effects d={d} onError={onError} />}
       {failed && <p className="small notice light-err">{failed.status === "failed" ? "Command failed" : "Not confirmed"}: {failed.error}</p>}
       {!compact && !d.can_control && d.control_blocked && d.available && <p className="small muted light-err">{d.control_blocked.message}</p>}
     </div>

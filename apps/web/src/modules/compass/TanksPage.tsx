@@ -1,16 +1,26 @@
+import { useState } from "react";
 import { errorMessage } from "../../core/api";
+import { StepChart } from "./StepChart";
+import { UtilityTile } from "./Utilities";
 import { useNow } from "../tbb_power/cards";
 import { since } from "../tbb_power/data";
 import { HealthPanel } from "./Health";
 import { TankRow, tankTypeLabel } from "./Tanks";
-import { isTank, levelLabel, pctText, useCompass } from "./data";
+import { isTank, levelLabel, pctText, runtime, useCompass, useCompassHistory } from "./data";
 
-/** Holding tanks: the five gauges, then each tank's details. History and alerts come in a later version. */
+const COLORS: Record<string, string> = { fresh: "var(--water-fresh)", grey: "var(--water-grey)", black: "var(--water-black)" };
+const RANGES = ["24h", "7d", "30d"] as const;
+
+/** Holding tanks: the five gauges, details, stepped history, and the water pump and tank heater. */
 export function TanksPage() {
   const q = useCompass();
   const now = useNow(10_000);
+  const [range, setRange] = useState<(typeof RANGES)[number]>("24h");
+  const [msg, setMsg] = useState<string | null>(null);
+  const h = useCompassHistory(range).data;
   if (!q.data) return <section><h1>Holding tanks</h1><p className="muted">{q.isError ? errorMessage(q.error) : "Loading…"}</p></section>;
   const tanks = q.data.devices.filter(isTank);
+  const water = q.data.devices.filter((d) => d.submodule === "water");
   return (
     <section className="cp-page">
       <h1>Holding tanks</h1>
@@ -38,6 +48,43 @@ export function TanksPage() {
           </tbody>
         </table>
       </div>
+      <div className="row pt-filters" role="toolbar" aria-label="History range">
+        <h2 className="grow pt-h2">History</h2>
+        <div className="seg">{RANGES.map((r) => <button key={r} className={range === r ? "primary" : ""} onClick={() => setRange(r)}>{r}</button>)}</div>
+      </div>
+      {!h ? <p className="muted">Loading history…</p> : (
+        <div className="pt-charts">
+          {tanks.filter((t) => h.series[t.key]).map((t) => {
+            const s = h.series[t.key];
+            return (
+              <div key={t.key} className="tile">
+                <div className="row"><strong className="grow">{t.name}</strong>
+                  <span className="small muted">{s.last_change ? `Last change ${since(s.last_change.at, now)}: ${pctText(s.last_change.from)} → ${pctText(s.last_change.to)}` : "No change recorded"}</span></div>
+                <StepChart points={s.points} start={h.start} end={h.end} color={COLORS[t.tank_type ?? "fresh"]} label={`${t.name} level history`}
+                  levelNames={["E", "1/3", "2/3", "F"]} />
+              </div>
+            );
+          })}
+          {water.filter((d) => h.series[d.key]).map((d) => {
+            const s = h.series[d.key];
+            return (
+              <div key={d.key} className="tile">
+                <div className="row"><strong className="grow">{d.name}</strong><span className="small muted">On {runtime(s.on_seconds)} in this period</span></div>
+                <StepChart points={s.points.map(([t, v]) => [t, v === null ? null : v * 100])} start={h.start} end={h.end} color="var(--accent-2)"
+                  label={`${d.name} on/off history`} height={80} levels={[0, 100]} levelNames={["Off", "On"]} />
+              </div>
+            );
+          })}
+        </div>
+      )}
+      <p className="muted small">Levels hold until the sensor reports the next step; gaps mean no data. Dump and refill detection comes in a later version.</p>
+      {water.length > 0 && (
+        <>
+          <h2 className="pt-h2">Water and utilities</h2>
+          {msg && <p className="small notice">{msg}</p>}
+          <div className="cp-utils">{water.map((d) => <div key={d.key} className="tile"><UtilityTile d={d} now={now} onError={setMsg} /></div>)}</div>
+        </>
+      )}
       <h2 className="pt-h2">Compass connection</h2>
       <div className="tile"><HealthPanel data={q.data} /></div>
     </section>
