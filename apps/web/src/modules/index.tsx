@@ -4,6 +4,7 @@ import { ControlCenterHome } from "./control_center/ControlCenterHome";
 import { MaintenancePage } from "./maintenance/MaintenancePage";
 import { PropanePage } from "./propane/PropanePage";
 import { StaysPage } from "./reservations/StaysPage";
+import { SolarPage } from "./tbb_power/SolarPage";
 import { TripsPage } from "./trips/TripsPage";
 
 /**
@@ -19,4 +20,5 @@ export const modulePages: Record<string, { path: string; element: ReactNode }[]>
   trips: [{ path: "/trips", element: <TripsPage /> }],
   maintenance: [{ path: "/maintenance", element: <MaintenancePage /> }],
   propane: [{ path: "/propane", element: <PropanePage /> }],
+  tbb_power: [{ path: "/solar", element: <SolarPage /> }],
 };

@@ -417,7 +417,7 @@ def _hist(days: float, start_pct: float, lb_per_day: float, cap: float = 30, ref
     import random
 
     rnd = random.Random(4)
-    t0 = NOW - timedelta(days=days)
+    t0 = (NOW - timedelta(days=days)).replace(minute=0, second=0, microsecond=0)  # hour-aligned: not time-of-day flaky
     pts, level = [], start_pct
     for i in range(int(days * 24 * 12)):  # every 5 minutes
         at = t0 + timedelta(minutes=5 * i)

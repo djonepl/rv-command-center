@@ -1,8 +1,10 @@
 export interface HAStatus {
-  state: "not_set_up" | "connecting" | "connected" | "stale" | "error";
+  state: "not_set_up" | "connecting" | "connected" | "stale" | "error" | "disabled";
   url: string;
   token_set: boolean;
   poll_seconds: number;
+  fast_poll_seconds: number;
+  watched_entities: number;
   timeout_seconds: number;
   last_success_at: string | null;
   last_attempt_at: string | null;

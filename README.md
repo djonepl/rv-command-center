@@ -40,6 +40,7 @@ Open `http://<server-ip>:8088`. The first visit asks you to create the admin acc
 - [docs/CONTROL-CENTER.md](docs/CONTROL-CENTER.md): setting up equipment, stays, alerts and the wall tablet
 - [docs/MAINTENANCE.md](docs/MAINTENANCE.md): vehicles, scheduled maintenance, the service log and reminders
 - [docs/HOME-ASSISTANT.md](docs/HOME-ASSISTANT.md): connecting Home Assistant (Argus) and the propane module
+- [docs/TBB-POWER.md](docs/TBB-POWER.md): the TBB solar charger (and later inverter) through Home Assistant
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the system fits together
 - [docs/MODULES.md](docs/MODULES.md): the module contract and how to add a module
 - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md): installing, updating, backups, HTTPS

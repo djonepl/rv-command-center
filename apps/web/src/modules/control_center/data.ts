@@ -76,6 +76,7 @@ const TELEMETRY_KEYS: Record<string, string[][]> = {
   starlink: [["cc", "starlink"], ["cc", "network"]],
   unifi: [["cc", "unifi"]],
   propane: [["propane"]],
+  tbb_power: [["tbb"]],
 };
 
 /** Refreshes Control Center data when the server pushes changes. Telemetry is throttled to 1/s per module. */
