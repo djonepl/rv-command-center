@@ -314,6 +314,8 @@ SERVICES: dict[tuple[str, str], tuple[frozenset[str], str | None]] = {
     ("buymeapie", "get_categories"): (frozenset(), None),
     # Security cameras (Blink): ask for a new snapshot. Never arming or disarming.
     ("blink", "trigger_camera"): (frozenset({"entity_id"}), "camera"),
+    # Smart outlets: resetting a plug's energy counter (admin, advanced setting, explicit confirmation).
+    ("button", "press"): (frozenset({"entity_id"}), "button"),
 }
 ALLOWED_SERVICES: frozenset[tuple[str, str]] = frozenset(SERVICES)
 
@@ -390,6 +392,41 @@ async def read_state(session: AsyncSession, registry, entity_id: str) -> dict | 
             await cache.apply_states(session, [state], full=False)
             await session.commit()
     return state
+
+
+async def statistics(session: AsyncSession, registry, statistic_ids: list[str], start, end=None, *,
+                     period: str = "day", types: tuple[str, ...] = ("change",), units: dict | None = None) -> dict:
+    """Long-term statistics from Home Assistant's recorder (WebSocket recorder/statistics_during_period).
+
+    For energy sensors (state_class total_increasing) "change" is the consumption in each period, with
+    meter resets already handled by Home Assistant. Returns {statistic_id: [{"start", "end", "change"...}]}.
+    Read-only. Raises NotSetUp or AdapterError.
+    """
+    from rvcc.adapters import homeassistant_ws as hws
+
+    if registry is not None and not registry.is_enabled(MODULE):
+        raise NotSetUp("the Home Assistant module is turned off")
+    full = {**(registry.settings_for(MODULE) if registry else {}),
+            **(await registry.full_settings(session, MODULE) if registry else {})}
+    s = HASettings.model_validate(full)
+    token = s.token.get_secret_value().strip() if s.token else ""
+    if not s.url or not token:
+        raise NotSetUp("enter the Home Assistant address and access token")
+    payload: dict = {"type": "recorder/statistics_during_period", "start_time": start.isoformat(),
+                     "statistic_ids": list(statistic_ids), "period": period, "types": list(types)}
+    if end is not None:
+        payload["end_time"] = end.isoformat()
+    if units:
+        payload["units"] = units
+    result = await hws.request(s.url, token, payload, timeout=max(10.0, s.timeout_seconds * 2))
+    return result if isinstance(result, dict) else {}
+
+
+async def history_points(session: AsyncSession, registry, entity_ids: list[str], start, end=None) -> dict:
+    """State history from the recorder (REST). {entity_id: [(time, state string)]}. Raises NotSetUp or AdapterError."""
+    async with await _client(session, registry) as client:
+        raw = await client.history(entity_ids[:20], start, end)
+    return parse_history(raw)
 
 
 async def camera_image(session: AsyncSession, registry, entity_id: str) -> tuple[str, bytes]:
@@ -555,9 +592,9 @@ async def alert_conditions(session: AsyncSession, registry) -> list[AlertConditi
 
 
 manifest = ModuleManifest(
-    id=MODULE, name="Home Assistant", version="0.12.0",
+    id=MODULE, name="Home Assistant", version="0.13.0",
     description="Reads sensors from Home Assistant (Argus) for other modules, with live updates over WebSocket. "
-                "Sends only allow-listed light, switch, script, shopping-list and camera-snapshot calls that another module has validated.",
+                "Sends only allow-listed light, switch, script, shopping-list, camera-snapshot and energy-reset calls that another module has validated.",
     settings_model=HASettings, router=router, test_connection=test_connection,
     alert_conditions=alert_conditions,
     jobs=[JobSpec(name="poll", interval_seconds=30, run=poll_job, interval_setting="poll_seconds"),

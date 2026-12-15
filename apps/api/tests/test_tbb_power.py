@@ -152,6 +152,7 @@ async def test_settings_validation_and_remapping(admin, app, argus):
 async def test_fast_watch_reads_only_watched_entities_read_only(admin, app, argus):
     await connect(admin)
     assert (await admin.post("/api/modules/compass/disable")).status_code == 200  # it watches entities too
+    assert (await admin.post("/api/modules/outlets/disable")).status_code == 200  # so do smart outlets
     ids = {s["entity_id"] for s in tbb_states()}
     assert set(ha_cache.watched(app.state.registry)) == ids and len(ids) == 7 + 5 + 12
     argus.requests.clear()

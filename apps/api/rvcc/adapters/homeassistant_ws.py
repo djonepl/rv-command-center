@@ -150,3 +150,38 @@ def _take(raw: Any, states: dict[str, dict], removed: set[str]) -> None:
     elif new is None:
         removed.add(eid)
         states.pop(eid, None)
+
+
+async def request(base_url: str, token: str, payload: dict[str, Any], *, timeout: float = 10.0) -> Any:
+    """One WebSocket command that has no REST equivalent (recorder statistics), on its own short connection.
+
+    The live state_changed stream stays on its own connection; this one authenticates with the same
+    token, sends one command, returns its result and closes. Raises AdapterError.
+    """
+    try:
+        conn = await connect(ws_url(base_url), timeout)
+    except AdapterError:
+        raise
+    except Exception as exc:
+        raise AdapterError(f"Home Assistant WebSocket not reachable ({exc.__class__.__name__}).") from exc
+    try:
+        hello = await _recv_json(conn, timeout)
+        if hello.get("type") != "auth_required":
+            raise AdapterError("Home Assistant WebSocket did not ask for authentication.")
+        await conn.send(json.dumps({"type": "auth", "access_token": token}))
+        auth = await _recv_json(conn, timeout)
+        if auth.get("type") != "auth_ok":
+            raise AdapterError("Home Assistant WebSocket rejected the access token.")
+        await conn.send(json.dumps({**payload, "id": 1}))
+        while True:
+            msg = await _recv_json(conn, timeout)
+            if msg.get("type") == "result" and msg.get("id") == 1:
+                if not msg.get("success"):
+                    err = (msg.get("error") or {}).get("message") or "unknown error"
+                    raise AdapterError(f"Home Assistant refused {payload.get('type')}: {err}")
+                return msg.get("result")
+    finally:
+        try:
+            await conn.close()
+        except Exception:
+            pass

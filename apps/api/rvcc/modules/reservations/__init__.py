@@ -100,7 +100,27 @@ async def status_(_: User = Depends(current_user), db: AsyncSession = Depends(ge
     stays = [out(s) for s in rows]
     current = next((s for s in stays if s.phase == "current"), None)
     nxt = next((s for s in stays if s.phase == "upcoming"), None)
-    return {"current": current, "next": nxt}
+    return {"current": current, "next": nxt, "next_distance": await next_distance(db, nxt)}
+
+
+async def next_distance(db: AsyncSession, nxt: StayOut | None) -> dict | None:
+    """Straight-line distance (km) from the RV's current GPS position to the next stay, when both are known.
+
+    Road distance is usually longer; the card says it is an estimate. None without a position or coordinates.
+    """
+    if nxt is None or nxt.latitude is None or nxt.longitude is None:
+        return None
+    try:
+        from rvcc.modules.control_center import telemetry
+        from rvcc.modules.location import ENTITY, haversine_km
+    except ImportError:  # pragma: no cover
+        return None
+    v = telemetry.view(ENTITY, (await telemetry.latest(db, [ENTITY])).get(ENTITY))
+    fix = v.value if isinstance(v.value, dict) else None
+    if not fix or fix.get("latitude") is None or fix.get("longitude") is None:
+        return None
+    km = haversine_km(fix, {"latitude": nxt.latitude, "longitude": nxt.longitude})
+    return {"km": round(km, 1), "basis": "straight_line", "position_status": v.status, "position_at": v.observed_at}
 
 
 @router.get("", response_model=list[StayOut])

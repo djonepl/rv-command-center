@@ -4,6 +4,20 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-15
+
+### Added
+- **Smart Outlets** (menu: Outlets): smart plugs of any make through Home Assistant, starting with the Wyze Outdoor Plug (WLPPO) and its two outlets, Blowups and Holiday Lights. Each physical plug has a card with its name, manufacturer and model, availability, a switch per outlet (names and icons configurable), the plug's shared energy (today and total), Wi-Fi signal (RSSI converted to dBm, Excellent/Good/Fair/Weak) with expandable network details, and an optional energy history chart. A compact dashboard widget lists the outlets with quick switches. Outlets can be placed on the RV floorplan; tapping one opens its controls and details. See docs/SMART-OUTLETS.md.
+- Switching sends explicit `switch.turn_on` / `switch.turn_off` (never toggle). The outlet shows "Turning on…" until Home Assistant reports the new state over its WebSocket; a refused command shows "Command failed" and one Home Assistant does not confirm within 15 s shows "Not confirmed" with the real state. Unavailable outlets are marked and locked. Changes made in Home Assistant or the Wyze app show as soon as Home Assistant has them.
+- Energy is shown once per physical device and never split between outlets. History comes from Home Assistant's long-term statistics (resets handled there), falling back to the recorder history with a reset-aware calculation; weekly and monthly totals appear once a full week or month exists. No watts, amps or volts are shown unless such sensors are configured. The energy counter reset button is hidden unless an admin turns it on in advanced settings, and then needs typing RESET.
+- Any number of plugs and outlets of any make can be added in settings (switch, energy, power, current, voltage, reset button, network attributes or a signal sensor), all optional. Home Assistant switches are never imported automatically, and Compass Connect switches are marked so they are not mapped twice.
+- Countdown timers (turn on or off in 15 min to 8 h), schedules (fixed time, or sunrise/sunset from the RV's GPS position, in the RV's local time zone, on chosen days) and groups. They run on the server and are stored in the database (migration 0015), so no screen has to stay open; nothing is created on installation and new schedules start paused. Missed schedules more than 10 min late are skipped after a restart, not run late.
+- Departure checklist: outlets marked for the checklist appear in an "Outdoor outlets" panel on the checklist's Today page with a quick turn-off and the reminder that "off" does not mean unplugged or stored. Automatic turn-off at a checklist stage (default "Breakdown") happens only for outlets where it is explicitly turned on, once per trip. Outlets marked as critical equipment are never switched by groups or the checklist and ask before turning off.
+- **Stay card**: the next stay shows the estimated distance from the RV's current GPS position (straight line, so driving is usually longer), for example "≈ 763 mi away". Needs coordinates on the stay.
+
+### Changed
+- Home Assistant module 0.13.0: `button.press` (button entities only) added to the allowed services, for the energy reset; recorder statistics read over a short separate WebSocket request.
+
 ## [0.15.3] - 2026-12-15
 
 ### Changed

@@ -5,6 +5,7 @@ import { LightingPage } from "./compass/LightingPage";
 import { TanksPage } from "./compass/TanksPage";
 import { CompassPage } from "./compass/CompassPage";
 import { CamerasPage } from "./cameras/CamerasPage";
+import { OutletsPage } from "./outlets/OutletsPage";
 import { ShoppingPage } from "./shopping/ShoppingPage";
 import { MaintenancePage } from "./maintenance/MaintenancePage";
 import { PropanePage } from "./propane/PropanePage";
@@ -29,5 +30,6 @@ export const modulePages: Record<string, { path: string; element: ReactNode }[]>
   compass: [{ path: "/lighting", element: <LightingPage /> }, { path: "/tanks", element: <TanksPage /> }, { path: "/compass", element: <CompassPage /> }],
   shopping: [{ path: "/shopping", element: <ShoppingPage /> }],
   cameras: [{ path: "/cameras", element: <CamerasPage /> }],
+  outlets: [{ path: "/outlets", element: <OutletsPage /> }],
   tbb_power: [{ path: "/tbb-power", element: <TbbPowerPage /> }, { path: "/solar", element: <TbbPowerPage /> }],
 };

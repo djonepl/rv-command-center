@@ -711,3 +711,68 @@ a.tk-col:hover { background: var(--panel-2); }
   .cam-grid { grid-template-columns: 1fr; }
   .sh-add-qty { width: 70px; }
 }
+
+/* ---- Smart Outlets ---- */
+.ol-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px; align-items: start; }
+.ol-device { margin-bottom: 0; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.ol-device.ol-dev-offline, .ol-device.ol-dev-partial { border-color: var(--warn); }
+.ol-dev-head { display: flex; align-items: flex-start; gap: 10px; }
+.ol-dev-head h2 { font-size: 18px; margin: 0; }
+.ol-dev-head p { margin: 2px 0 0; }
+.ol-list { display: flex; flex-direction: column; gap: 6px; }
+.ol { border: 1px solid var(--border); border-radius: 12px; padding: 6px 10px; background: var(--panel); }
+.ol.ol-on { border-color: color-mix(in srgb, var(--accent-2) 55%, var(--border)); background: color-mix(in srgb, var(--accent-2) 8%, var(--panel)); }
+.ol.ol-unavailable, .ol.ol-missing { border-style: dashed; border-color: var(--warn); }
+.ol-row { display: flex; align-items: center; gap: 10px; min-height: 48px; }
+.ol-compact .ol-row { min-height: 42px; }
+.ol-badge-icon { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--button); color: var(--muted); flex-shrink: 0; }
+.ol-compact .ol-badge-icon { width: 34px; height: 34px; }
+.ol-on .ol-badge-icon { background: color-mix(in srgb, var(--accent-2) 22%, var(--panel)); color: var(--accent-2); }
+.ol-unavailable .ol-badge-icon, .ol-missing .ol-badge-icon { opacity: .55; }
+.ol-text { display: flex; flex-direction: column; min-width: 0; }
+.ol-text strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 6px; }
+.ol-critical { font-size: 11px; color: var(--warn); border-color: var(--warn); padding: 0 6px; }
+.ol-switch { position: relative; flex-shrink: 0; width: 56px; height: 32px; min-height: 0; padding: 0; border-radius: 999px; background: var(--button); border: 1px solid var(--button-border); }
+.ol-switch i { position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: var(--muted); transition: transform .2s, background .2s; }
+.ol-switch.on { background: var(--accent-2); border-color: var(--accent-2); }
+.ol-switch.on i { transform: translateX(24px); background: #fff; }
+.ol-switch.to-on i { transform: translateX(12px); background: var(--accent-2); }
+.ol-switch.to-off i { transform: translateX(12px); }
+.ol-switch:disabled { opacity: .55; cursor: not-allowed; }
+.ol-pending .ol-switch:disabled { opacity: 1; }
+.ol-more { min-height: 40px; min-width: 40px; padding: 0 8px; }
+.ol-msg { margin: 2px 0 4px 50px; }
+.ol-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px; margin: 4px 0; border: 1px solid var(--warn); border-radius: 10px; }
+.ol-timer { display: flex; flex-direction: column; gap: 6px; padding: 6px 0 4px; }
+.ol-timer .row { flex-wrap: wrap; gap: 6px; }
+.ol-energy .cc-stats { margin-top: 4px; }
+.ol-wifi { gap: 8px; }
+.ol-bars .ol-bar-on { fill: var(--accent-2); } .ol-bars .ol-bar-off { fill: var(--border); }
+.ol-diag dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 6px 0 0; }
+.ol-diag dt { color: var(--muted); } .ol-diag dd { margin: 0; overflow-wrap: anywhere; }
+.ol-history summary, .ol-diag summary { cursor: pointer; }
+.ol-period-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.ol-periods { list-style: none; margin: 4px 0; padding: 0; }
+.ol-periods li { display: flex; gap: 8px; padding: 3px 0; border-bottom: 1px solid var(--border); }
+.ol-reset-link { align-self: flex-start; background: none; border: 0; padding: 0; min-height: 0; color: var(--muted); text-decoration: underline; }
+.ol-groups .row { flex-wrap: wrap; gap: 8px; padding: 4px 0; }
+.ol-sched { padding: 4px 0; border-bottom: 1px solid var(--border); }
+.ol-card .cc-card-head { gap: 8px; }
+.ol-card.ol-card-warn { border-color: var(--warn); }
+.ol-checklist summary { cursor: pointer; gap: 10px; }
+.ol-checklist .ol-list { margin: 8px 0; }
+.ol-settings fieldset { border: 1px solid var(--border); border-radius: 10px; padding: 10px; margin: 0 0 10px; }
+.ol-set-outlet { border-top: 1px solid var(--border); padding: 8px 0; display: flex; flex-direction: column; gap: 6px; }
+.ol-set-outlet .row { flex-wrap: wrap; gap: 8px; }
+.fp-outlet { position: relative; display: grid; place-items: center; width: 38px; height: 38px; min-height: 0; padding: 0; border-radius: 50%; background: var(--panel); border: 2px solid var(--muted); color: var(--muted); }
+.fp-outlet.fp-outlet-on { border-color: var(--accent-2); color: var(--accent-2); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent-2) 35%, transparent); }
+.fp-outlet.fp-outlet-unavailable, .fp-outlet.fp-outlet-missing { border-style: dashed; border-color: var(--warn); }
+.fp-outlet.fp-pending::after { content: ""; position: absolute; inset: -6px; border-radius: 50%; border: 2px solid var(--accent-2); border-right-color: transparent; animation: cp-spin .9s linear infinite; }
+.fp-compact .fp-outlet { width: 26px; height: 26px; } .fp-compact .fp-outlet svg { width: 15px; height: 15px; }
+.ol-pop { display: flex; flex-direction: column; gap: 8px; }
+@media (max-width: 760px) {
+  .ol-grid { grid-template-columns: 1fr; }
+  .ol-period-cols { grid-template-columns: 1fr; }
+  .fp-pop.ol-pop { position: fixed; left: 12px !important; right: 12px; top: auto !important; bottom: calc(76px + env(safe-area-inset-bottom)); transform: none !important; width: auto; z-index: 40; }
+}
+@media (prefers-reduced-motion: reduce) { .fp-outlet.fp-pending::after, .ol-switch i { animation: none; transition: none; } }
