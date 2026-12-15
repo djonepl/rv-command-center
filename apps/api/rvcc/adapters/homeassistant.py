@@ -15,7 +15,7 @@ from typing import Any
 
 import httpx
 
-from . import AdapterError
+from . import AdapterError, AdapterTimeout
 
 
 class HAClient:
@@ -69,12 +69,13 @@ class HAClient:
         assert last is not None
         raise last
 
-    async def call_service(self, domain: str, service: str, data: dict) -> list[dict]:
+    async def call_service(self, domain: str, service: str, data: dict, *, timeout: float | None = None) -> list[dict]:
         """POST /api/services/<domain>/<service>. Returns the states Home Assistant reports as changed.
 
-        Never retried: a command that timed out may still have been carried out.
+        Never retried: a command that timed out (AdapterTimeout) may still have been carried out.
+        `timeout` overrides the client's timeout for slow services such as a Blink snapshot.
         """
-        body = await self._post_service(domain, service, data, False)
+        body = await self._post_service(domain, service, data, False, timeout)
         return [x for x in body if isinstance(x, dict)] if isinstance(body, list) else []
 
     async def call_service_response(self, domain: str, service: str, data: dict) -> tuple[list[dict], dict]:
@@ -97,7 +98,8 @@ class HAClient:
         The token stays in the request header; the bytes are served to browsers by RV Central itself.
         """
         try:
-            r = await self._http.get(self.base + path, headers={"Accept": "image/*"})
+            # No-cache: always Home Assistant's current image, never one kept by a proxy on the way.
+            r = await self._http.get(self.base + path, headers={"Accept": "image/*", "Cache-Control": "no-cache"})
         except httpx.TimeoutException as exc:
             raise AdapterError("Home Assistant did not send the image in time.") from exc
         except httpx.HTTPError as exc:
@@ -114,12 +116,14 @@ class HAClient:
             raise AdapterError("The image from Home Assistant is too large.")
         return (r.headers.get("content-type") or "application/octet-stream").split(";")[0].strip(), r.content
 
-    async def _post_service(self, domain: str, service: str, data: dict, return_response: bool):
+    async def _post_service(self, domain: str, service: str, data: dict, return_response: bool,
+                            timeout: float | None = None):
         path = f"/api/services/{domain}/{service}"
+        extra = {"timeout": httpx.Timeout(timeout, connect=min(10.0, timeout))} if timeout else {}
         try:
-            r = await self._http.post(self.base + path + ("?return_response" if return_response else ""), json=data)
+            r = await self._http.post(self.base + path + ("?return_response" if return_response else ""), json=data, **extra)
         except httpx.TimeoutException as exc:
-            raise AdapterError(f"Home Assistant did not answer the {domain}.{service} command in time. "
+            raise AdapterTimeout(f"Home Assistant did not answer the {domain}.{service} command in time. "
                                "It may still have been carried out.") from exc
         except httpx.HTTPError as exc:
             raise AdapterError(f"Home Assistant not reachable at {self.base} ({exc.__class__.__name__}).") from exc

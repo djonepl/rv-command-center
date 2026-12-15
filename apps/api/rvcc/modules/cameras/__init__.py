@@ -33,7 +33,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from rvcc.adapters import AdapterError
+from rvcc.adapters import AdapterError, AdapterTimeout
 from rvcc.core import audit
 from rvcc.core import images
 from rvcc.core.contract import AlertCondition, CardSpec, JobContext, JobSpec, ModuleManifest, NavEntry
@@ -94,11 +94,14 @@ class CamerasSettings(BaseModel):
     discover: bool = Field(True, title="Also show other Blink cameras",
                            description="Camera entities whose brand is Blink that are not listed above.")
     view_role: RoleName = Field("viewer", title="Who can see the cameras")
-    check_seconds: int = Field(60, ge=15, le=3600, title="Check for new thumbnails every (seconds)",
-                               description="Reads Home Assistant's cached state; never wakes the cameras.")
+    check_seconds: int = Field(60, ge=15, le=3600, title="Re-read each camera's image from Home Assistant every (seconds)",
+                               description="Gets the image Home Assistant already has (also after captures in the Blink "
+                                           "app or Home Assistant); never wakes the cameras.")
     capture_enabled: bool = Field(True, title="Allow manual snapshots")
     capture_role: RoleName = Field("member", title="Who can request a snapshot")
-    capture_timeout_seconds: int = Field(90, ge=15, le=600, title="Snapshot: wait for a new image (seconds)")
+    capture_request_timeout_seconds: int = Field(120, ge=10, le=300, title="Snapshot: wait for Home Assistant to answer the request (seconds)",
+                                                 description="A request that takes longer is not a failure; RV Central keeps checking for the new image.")
+    capture_timeout_seconds: int = Field(120, ge=15, le=600, title="Snapshot: wait for a new image (seconds)")
     capture_poll_seconds: int = Field(5, ge=2, le=60, title="Snapshot: check every (seconds)")
     capture_min_interval_seconds: int = Field(60, ge=10, le=3600, title="Snapshot: at most one per camera every (seconds)")
     alerts: bool = Field(True, title="Raise alerts (low battery, Sync Module offline)")
@@ -182,9 +185,10 @@ async def _snapshot(session: AsyncSession, entity_id: str) -> CameraSnapshot:
 
 
 async def fetch_image(session: AsyncSession, registry, entity_id: str, thumbnail_at: datetime | None) -> bool:
-    """Download the camera's current image from Home Assistant and store it. Returns True if the bytes changed.
+    """Download the camera's image from Home Assistant now (never RV Central's stored copy) and store it.
 
-    A failed download keeps the previous image.
+    Returns True if the bytes differ from the stored image. The stored image, its hash (the browser's
+    image revision) and its times are replaced in one commit. A failed download keeps the previous image.
     """
     try:
         ctype, data = await ha.camera_image(session, registry, entity_id)
@@ -196,14 +200,22 @@ async def fetch_image(session: AsyncSession, registry, entity_id: str, thumbnail
         row = await _snapshot(session, entity_id)
         row.last_error, row.last_error_at = str(exc)[:500], ha_cache.now()
         await session.commit()
+        log.info("camera %s: image retrieval failed: %s", entity_id, exc)
         raise
     digest = hashlib.sha256(data).hexdigest()
     row = await _snapshot(session, entity_id)
     changed = digest != row.sha256
     now = ha_cache.now()
     if changed:
+        old = row.sha256
+        new_ts = thumbnail_at is not None and thumbnail_at != row.thumbnail_at
         row.data, row.content_type, row.sha256, row.width, row.height = data, ctype, digest, w, h
         row.image_changed_at = now
+        # Only a new thumbnail time says when the picture was taken; otherwise we only know when it arrived.
+        row.image_time_source = "thumbnail" if (new_ts or old is None) and thumbnail_at is not None else "received"
+        log.info("camera %s: cached image replaced (hash %s -> %s, revision %s, thumbnail %s, %d bytes)",
+                 entity_id, (old or "none")[:12], digest[:12], digest[:16],
+                 thumbnail_at.isoformat() if thumbnail_at else "none", len(data))
     row.retrieved_at = now
     row.thumbnail_at = thumbnail_at
     row.last_error = row.last_error_at = None
@@ -212,7 +224,13 @@ async def fetch_image(session: AsyncSession, registry, entity_id: str, thumbnail
 
 
 async def check_camera(session: AsyncSession, registry, cam: CameraConfig, *, force: bool = False) -> bool:
-    """Download the image only when the cached thumbnail time differs from the stored one, or none is stored."""
+    """Bring the stored image up to date with Home Assistant. Returns True if the image changed.
+
+    Without force, the image is downloaded only when the cached thumbnail time differs from the stored
+    one or no image is stored (used on every Home Assistant change). With force (the periodic refresh)
+    it is always downloaded and compared by hash, because the picture can change without a new
+    thumbnail time. Either way only Home Assistant's copy is read: the camera is never woken.
+    """
     async with _lock(cam.entity_id):
         rows = await ha_cache.get_states(session, [cam.entity_id])
         r = rows.get(cam.entity_id)
@@ -220,34 +238,32 @@ async def check_camera(session: AsyncSession, registry, cam: CameraConfig, *, fo
             return False
         ts = logic.thumbnail_time((r.attributes or {}).get("thumbnail"))
         row = await session.get(CameraSnapshot, cam.entity_id)
-        if not force and row is not None and row.data is not None and ts == row.thumbnail_at:
+        have = row is not None and row.data is not None
+        if not force and have and (ts is None or ts == row.thumbnail_at):
             return False
-        if not force and row is not None and row.data is not None and ts is None:
-            return False  # no timestamp to compare: keep what we have until a capture or a manual refresh
         try:
-            await fetch_image(session, registry, cam.entity_id, ts)
-        except (AdapterError, ha.NotSetUp, ha.NotAllowed) as exc:
-            log.info("camera %s image not retrieved: %s", cam.entity_id, exc)
+            return await fetch_image(session, registry, cam.entity_id, ts)
+        except (AdapterError, ha.NotSetUp, ha.NotAllowed):
             return False
-        return True
 
 
-async def check_all(session: AsyncSession, registry) -> int:
+async def check_all(session: AsyncSession, registry, *, force: bool = False) -> int:
     s = settings_from(registry)
     n = 0
     for cam in await cameras(session, s):
         if cam.entity_id in _capturing:
-            continue  # the capture check is reading it
-        n += await check_camera(session, registry, cam)
+            continue  # the capture check is reading it every few seconds
+        n += await check_camera(session, registry, cam, force=force)
     return n
 
 
 async def check_job(ctx: JobContext) -> None:
+    """Every check_seconds: re-read each camera's image from Home Assistant and keep it if it changed."""
     reg = ctx.registry
     if reg is None or not reg.is_enabled(HA):
         return
     async with database.session() as session:
-        if await check_all(session, reg):
+        if await check_all(session, reg, force=True):
             await _broadcast()
 
 
@@ -255,12 +271,13 @@ _check_task: dict[str, asyncio.Task] = {}
 
 
 async def _on_ha_update(session: AsyncSession, changed: set[str], registry) -> None:
+    """A camera entity changed (a new thumbnail after a capture in the Blink app or Home Assistant, say):
+    fetch the new image soon, then tell the screens."""
     s = settings_from(registry)
     ours = watched_ids(s)
     if changed and not changed & ours and not any(e.startswith("camera.") for e in changed):
         return
     await _broadcast()
-    # A new thumbnail time arrived: fetch the image soon (one background check, not one per event).
     if registry is None or not registry.jobs_active:
         return
     task = _check_task.get("all")
@@ -280,8 +297,22 @@ ha_cache.on_update(MODULE, _on_ha_update)
 
 
 # ---- manual capture ------------------------------------------------------------------------------------
+# One background task per camera does the whole capture: it sends blink.trigger_camera (with a long,
+# service-specific timeout) and, at the same time, checks Home Assistant every few seconds for a new
+# thumbnail time or different image bytes. The request is never sent twice. A request that times out
+# is not a failure: the camera often takes the picture anyway, so checking goes on.
+PENDING = ("requesting", "waiting", "timed_out_checking")
 _capturing: dict[str, asyncio.Task] = {}
 _capture_all: dict[str, asyncio.Task] = {}
+
+MESSAGES = {
+    "requesting": "Requesting capture…",
+    "waiting": "Waiting for new image…",
+    "timed_out_checking": "Request timed out — checking for new image…",
+    "confirmed": "Capture confirmed.",
+    "no_new_image": "No new image received within the verification period.",
+    "rejected": "Capture request rejected.",
+}
 
 
 class CaptureRefused(Exception):
@@ -290,8 +321,27 @@ class CaptureRefused(Exception):
         self.status, self.code, self.retry_after = status, code, retry_after
 
 
+async def _set_capture(entity_id: str, result: str, *, detail: str | None = None, finished: bool = False,
+                       confirmed: bool = False) -> None:
+    async with database.session() as session:
+        row = await _snapshot(session, entity_id)
+        row.capture_result, row.capture_message = result, MESSAGES[result]
+        if detail is not None:
+            row.capture_detail = detail[:300]
+        now = ha_cache.now()
+        if finished:
+            row.capture_finished_at = now
+        if confirmed:
+            row.capture_confirmed_at = now
+        await session.commit()
+    await _broadcast()
+
+
 async def start_capture(session: AsyncSession, registry, cam: CameraConfig, user: User | None) -> asyncio.Task:
-    """Ask Blink for a new snapshot and start checking for it. Raises CaptureRefused, or an HA error."""
+    """Note the current image, then request and verify a new one in the background. Answers at once.
+
+    Raises CaptureRefused (disabled, already pending, too soon).
+    """
     s = settings_from(registry)
     if not s.capture_enabled:
         raise CaptureRefused(403, "capture_disabled", "Manual snapshots are turned off in settings.")
@@ -310,57 +360,96 @@ async def start_capture(session: AsyncSession, registry, cam: CameraConfig, user
     base_ts = base_ts or row.thumbnail_at
     base_hash = row.sha256
     row.capture_requested_at, row.capture_finished_at = now, None
-    row.capture_result, row.capture_message = "pending", "Snapshot requested. Waiting for a new image…"
+    row.capture_result, row.capture_message, row.capture_detail = "requesting", MESSAGES["requesting"], None
     if user is not None:
         audit.record(session, "cameras.capture_requested", actor_id=user.id, target=cam.entity_id)
     await session.commit()
-    try:
-        await ha.call_service(session, registry, "blink", "trigger_camera", {"entity_id": cam.entity_id})
-    except (AdapterError, ha.NotSetUp, ha.NotAllowed) as exc:
-        row = await _snapshot(session, cam.entity_id)
-        row.capture_result, row.capture_finished_at = "failed", ha_cache.now()
-        row.capture_message = f"Snapshot request failed: {exc}"[:300]
-        await session.commit()
-        await _broadcast()
-        raise
-    task = asyncio.create_task(_verify(registry, cam, base_ts, base_hash, s), name=f"cameras:capture:{cam.entity_id}")
+    task = asyncio.create_task(_capture(registry, cam, base_ts, base_hash, s), name=f"cameras:capture:{cam.entity_id}")
     _capturing[cam.entity_id] = task
     await _broadcast()
     return task
 
 
-async def _verify(registry, cam: CameraConfig, base_ts: datetime | None, base_hash: str | None,
-                  s: CamerasSettings) -> str:
-    """Bounded check for the new image. Never triggers another capture."""
-    deadline = time.monotonic() + s.capture_timeout_seconds
-    result, message = "no_new_image", NO_NEW_IMAGE
+async def _request(registry, cam: CameraConfig, s: CamerasSettings) -> tuple[str, str]:
+    """Send blink.trigger_camera once. Returns (outcome, detail): ok, timeout or rejected."""
+    t0 = time.monotonic()
     try:
-        while time.monotonic() < deadline:
-            await asyncio.sleep(min(s.capture_poll_seconds, max(0.0, deadline - time.monotonic())))
-            async with database.session() as session:
-                try:
-                    async with _lock(cam.entity_id):
-                        state = await ha.read_state(session, registry, cam.entity_id)
-                        attrs = (state or {}).get("attributes") or {}
-                        ts = logic.thumbnail_time(attrs.get("thumbnail"))
-                        await fetch_image(session, registry, cam.entity_id, ts)
-                        row = await session.get(CameraSnapshot, cam.entity_id)
-                    new_ts = ts is not None and ts != base_ts
-                    new_bytes = row is not None and row.sha256 is not None and row.sha256 != base_hash
-                    if new_ts or new_bytes:
-                        result = "new_image"
-                        message = "New snapshot received." if new_ts else "New image received (thumbnail time unchanged)."
-                        break
-                except (AdapterError, ha.NotSetUp, ha.NotAllowed) as exc:
-                    log.info("camera %s capture check: %s", cam.entity_id, exc)
-    finally:
         async with database.session() as session:
-            row = await _snapshot(session, cam.entity_id)
-            row.capture_result, row.capture_message, row.capture_finished_at = result, message, ha_cache.now()
-            await session.commit()
-        _capturing.pop(cam.entity_id, None)
-        await _broadcast()
+            await ha.call_service(session, registry, "blink", "trigger_camera", {"entity_id": cam.entity_id},
+                                  timeout=float(s.capture_request_timeout_seconds))
+        outcome, detail = "ok", "Home Assistant accepted the request"
+    except AdapterTimeout:
+        outcome, detail = "timeout", f"Home Assistant did not answer within {s.capture_request_timeout_seconds} s"
+    except (AdapterError, ha.NotSetUp, ha.NotAllowed) as exc:
+        outcome, detail = "rejected", str(exc)
+    took = time.monotonic() - t0
+    log.info("camera %s: blink.trigger_camera %s after %.1f s (%s)", cam.entity_id, outcome, took, detail)
+    return outcome, f"{detail} ({took:.0f} s)"
+
+
+async def _capture(registry, cam: CameraConfig, base_ts: datetime | None, base_hash: str | None,
+                   s: CamerasSettings) -> str:
+    """Request once, verify independently. Never re-sends the request."""
+    eid = cam.entity_id
+    log.info("camera %s: capture started (thumbnail %s, hash %s)", eid,
+             base_ts.isoformat() if base_ts else "none", (base_hash or "none")[:12])
+    request = asyncio.create_task(_request(registry, cam, s), name=f"cameras:trigger:{eid}")
+    deadline = time.monotonic() + s.capture_timeout_seconds
+    result, detail, phase = "no_new_image", None, "requesting"
+    try:
+        while True:
+            # The request's outcome changes what the screen says, never whether we keep looking.
+            if phase == "requesting" and request.done():
+                outcome, detail = request.result()
+                if outcome == "rejected":
+                    result = "rejected"
+                    break
+                phase = "waiting" if outcome == "ok" else "timed_out_checking"
+                await _set_capture(eid, phase, detail=detail)
+            left = deadline - time.monotonic()
+            if left <= 0:
+                break
+            wait = min(float(s.capture_poll_seconds), left)
+            if phase == "requesting":
+                await asyncio.wait({request}, timeout=wait)
+                if request.done():
+                    continue  # show the request's outcome at once, then keep checking
+            else:
+                await asyncio.sleep(wait)
+            if await _check_capture(registry, eid, base_ts, base_hash):
+                result = "confirmed"
+                break
+    finally:
+        # The request task is left to finish on its own (only its log line is still to come); never re-sent.
+        if result == "no_new_image" and not request.done():
+            detail = "Home Assistant had not answered the request yet"
+        await _set_capture(eid, result, detail=detail, finished=True, confirmed=result == "confirmed")
+        _capturing.pop(eid, None)
+    log.info("camera %s: capture %s", eid, result)
     return result
+
+
+async def _check_capture(registry, eid: str, base_ts: datetime | None, base_hash: str | None) -> bool:
+    """Read the entity and the image straight from Home Assistant; True when either is new."""
+    async with database.session() as session:
+        try:
+            async with _lock(eid):
+                state = await ha.read_state(session, registry, eid)
+                ts = logic.thumbnail_time(((state or {}).get("attributes") or {}).get("thumbnail"))
+                await fetch_image(session, registry, eid, ts)
+                row = await session.get(CameraSnapshot, eid)
+        except (AdapterError, ha.NotSetUp, ha.NotAllowed) as exc:
+            log.info("camera %s: capture check failed: %s", eid, exc)
+            return False
+    new_ts = ts is not None and ts != base_ts
+    new_bytes = row is not None and row.sha256 is not None and row.sha256 != base_hash
+    log.info("camera %s: capture check: thumbnail %s -> %s, hash %s -> %s", eid,
+             base_ts.isoformat() if base_ts else "none", ts.isoformat() if ts else "none",
+             (base_hash or "none")[:12], ((row.sha256 if row else None) or "none")[:12])
+    if new_ts or new_bytes:
+        await _broadcast()
+        return True
+    return False
 
 
 # ---- views -------------------------------------------------------------------------------------------------
@@ -399,16 +488,24 @@ def camera_view(cam: CameraConfig, r: HAEntity | None, snap: CameraSnapshot | No
         "image": {
             "available": has_image, "version": snap.sha256[:16] if has_image else None,
             "width": snap.width if has_image else None, "height": snap.height if has_image else None,
-            "thumbnail_at": snap.thumbnail_at if snap else None,  # capture time of the stored image
+            "thumbnail_at": snap.thumbnail_at if snap else None,  # thumbnail time reported with the stored image
+            # When the stored picture was taken, if known ("thumbnail"), else when it arrived ("received").
+            "time_source": (snap.image_time_source or "thumbnail") if has_image else None,
+            "taken_at": ((snap.image_changed_at if snap.image_time_source == "received" else snap.thumbnail_at)
+                         if has_image else None),
             "retrieved_at": snap.retrieved_at if snap else None,
             "changed_at": snap.image_changed_at if snap else None,
             "last_error": snap.last_error if snap else None, "last_error_at": snap.last_error_at if snap else None,
         },
         "capture": {
-            "status": "pending" if capturing else (snap.capture_result if snap else None),
+            "status": ((snap.capture_result if snap and snap.capture_result in PENDING else "requesting") if capturing
+                       else (snap.capture_result if snap and snap.capture_result not in PENDING else None)),
+            "pending": capturing,
+            "detail": snap.capture_detail if snap else None,
+            "confirmed_at": snap.capture_confirmed_at if snap else None,
             "requested_at": snap.capture_requested_at if snap else None,
             "finished_at": snap.capture_finished_at if snap else None,
-            "message": snap.capture_message if snap else None,
+            "message": (snap.capture_message if snap and (capturing or snap.capture_result not in PENDING) else None),
             "can_capture": can_capture and available and not capturing and retry_after is None,
             "blocked_reason": blocked, "retry_after": retry_after,
         },
@@ -508,7 +605,7 @@ async def image(key: str, request: Request, user: User = Depends(current_user), 
         if row is None or row.data is None:
             raise HTTPException(404, detail={"code": "no_image", "message": "No image from this camera yet."})
     etag = f'"cam-{row.sha256[:16]}"'
-    headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
+    headers = {"ETag": etag, "Cache-Control": "private, no-cache, must-revalidate"}
     if request.headers.get("if-none-match") == etag:
         return Response(status_code=304, headers=headers)
     return Response(row.data, media_type=row.content_type or "image/jpeg", headers=headers)
@@ -639,7 +736,7 @@ async def discovered(request: Request, _: User = Depends(require_role(Role.admin
 
 
 manifest = ModuleManifest(
-    id=MODULE, name="Security & Cameras", version="0.1.0",
+    id=MODULE, name="Security & Cameras", version="0.2.0",
     description="Blink cameras and Sync Module through Home Assistant: last snapshots with their real age, battery "
                 "status, signal, temperature and motion, manual snapshots (request and verify), floorplan icons. "
                 "No streaming, recording or arming.",

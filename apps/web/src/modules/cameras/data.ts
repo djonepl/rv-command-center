@@ -7,7 +7,7 @@ export const useCameras = (enabled = true) =>
   useQuery<CamerasNow>({
     queryKey: ["cameras", "current"], queryFn: () => api("/api/cameras/current"), enabled,
     // While a snapshot is being checked, follow it closely; otherwise the server pushes changes.
-    refetchInterval: (q) => (q.state.data?.cameras.some((c) => c.capture.status === "pending") || q.state.data?.capture_all_running ? 3_000 : 60_000),
+    refetchInterval: (q) => (q.state.data?.cameras.some((c) => c.capture.pending) || q.state.data?.capture_all_running ? 3_000 : 60_000),
   });
 
 export const imageUrl = (c: CameraNow) => `/api/cameras/${encodeURIComponent(c.key)}/image?v=${c.image.version ?? "none"}`;
@@ -59,14 +59,29 @@ export function armedLabel(armed: boolean | null): string {
   return armed === null ? "Unknown" : armed ? "Armed" : "Disarmed";
 }
 
+const CAPTURE_TEXT: Record<NonNullable<CameraNow["capture"]["status"]>, string> = {
+  requesting: "Requesting capture…",
+  waiting: "Waiting for new image…",
+  timed_out_checking: "Request timed out — checking for new image…",
+  confirmed: "Capture confirmed.",
+  no_new_image: "No new image received within the verification period.",
+  rejected: "Capture request rejected.",
+};
+
 export function captureLabel(c: CameraNow): string | null {
-  switch (c.capture.status) {
-    case "pending": return "Snapshot requested. Waiting for a new image…";
-    case "new_image": return c.capture.message ?? "New snapshot received.";
-    case "no_new_image": return "Capture requested — no new image received.";
-    case "failed": return c.capture.message ?? "Snapshot request failed.";
-    default: return null;
-  }
+  return c.capture.status ? CAPTURE_TEXT[c.capture.status] : null;
+}
+
+/** good / muted / notice, for colouring the capture message. */
+export function captureTone(c: CameraNow): string {
+  return c.capture.pending ? "muted" : c.capture.status === "confirmed" ? "good" : "notice";
+}
+
+/** "Taken 5 min ago" when Blink's thumbnail time is known, otherwise "Received 5 min ago". */
+export function imageAge(c: CameraNow, ago: (iso: string, now: number) => string, now: number): string {
+  const at = c.image.taken_at;
+  if (!at) return "Capture time unknown";
+  return `${c.image.time_source === "received" ? "Received" : "Taken"} ${ago(at, now)}`;
 }
 
 /** Absolute local date and time, for image details. */

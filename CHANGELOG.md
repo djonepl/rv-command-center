@@ -4,6 +4,18 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.15.2] - 2026-12-15
+
+### Fixed
+- **Camera Capture** no longer reports a failure when Home Assistant is slow to answer `blink.trigger_camera` (on the real system the camera took the picture and Home Assistant showed it, but RV Command Center said "Snapshot request failed" and kept the old image). Capture now runs in the background: the request is sent once with its own longer timeout (120 s, setting), and at the same time RV Command Center checks every 5 s, for up to 120 s (setting), for a new thumbnail time or different image bytes read straight from Home Assistant. A new image confirms the capture even if the request timed out. The request is never sent again automatically.
+- **Images taken elsewhere** (Blink app, Home Assistant) now show up: besides reacting to Home Assistant's change events, each camera's image is re-read from Home Assistant every 60 s and compared by hash, because a picture can change without a new thumbnail time. This only reads Home Assistant's copy and never wakes a camera.
+
+### Changed
+- Capture states: Requesting capture…, Waiting for new image…, Request timed out — checking for new image…, Capture confirmed., No new image received within the verification period., Capture request rejected. The previous image stays visible and Capture is disabled while one is pending.
+- When the image changed but Blink reported no new thumbnail time, the tile says **Received** (when it arrived) instead of claiming a capture time. Advanced details add the last confirmed capture, the request's answer and the image revision.
+- The image URL carries the image's hash, images are served with `no-cache, must-revalidate`, and reads from Home Assistant ask for an uncached image.
+- Each capture is logged (entity, request duration and outcome, thumbnail times and hashes before and after, image retrieval, cache replacement and revision). Tokens are never logged.
+
 ## [0.15.1] - 2026-12-15
 
 ### Fixed

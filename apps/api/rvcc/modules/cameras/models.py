@@ -5,7 +5,8 @@ Four times are kept apart, because a successful download does not mean a new pic
   of its thumbnail URL). The only capture time shown as such.
 - retrieved_at: the last time RV Central downloaded the image from Home Assistant.
 - image_changed_at: the last time the downloaded bytes were different from the previous ones.
-- capture_requested_at: the last manual "take a new snapshot" request, with its outcome.
+- capture_requested_at / capture_confirmed_at: the last manual "take a new snapshot" request, with
+  its outcome, and the last time a request was confirmed by a new image.
 The time Home Assistant last updated the entity (metadata) is read from the shared HA cache.
 """
 
@@ -31,7 +32,13 @@ class CameraSnapshot(Base):
     image_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     capture_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     capture_finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    capture_result: Mapped[str | None] = mapped_column(String(24), nullable=True)  # pending, new_image, no_new_image, failed
+    # requesting, waiting, timed_out_checking (still pending), then confirmed, no_new_image or rejected
+    capture_result: Mapped[str | None] = mapped_column(String(24), nullable=True)
     capture_message: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    capture_detail: Mapped[str | None] = mapped_column(String(300), nullable=True)  # what the service request did
+    capture_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # "thumbnail": the image came with a new thumbnail time, so that time is when it was taken.
+    # "received": the bytes changed but the thumbnail time did not; only the time it arrived is known.
+    image_time_source: Mapped[str | None] = mapped_column(String(16), nullable=True)
     last_error: Mapped[str | None] = mapped_column(String(500), nullable=True)
     last_error_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

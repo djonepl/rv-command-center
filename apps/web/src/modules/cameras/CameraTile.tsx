@@ -1,12 +1,12 @@
 import { useEffect } from "react";
 import { ago } from "../control_center/format";
-import { armedLabel, batteryLabel, captureLabel, connectivityLabel, fullTime, imageUrl, tempLabel, wifiLabel } from "./data";
+import { armedLabel, batteryLabel, captureLabel, captureTone, connectivityLabel, fullTime, imageAge, imageUrl, tempLabel, wifiLabel } from "./data";
 import type { CameraNow, CamerasNow } from "./types";
 
 /** The stored snapshot at its own aspect ratio (widescreen or square). Tap to enlarge. */
 export function Snapshot({ c, onOpen, small = false }: { c: CameraNow; onOpen?: () => void; small?: boolean }) {
   const ratio = c.image.width && c.image.height ? `${c.image.width} / ${c.image.height}` : "16 / 9";
-  const pending = c.capture.status === "pending";
+  const pending = c.capture.pending;
   return (
     <button type="button" className={`cam-shot ${small ? "cam-shot-small" : ""} ${c.image.width && c.image.height && c.image.width <= c.image.height * 1.1 ? "cam-square" : ""}`} style={{ aspectRatio: ratio }} onClick={onOpen}
       disabled={!c.image.available || !onOpen} aria-label={c.image.available ? `Enlarge ${c.name} snapshot` : `${c.name}: no image yet`}>
@@ -16,15 +16,15 @@ export function Snapshot({ c, onOpen, small = false }: { c: CameraNow; onOpen?: 
   );
 }
 
-/** "12 min ago" from the camera's own thumbnail time; never from a download or Home Assistant update. */
+/** "Taken 12 min ago" from the camera's own thumbnail time, or "Received …" when only the arrival time is known.
+ *  Never from a download or a Home Assistant update. */
 export function ShotAge({ c, now }: { c: CameraNow; now: number }) {
-  const at = c.image.thumbnail_at;
   if (!c.image.available) return null;
-  return (
-    <span className="small muted" title={at ? `Taken ${fullTime(at)}` : "Blink did not report when this picture was taken."}>
-      {at ? `Taken ${ago(at, now)}` : "Capture time unknown"}
-    </span>
-  );
+  const at = c.image.taken_at;
+  const title = !at ? "Blink did not report when this picture was taken."
+    : c.image.time_source === "received" ? `New image received ${fullTime(at)}. Blink did not report a new capture time.`
+      : `Taken ${fullTime(at)}`;
+  return <span className="small muted" title={title}>{imageAge(c, ago, now)}</span>;
 }
 
 function Fact({ label, value, warn = false, title }: { label: string; value: string; warn?: boolean; title?: string }) {
@@ -39,12 +39,16 @@ function Fact({ label, value, warn = false, title }: { label: string; value: str
 export function Details({ c }: { c: CameraNow }) {
   const d = c.diagnostics;
   const rows: [string, string][] = [
-    ["Picture taken (thumbnail time)", fullTime(c.image.thumbnail_at)],
+    [c.image.time_source === "received" ? "Picture received (no new thumbnail time)" : "Picture taken (thumbnail time)", fullTime(c.image.taken_at)],
+    ["Thumbnail time reported with it", fullTime(c.image.thumbnail_at)],
     ["Newest thumbnail Blink reports", fullTime(c.thumbnail_at)],
     ["Image last downloaded", fullTime(c.image.retrieved_at)],
     ["Image last changed", fullTime(c.image.changed_at)],
     ["Home Assistant last updated", fullTime(c.metadata_updated_at)],
-    ["Last snapshot request", c.capture.requested_at ? `${fullTime(c.capture.requested_at)}${c.capture.status ? ` · ${c.capture.status.replace(/_/g, " ")}` : ""}` : "—"],
+    ["Last snapshot request", c.capture.requested_at ? `${fullTime(c.capture.requested_at)}${c.capture.status ? ` · ${captureLabel(c)}` : ""}` : "—"],
+    ["Request answer", c.capture.detail ?? "—"],
+    ["Last confirmed capture", fullTime(c.capture.confirmed_at)],
+    ["Image revision", c.image.version ?? "—"],
     ["Image size", c.image.width ? `${c.image.width} × ${c.image.height}` : "—"],
     ["Battery voltage (raw)", d.battery_voltage_raw === null ? "Unavailable" : `${d.battery_voltage_raw} (scale not verified)`],
     ["Battery level (raw)", d.battery_level_raw === null ? "Unavailable" : `${d.battery_level_raw} (not a percentage)`],
@@ -88,11 +92,11 @@ export function CameraTile({ c, imperial, now, onOpen, onCapture, capturing }: {
         {c.motion_detected && <Fact label="Motion" value="Detected" warn />}
       </div>
       <div className="row cam-actions">
-        <button type="button" className="primary" onClick={onCapture} disabled={!c.capture.can_capture || capturing}
+        <button type="button" className="primary" onClick={onCapture} disabled={!c.capture.can_capture || capturing || c.capture.pending}
           title={c.capture.blocked_reason ?? (wait ? `Wait ${wait} s` : "Ask the camera for a new picture. Uses some battery.")}>
-          {c.capture.status === "pending" ? "Capturing…" : wait ? `Capture (${wait} s)` : "Capture"}
+          {c.capture.pending ? "Capturing…" : wait ? `Capture (${wait} s)` : "Capture"}
         </button>
-        {msg && <span className={`small grow ${c.capture.status === "new_image" ? "good" : c.capture.status === "pending" ? "muted" : "notice"}`}>{msg}</span>}
+        {msg && <span className={`small grow ${captureTone(c)}`} role="status">{msg}</span>}
       </div>
       <Details c={c} />
     </section>
@@ -112,7 +116,7 @@ export function Viewer({ c, now, onClose }: { c: CameraNow; now: number; onClose
         <img src={imageUrl(c)} alt={`${c.name} snapshot`} style={{ aspectRatio: c.image.width && c.image.height ? `${c.image.width} / ${c.image.height}` : undefined }} />
         <figcaption className="row">
           <strong>{c.name}</strong>
-          <span className="grow small">{c.image.thumbnail_at ? `Taken ${ago(c.image.thumbnail_at, now)} · ${fullTime(c.image.thumbnail_at)}` : "Capture time unknown"}</span>
+          <span className="grow small">{imageAge(c, ago, now)}{c.image.taken_at ? ` · ${fullTime(c.image.taken_at)}` : ""}</span>
           <button type="button" onClick={onClose} aria-label="Close">×</button>
         </figcaption>
       </figure>
