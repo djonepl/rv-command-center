@@ -447,3 +447,27 @@ a.tk-col:hover { background: var(--panel-2); }
 .step-chart { width: 100%; height: auto; display: block; }
 .step-chart .sc-grid { stroke: var(--border); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .step-chart .sc-label { fill: var(--muted); font-size: 11px; }
+
+/* Compass Phase 3: dumps/refills, usage, slides/leveling, diagnostics, checklist panel */
+.cp-usage { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; margin-bottom: 12px; }
+.cp-usage .tile { margin: 0; }
+.cp-usage-note { grid-column: 1 / -1; margin: 0; }
+.cp-event-form { flex-wrap: wrap; align-items: flex-end; gap: 10px; margin-bottom: 8px; }
+.cp-event-form .field { margin: 0; min-width: 160px; }
+.cp-ev-btn { margin-right: 12px; }
+.cp-events tr.muted td { opacity: 0.55; }
+.cp-motion { list-style: none; margin: 4px 0 8px; padding: 0; }
+.cp-motion li { display: flex; gap: 10px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--border); }
+.cp-motion li:last-child { border-bottom: 0; }
+.cp-motion li.lvl-warning strong { color: var(--warn); }
+.cp-motion li.lvl-critical strong { color: var(--bad); }
+.cp-diag > summary, .cp-checklist > summary { cursor: pointer; }
+.cp-checklist > summary { list-style: none; display: flex; gap: 8px; align-items: center; }
+.cp-checklist > summary h3 { margin: 0; }
+.cp-diag .seg { margin: 8px 0; }
+.cp-diag-list { display: grid; gap: 4px; }
+.cp-diag-row > summary { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; cursor: pointer; padding: 6px 0; border-bottom: 1px solid var(--border); }
+.cp-diag-row code { word-break: break-all; }
+.cp-diag-row table { margin: 6px 0 10px; }
+.cp-checklist .cp-motion { columns: 2 260px; column-gap: 28px; }
+.cp-checklist .cp-motion li { break-inside: avoid; }

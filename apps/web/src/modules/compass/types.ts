@@ -128,3 +128,67 @@ export interface KindsInfo {
   default_devices: Record<string, unknown>[];
   default_gateway: Record<string, string>;
 }
+
+// ---- Phase 3 ----
+export interface TankEvent {
+  id: number;
+  device_key: string;
+  device_name?: string;
+  kind: "dump" | "refill";
+  at: string;
+  source: "inferred" | "manual";
+  inferred: boolean;
+  from_pct: number | null;
+  to_pct: number | null;
+  note: string;
+  dismissed: boolean;
+  created_by: string | null;
+}
+
+export interface TankUsage {
+  name: string;
+  tank_type: TankType;
+  kind: "dump" | "refill";
+  last_event: TankEvent | null;
+  days_since: number | null;
+  average_days_between: number | null;
+  events_counted: number;
+  steps_since_event: { level: number; at: string; days_after: number }[];
+}
+export interface UsageInfo { at: string; detect_events: boolean; settle_minutes: number; tanks: Record<string, TankUsage> }
+
+export interface DiagEntity {
+  entity_id: string;
+  device_key: string | null;
+  name: string | null;
+  kind: string | null;
+  gateway_role: string | null;
+  status: "configured" | "discovered";
+  found: boolean;
+  state: string | null;
+  unit: string | null;
+  attributes: Record<string, unknown>;
+  last_changed: string | null;
+  last_updated: string | null;
+  last_reported: string | null;
+  raw_diagnostics: Record<string, unknown> | null;
+}
+export interface Diagnostics { at: string; health: Health; prefix: string; entities: DiagEntity[]; note: string }
+
+export interface ChecklistStatusItem {
+  key: string;
+  group: "motion" | "tanks" | "water";
+  name: string;
+  text: string;
+  available: boolean;
+  note?: string | null;
+  severity?: "warning" | "critical" | null;
+}
+export interface ChecklistStatus {
+  at: string;
+  health: { status: HealthStatus; label: string };
+  in_motion_lockout: boolean | null;
+  lights_on: string[];
+  items: ChecklistStatusItem[];
+  note: string;
+}

@@ -4,6 +4,14 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-15
+
+### Added
+- **Dumps, refills and usage** on the Tanks page. Grey and black dumps and fresh-water refills are inferred from the stepped level history (a change must hold for 20 minutes; bounces and unavailable gaps are ignored) and always labelled **Inferred**. Mark a wrong one as **Not a dump** / **Not a refill** and it stays dismissed. Members and up can log a dump or refill by hand with a time and a note. Each tank shows its last dump or refill, how long ago, the usual gap between them, and how long it took to reach each step afterwards. Detection can be turned off in the Compass settings.
+- **Compass page** (menu: Compass): slides, awnings and the fifth-wheel leveler, read only and labelled as movement status (not position), the connection panel, and for admins **Advanced diagnostics** with every Compass entity's raw state and attributes, the unverified relay codes on their own filter, and `gd_compass_` entities that are not set up yet listed as **Discovered**. Nothing there pairs, clears faults, clears the lockout or resets the controller.
+- **Slides & leveling** dashboard card (read only).
+- **RV status** panel on the checklist's Today page during a travel cycle: slide/awning/leveler status, tank levels, pump and heater, lights on, gateway health and the in-motion lockout. For reference only; no checklist task is ever ticked from it.
+
 ## [0.12.0] - 2026-12-15
 
 ### Added

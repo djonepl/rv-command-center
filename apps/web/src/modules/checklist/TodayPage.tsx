@@ -5,6 +5,7 @@ import { errorMessage, post } from "../../core/api";
 import { useMe, useUsers } from "../../core/hooks";
 import { atLeast, type User } from "../../core/types";
 import { TaskRow } from "./TaskRow";
+import { CompassChecklistPanel } from "../compass/ChecklistPanel";
 import { checklistApi, fmtDuration, fmtTime, useActiveCycle, useHistory, useTemplates, useUserNames } from "./data";
 import { SATISFIED, type Cycle, type Stage, type Task } from "./types";
 
@@ -161,6 +162,7 @@ function ActiveCycle({ cycle }: { cycle: Cycle }) {
           ))}
         </nav>
       </div>
+      <CompassChecklistPanel />
 
       {allDone ? (
         <div className="tile">

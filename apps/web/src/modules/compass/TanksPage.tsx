@@ -5,6 +5,7 @@ import { UtilityTile } from "./Utilities";
 import { useNow } from "../tbb_power/cards";
 import { since } from "../tbb_power/data";
 import { HealthPanel } from "./Health";
+import { TankEvents, TankUsage } from "./Events";
 import { TankRow, tankTypeLabel } from "./Tanks";
 import { isTank, levelLabel, pctText, runtime, useCompass, useCompassHistory } from "./data";
 
@@ -77,7 +78,14 @@ export function TanksPage() {
           })}
         </div>
       )}
-      <p className="muted small">Levels hold until the sensor reports the next step; gaps mean no data. Dump and refill detection comes in a later version.</p>
+      <p className="muted small">Levels hold until the sensor reports the next step; gaps mean no data.</p>
+      {tanks.some((t) => t.tank_type) && (
+        <>
+          <h2 id="usage" className="pt-h2">Dumps, refills and usage</h2>
+          <TankUsage tanks={tanks} now={now} />
+          <TankEvents tanks={tanks} />
+        </>
+      )}
       {water.length > 0 && (
         <>
           <h2 className="pt-h2">Water and utilities</h2>
