@@ -1,20 +1,21 @@
-import { useEffect, useRef, useState, type PointerEvent, type RefObject } from "react";
+import { useEffect, useRef, useState, type PointerEvent } from "react";
 
 export interface Series { key: string; name: string; color: string; points: [number, number][] }
 
 const H = 200;
 
-/** The chart's real pixel width, so text and lines are drawn at true size (no stretching). */
-function useWidth(ref: RefObject<HTMLDivElement | null>): number {
+/** The chart's real pixel width, so text and lines are drawn at true size (no stretching).
+ * A callback ref, because the chart box only appears once there is data to draw. */
+function useWidth(): [(el: HTMLDivElement | null) => void, number] {
+  const [el, setEl] = useState<HTMLDivElement | null>(null);
   const [w, setW] = useState(640);
   useEffect(() => {
-    const el = ref.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(([e]) => setW(Math.max(200, Math.round(e.contentRect.width))));
     ro.observe(el);
     return () => ro.disconnect();
-  }, [ref]);
-  return w;
+  }, [el]);
+  return [setEl, w];
 }
 const PAD = { l: 44, r: 12, t: 10, b: 24 };
 
@@ -34,12 +35,13 @@ function timeLabel(ms: number, spanMs: number): string {
  * Small time-series line chart with one y axis, a recessive grid, a legend for 2+ series and a
  * crosshair tooltip. Gaps over `gapMs` break the line, so missing data is not drawn as a slope.
  */
-export function LineChart({ series, start, end, yMin, yMax, format, gapMs = 3 * 3600_000, label }: {
+export function LineChart({ series, start, end, yMin, yMax, format, gapMs = 3 * 3600_000, label, height = H }: {
   series: Series[]; start: number; end: number; yMin: number; yMax: number; format: (v: number) => string; gapMs?: number; label: string;
+  height?: number;
 }) {
+  const H = height;
   const ref = useRef<SVGSVGElement>(null);
-  const box = useRef<HTMLDivElement>(null);
-  const W = useWidth(box);
+  const [box, W] = useWidth();
   const [hover, setHover] = useState<number | null>(null);
   const x = (t: number) => PAD.l + ((t - start) / Math.max(1, end - start)) * (W - PAD.l - PAD.r);
   const y = (v: number) => PAD.t + (1 - (v - yMin) / Math.max(1e-9, yMax - yMin)) * (H - PAD.t - PAD.b);
@@ -74,9 +76,9 @@ export function LineChart({ series, start, end, yMin, yMax, format, gapMs = 3 * 
           <span key={s.key} className="pt-legend"><i style={{ background: s.color }} />{s.name}</span>
         ))}
       </figcaption>
-      {empty ? <p className="muted small pt-chart-empty">No readings in this period.</p> : (
+      {empty ? <p className="muted small pt-chart-empty" style={{ height: H }}>No readings in this period.</p> : (
         <div className="pt-chart-wrap" ref={box}>
-          <svg ref={ref} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label}
+          <svg ref={ref} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label} style={{ height: H }}
             onPointerMove={onMove} onPointerLeave={() => setHover(null)}>
             {ticks(yMin, yMax).map((v) => (
               <g key={v}>
@@ -109,8 +111,7 @@ export function LineChart({ series, start, end, yMin, yMax, format, gapMs = 3 * 
 /** Daily bars (estimated pounds used per day). Refill days are shown hatched and labelled in the tooltip. */
 export function DailyBars({ days, label }: { days: { date: string; lb: number; refill: boolean }[]; label: string }) {
   const [hover, setHover] = useState<number | null>(null);
-  const box = useRef<HTMLDivElement>(null);
-  const W = useWidth(box);
+  const [box, W] = useWidth();
   if (days.length === 0) return (
     <figure className="pt-chart"><figcaption className="small"><strong>{label}</strong></figcaption><p className="muted small pt-chart-empty">No daily use yet.</p></figure>
   );

@@ -4,6 +4,28 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-15
+
+### Added
+- **Alerts indicator**: while there are unseen alerts, a small "N new" button sits at the top of every screen and the wall display (red for critical, amber for a warning). Tapping it opens the Alerts page, marks them all seen, and it fades away until a new or worse alert comes in.
+- **Custom alerts** (Alerts › Custom alerts & actions, admins): raise your own alert when a Home Assistant entity is above or below a number, is or is not a state, or is unavailable, optionally for some minutes first. They clear by themselves.
+- **Alert actions**: when an alert is raised, flash a light (then put it back), turn a light or switch on or off, or run a Home Assistant script that gets the alert's title, detail and severity. Actions can belong to a custom alert or run for **any alert** at a chosen level or worse. Cool-down and **Test actions** included. The Home Assistant module may now start scripts (`script.turn_on` with `variables`) in addition to lights and switches.
+- **Post an alert** (adults and admins): a manual note for everyone that stays until someone clears it. **Mark all seen** on the Alerts page, which now has Active and History tabs.
+- **Starlink speed chart**: download and upload over the last hour, 24 hours or 7 days, with average and peak download, average latency, data used today and in the last 7 days, and the dish's power draw. **More dish details**: uptime, ping drop, pointing direction, signal, GPS, hardware and firmware.
+- **Nearby** on the Wi-Fi card: name family phones and tablets by MAC address (or pick them from the devices on the Wi-Fi now) and they show as Nearby while connected, with a grace time for sleeping phones and "last seen" after. MAC addresses are only shown to admins.
+- **Full-width cards**: the floorplan stretches across the whole row by default; any card can be made full width under Customize.
+- **Customize** button on the wall display (adults and admins), and clearer hide controls: unticking a card only hides it from that dashboard.
+
+### Changed
+- **Location** card: no more GPS coordinates; sunrise and sunset have their own row so they fit on the tablet; "Open in Google Maps" link (not on the wall display).
+- **Weather** card: an alerts banner at the top ("No weather alerts" when all clear) replaces the alerts list and the footer text.
+- **Alerts** card: new alerts come first in full; alerts already seen shrink to one line.
+- **Maintenance** card restyled as a service schedule (status bar, item, vehicle, due date and "12 days late" / "in 5 days") instead of looking like alerts.
+- Form errors from the server now show their message instead of "[object Object]".
+
+### Fixed
+- Charts drew at half size when their data arrived after the page opened.
+
 ## [0.13.0] - 2026-12-15
 
 ### Added

@@ -86,6 +86,8 @@ class EquipmentReadingOut(EquipmentOut):
 class LayoutIn(BaseModel):
     order: list[str] = Field(default_factory=list, max_length=100)
     hidden: list[str] = Field(default_factory=list, max_length=100)
+    # None keeps the default full-width cards (the floorplan); a list replaces them.
+    wide: list[str] | None = Field(None, max_length=100)
 
 
 class LayoutOut(LayoutIn):

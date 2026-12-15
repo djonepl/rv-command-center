@@ -7,6 +7,7 @@ import { CARDS } from "./cards";
 import { useCCSettings, useLayout } from "./data";
 import type { Layout } from "./types";
 
+
 export interface CardEntry { id: string; title: string; default_order: number }
 
 /** Cards offered by enabled modules, in the user's order, without hidden ones unless asked. */
@@ -34,24 +35,93 @@ export function sortCards(cards: CardEntry[], layout: Layout): CardEntry[] {
   return [...cards].sort((a, b) => pos(a) - pos(b) || a.default_order - b.default_order);
 }
 
+/** Cards that span the whole row unless the user changes it: wide pictures read badly in a narrow column. */
+export const DEFAULT_WIDE = ["compass.floorplan"];
+
+export const wideCards = (layout: Layout | undefined): string[] => layout?.wide ?? DEFAULT_WIDE;
+
 /**
  * Cards in columns with no gaps (masonry). Cards keep the user's order across the rows: each card
- * goes to the column that is currently shortest, measured from the rendered heights.
+ * goes to the column that is currently shortest, measured from the rendered heights. A full-width
+ * card ends the columns above it and takes a row of its own; the cards after it start new columns.
  */
 export function CardGrid({ kiosk = false }: { kiosk?: boolean }) {
   const cards = useDashboardCards();
+  const wide = new Set(wideCards(useLayout().data));
   const units = useCCSettings().data?.units ?? "imperial";
+  const board = useRef<HTMLDivElement>(null);
+  const minWidth = kiosk ? 280 : 320;
+  const cols = useColumns(board, minWidth, kiosk);
   if (cards.length === 0) return <p className="muted">No dashboard cards. Turn on Control Center modules under Modules.</p>;
+  const segments = splitRows(cards.map((c) => c.id), wide, cols).map((seg) => ({
+    wide: seg.wide,
+    items: seg.ids.map((id) => {
+      const C = CARDS[id];
+      return { id, node: <C units={units} kiosk={kiosk} /> };
+    }),
+  }));
   return (
-    <Masonry kiosk={kiosk} minWidth={kiosk ? 280 : 320}
-      items={cards.map((c) => {
-        const C = CARDS[c.id];
-        return { id: c.id, node: <C units={units} kiosk={kiosk} /> };
-      })} />
+    <div className="cc-board" ref={board}>
+      {segments.map((seg) => seg.wide ? (
+        <div key={seg.items[0].id} className={`cc-wide slot-${seg.items[0].id.replace(/\./g, "-")}`}>{seg.items[0].node}</div>
+      ) : (
+        <Masonry key={seg.items[0].id} kiosk={kiosk} minWidth={minWidth} items={seg.items} />
+      ))}
+    </div>
   );
 }
 
 const GAP = 14;
+
+function columnsFor(width: number, minWidth: number, kiosk: boolean): number {
+  return Math.max(1, Math.min(kiosk && window.innerWidth >= 1000 ? 4 : 6, Math.floor((width + GAP) / (minWidth + GAP))));
+}
+
+function useColumns(ref: React.RefObject<HTMLDivElement | null>, minWidth: number, kiosk: boolean): number {
+  const [cols, setCols] = useState(3);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const fit = () => setCols(columnsFor(el.clientWidth, minWidth, kiosk));
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    fit();
+    return () => ro.disconnect();
+  }, [ref, minWidth, kiosk]);
+  return cols;
+}
+
+/**
+ * Splits the card order into runs of column cards and full-width cards. A full-width card waits
+ * until the columns above it have at least one card each, so it never leaves a mostly empty row
+ * (with one column the order is kept exactly).
+ */
+export function splitRows(ids: string[], wide: Set<string>, cols: number): { wide: boolean; ids: string[] }[] {
+  const out: { wide: boolean; ids: string[] }[] = [];
+  let run: string[] = [];
+  const waiting: string[] = [];
+  const flush = () => {
+    if (run.length) out.push({ wide: false, ids: run });
+    run = [];
+    while (waiting.length) out.push({ wide: true, ids: [waiting.shift()!] });
+  };
+  for (const id of ids) {
+    if (wide.has(id) && cols > 1) {
+      waiting.push(id);
+      if (run.length === 0 && out.length === 0) flush(); // first on the board: a banner across the top
+    } else if (wide.has(id)) {
+      if (run.length) out.push({ wide: false, ids: run });
+      run = [];
+      out.push({ wide: true, ids: [id] });
+    } else {
+      run.push(id);
+    }
+    if (waiting.length && run.length >= cols) flush();
+  }
+  if (run.length) out.push({ wide: false, ids: run });
+  waiting.forEach((id) => out.push({ wide: true, ids: [id] }));
+  return out;
+}
 
 function Masonry({ items, minWidth, kiosk }: { items: { id: string; node: ReactNode }[]; minWidth: number; kiosk: boolean }) {
   const box = useRef<HTMLDivElement>(null);
@@ -63,8 +133,7 @@ function Masonry({ items, minWidth, kiosk }: { items: { id: string; node: ReactN
   useLayoutEffect(() => {
     const el = box.current;
     if (!el || typeof ResizeObserver === "undefined") return;
-    const fit = () => setCols(Math.max(1, Math.min(kiosk && window.innerWidth >= 1000 ? 4 : 6,
-      Math.floor((el.clientWidth + GAP) / (minWidth + GAP)))));
+    const fit = () => setCols(columnsFor(el.clientWidth, minWidth, kiosk));
     const measure = () => {
       fit();
       const next: Record<string, number> = {};
@@ -125,6 +194,7 @@ function Customize({ onDone }: { onDone: () => void }) {
   const qc = useQueryClient();
   const [order, setOrder] = useState(all.map((c) => c.id));
   const [hidden, setHidden] = useState(new Set(layout.hidden));
+  const [wide, setWide] = useState(new Set(wideCards(layout)));
   const [error, setError] = useState<string | null>(null);
   const byId = Object.fromEntries(all.map((c) => [c.id, c]));
 
@@ -135,7 +205,7 @@ function Customize({ onDone }: { onDone: () => void }) {
   };
   const save = async () => {
     try {
-      await put("/api/control-center/layout", { order, hidden: [...hidden] });
+      await put("/api/control-center/layout", { order, hidden: [...hidden], wide: [...wide] });
       qc.invalidateQueries({ queryKey: ["cc", "layout"] });
       onDone();
     } catch (err) {
@@ -143,21 +213,31 @@ function Customize({ onDone }: { onDone: () => void }) {
     }
   };
   const reset = async () => {
-    await put("/api/control-center/layout", { order: [], hidden: [] });
+    await put("/api/control-center/layout", { order: [], hidden: [], wide: null });
     qc.invalidateQueries({ queryKey: ["cc", "layout"] });
     onDone();
   };
 
   return (
     <section className="tile list">
-      <p className="muted">Your layout is saved to your account, so each person (and the wall display's account) can arrange it differently.</p>
+      <p className="muted">
+        Untick a card to hide it from this dashboard (the module keeps running, and its page stays in the menu).
+        Your layout is saved to your account, so each person, and the wall display's account, can arrange it differently.
+      </p>
       {order.filter((id) => byId[id]).map((id, i) => (
-        <div key={id} className="list-item row">
+        <div key={id} className={`list-item row cz-row ${hidden.has(id) ? "cz-hidden" : ""}`}>
           <label className="check grow"><input type="checkbox" checked={!hidden.has(id)} onChange={(e) => {
             const h = new Set(hidden);
             if (e.target.checked) h.delete(id); else h.add(id);
             setHidden(h);
-          }} /> {byId[id].title}</label>
+          }} /> {byId[id].title}{hidden.has(id) && <span className="muted small"> · hidden</span>}</label>
+          <label className="check small cz-wide" title="Stretch this card across the whole row">
+            <input type="checkbox" checked={wide.has(id)} disabled={hidden.has(id)} onChange={(e) => {
+              const w = new Set(wide);
+              if (e.target.checked) w.add(id); else w.delete(id);
+              setWide(w);
+            }} /> Full width
+          </label>
           <button aria-label={`Move ${byId[id].title} up`} disabled={i === 0} onClick={() => move(i, -1)}>↑</button>
           <button aria-label={`Move ${byId[id].title} down`} disabled={i === order.length - 1} onClick={() => move(i, 1)}>↓</button>
         </div>

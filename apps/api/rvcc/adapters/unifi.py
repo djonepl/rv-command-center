@@ -188,3 +188,35 @@ def summarize_legacy(devices: list[dict], clients: list[dict]) -> dict:
         "aps_online": sum(1 for d in out if d["is_ap"] and d["state"] == "online"),
         "aps_total": sum(1 for d in out if d["is_ap"]),
     }
+
+
+def _mac(v: Any) -> str | None:
+    s = "".join(ch for ch in str(v or "").lower() if ch in "0123456789abcdef")
+    return ":".join(s[i:i + 2] for i in range(0, 12, 2)) if len(s) == 12 else None
+
+
+def client_list(devices: list[dict], clients: list[dict]) -> list[dict]:
+    """Integration API clients -> [{mac, name, ap, ip, signal_dbm, wired}] for presence."""
+    names = {d.get("id"): d.get("name") or d.get("model") for d in devices}
+    out = []
+    for c in clients:
+        mac = _mac(c.get("macAddress"))
+        if mac:
+            out.append({"mac": mac, "name": c.get("name") or c.get("hostname") or mac,
+                        "ap": names.get(c.get("uplinkDeviceId")), "ip": c.get("ipAddress"), "signal_dbm": None,
+                        "wired": str(c.get("type", "")).upper() == "WIRED"})
+    return out
+
+
+def client_list_legacy(devices: list[dict], clients: list[dict]) -> list[dict]:
+    """Classic stat/sta clients -> the same shape as client_list()."""
+    names = {d.get("mac"): d.get("name") or d.get("model") for d in devices}
+    out = []
+    for c in clients:
+        mac = _mac(c.get("mac"))
+        if mac:
+            sig = c.get("signal") if isinstance(c.get("signal"), (int, float)) else None
+            out.append({"mac": mac, "name": c.get("name") or c.get("hostname") or mac,
+                        "ap": names.get(c.get("ap_mac")), "ip": c.get("ip"), "signal_dbm": sig,
+                        "wired": bool(c.get("is_wired"))})
+    return out

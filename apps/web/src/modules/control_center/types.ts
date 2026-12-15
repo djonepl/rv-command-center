@@ -131,6 +131,24 @@ export interface StarlinkNow extends Envelope {
   gps_sats?: number | null;
   alerts?: string[];
   update_pending?: boolean;
+  obstruction_duration_s?: number | null;
+  hardware_version?: string | null;
+  azimuth_deg?: number | null;
+  elevation_deg?: number | null;
+  gps_ready?: boolean | null;
+  snr_ok?: boolean | null;
+  power_w?: number | null;
+}
+
+export interface StarlinkPoint { t: string; down_mbps?: number; up_mbps?: number; down_peak?: number; up_peak?: number; latency_ms?: number; power_w?: number }
+interface Stat { avg: number; min: number; max: number }
+
+export interface StarlinkHistory {
+  hours: number;
+  bucket_seconds: number;
+  points: StarlinkPoint[];
+  summary: { down: Stat | null; up: Stat | null; latency: Stat | null; power: Stat | null; peak_down: number | null };
+  usage: { download?: { day_gb: number; week_gb: number }; upload?: { day_gb: number; week_gb: number } } | null;
 }
 
 export interface WifiDevice {
@@ -143,7 +161,18 @@ export interface WifiDevice {
   uptime_s: number | null;
 }
 
+export interface Presence {
+  name: string;
+  kind: "phone" | "tablet" | "laptop" | "watch" | "other";
+  connected: boolean;
+  nearby: boolean;
+  ap: string | null;
+  last_seen: string | null;
+  since: string | null;
+}
+
 export interface UnifiNow extends Envelope {
+  presence?: Presence[];
   devices?: WifiDevice[];
   clients_total?: number;
   aps_online?: number;
@@ -195,4 +224,39 @@ export interface Stay {
 export interface Layout {
   order: string[];
   hidden: string[];
+  /** Full-width cards. null = the defaults (DEFAULT_WIDE). */
+  wide?: string[] | null;
+}
+
+export type Severity = "info" | "warning" | "critical";
+
+export interface AlertAction {
+  type: "flash" | "turn_on" | "turn_off" | "script";
+  entity_id: string;
+  times?: number;
+  seconds?: number;
+  brightness_pct?: number | null;
+}
+
+export interface AlertRuleInput {
+  name: string;
+  enabled: boolean;
+  trigger: "entity" | "alert";
+  severity: Severity;
+  entity_id: string | null;
+  operator: "above" | "below" | "equals" | "not_equals" | "unavailable";
+  value: string;
+  for_minutes: number;
+  modules: string[];
+  detail: string;
+  actions: AlertAction[];
+  cooldown_minutes: number;
+}
+
+export interface AlertRule extends AlertRuleInput {
+  id: string;
+  condition_since: string | null;
+  last_fired_at: string | null;
+  last_result: string | null;
+  position: number;
 }

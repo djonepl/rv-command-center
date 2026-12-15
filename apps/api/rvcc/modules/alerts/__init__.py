@@ -3,17 +3,23 @@
 Thresholds live on each piece of equipment (warn/critical above/below, or alert_when for
 on/off sensors), in canonical units (%, °C, W, V). Nothing is hardcoded. An alert clears by
 itself when the condition goes away; acknowledging it only records that someone saw it.
+
+Custom alerts (rules.py): admins add rules on Home Assistant entities, and actions (flash a
+light, switch a light, start a Home Assistant script) that run when an alert is raised. Adults
+can also post a manual alert ("Propane delivery at 3 PM"); it stays until someone clears it.
 """
 
 import logging
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from rvcc.core import audit
 from rvcc.core.contract import AlertCondition, CardSpec, JobContext, JobSpec, ModuleManifest
 from rvcc.core.deps import current_user, require_role
 from rvcc.core.events import emit
@@ -23,9 +29,13 @@ from rvcc.db import get_db
 from rvcc.modules.control_center import telemetry
 from rvcc.modules.control_center.models import Alert, Equipment
 
+from . import rules as alert_rules
+from .models import AlertRule
+
 log = logging.getLogger("rvcc.alerts")
 
 SEVERITY_RANK = {"info": 0, "warning": 1, "critical": 2}
+MANUAL = "manual:"  # key prefix of alerts posted by hand; only a person clears them
 
 
 class AlertSettings(BaseModel):
@@ -158,9 +168,20 @@ async def evaluate(session: AsyncSession, registry, settings: AlertSettings) -> 
                 await session.rollback()
                 return  # keep current alerts as they are rather than clearing them all
 
+    try:
+        for c in await alert_rules.conditions(session, registry, at):
+            found[c.key] = c
+    except Exception:
+        log.exception("custom alert rules failed")
+        await session.rollback()
+        return
+
     active = {a.key: a for a in (await session.execute(select(Alert).where(Alert.cleared_at.is_(None)))).scalars()}
-    changed = False
+    changed = bool(session.dirty)  # rule timers
+    raised: list[dict] = []
     for key, a in active.items():
+        if key.startswith(MANUAL):
+            continue  # cleared by a person, never by the checks
         c = found.get(key)
         if c is None:
             a.cleared_at = at
@@ -172,6 +193,7 @@ async def evaluate(session: AsyncSession, registry, settings: AlertSettings) -> 
             if escalated:  # a worse condition needs to be seen again
                 a.acknowledged_by = a.acknowledged_at = None
                 emit(session, "alert.raised", {"id": str(a.id), "key": key, "severity": a.severity, "title": a.title})
+                raised.append(_raised(a))
             changed = True
     for key, c in found.items():
         if key not in active:
@@ -179,9 +201,15 @@ async def evaluate(session: AsyncSession, registry, settings: AlertSettings) -> 
                       module=c.module, entity_id=c.entity_id, raised_at=at)
             session.add(a)
             emit(session, "alert.raised", {"id": str(a.id), "key": key, "severity": c.severity, "title": c.title})
+            raised.append(_raised(a))
             changed = True
     if changed:
         await session.commit()
+    await alert_rules.dispatch(session, registry, raised, at)
+
+
+def _raised(a: Alert) -> dict:
+    return {"key": a.key, "title": a.title, "detail": a.detail, "severity": a.severity, "module": a.module}
 
 
 async def run_checks(ctx: JobContext) -> None:
@@ -219,6 +247,118 @@ async def list_alerts(include_cleared: bool = Query(False), limit: int = Query(1
                                        -a.raised_at.timestamp()))
 
 
+@router.post("/ack-all")
+async def acknowledge_all(user: User = Depends(require_role(Role.member)), db: AsyncSession = Depends(get_db)) -> dict:
+    """Mark every active alert as seen (the alerts indicator does this when opened)."""
+    rows = (await db.execute(select(Alert).where(Alert.cleared_at.is_(None), Alert.acknowledged_at.is_(None)))).scalars().all()
+    at = telemetry.now()
+    for a in rows:
+        a.acknowledged_by, a.acknowledged_at = user.id, at
+    if rows:
+        emit(db, "alert.acknowledged", {"ids": [str(a.id) for a in rows], "by": str(user.id)})
+        await db.commit()
+    return {"acknowledged": len(rows)}
+
+
+class ManualAlertIn(BaseModel):
+    title: str = Field(..., min_length=1, max_length=200)
+    detail: str = Field("", max_length=1000)
+    severity: Literal["info", "warning", "critical"] = "info"
+
+
+@router.post("/manual", response_model=AlertOut, status_code=201)
+async def post_manual(body: ManualAlertIn, request: Request, user: User = Depends(require_role(Role.adult)),
+                      db: AsyncSession = Depends(get_db)):
+    """An alert posted by hand. It stays until someone clears it, and runs matching alert actions."""
+    at = telemetry.now()
+    a = Alert(id=uuid.uuid4(), key=f"{MANUAL}{uuid.uuid4()}", severity=body.severity, title=body.title.strip(),
+              detail=body.detail.strip(), module="manual", entity_id=None, raised_at=at)
+    db.add(a)
+    emit(db, "alert.raised", {"id": str(a.id), "key": a.key, "severity": a.severity, "title": a.title})
+    audit.record(db, "alert.manual", actor_id=user.id, target=f"alert:{a.id}", detail={"title": a.title})
+    await db.commit()
+    await db.refresh(a)
+    await alert_rules.dispatch(db, request.app.state.registry, [_raised(a)], at)
+    return a
+
+
+@router.post("/{alert_id}/clear", response_model=AlertOut)
+async def clear_manual(alert_id: uuid.UUID, user: User = Depends(require_role(Role.adult)),
+                       db: AsyncSession = Depends(get_db)):
+    a = await db.get(Alert, alert_id)
+    if a is None:
+        raise HTTPException(404, "Alert not found")
+    if not a.key.startswith(MANUAL):
+        raise HTTPException(409, detail={"code": "clears_itself",
+                                         "message": "This alert clears by itself when the condition goes away."})
+    if a.cleared_at is None:
+        a.cleared_at = telemetry.now()
+        emit(db, "alert.cleared", {"id": str(a.id), "key": a.key, "title": a.title})
+        audit.record(db, "alert.cleared", actor_id=user.id, target=f"alert:{a.id}")
+        await db.commit()
+        await db.refresh(a)
+    return a
+
+
+# ---- custom rules ------------------------------------------------------------------------------
+@router.get("/rules", response_model=list[alert_rules.RuleOut])
+async def list_rules(_: User = Depends(require_role(Role.admin)), db: AsyncSession = Depends(get_db)):
+    return [alert_rules.to_out(r) for r in await alert_rules.all_rules(db)]
+
+
+@router.post("/rules", response_model=alert_rules.RuleOut, status_code=201)
+async def create_rule(body: alert_rules.RuleIn, user: User = Depends(require_role(Role.admin)),
+                      db: AsyncSession = Depends(get_db)):
+    count = len(await alert_rules.all_rules(db))
+    r = AlertRule(id=uuid.uuid4(), created_by=user.id, position=count)
+    alert_rules.apply(r, body)
+    db.add(r)
+    audit.record(db, "alert_rule.created", actor_id=user.id, target=f"alert_rule:{r.id}", detail={"name": r.name})
+    await db.commit()
+    await db.refresh(r)
+    return alert_rules.to_out(r)
+
+
+async def _rule(db: AsyncSession, rule_id: uuid.UUID) -> AlertRule:
+    r = await db.get(AlertRule, rule_id)
+    if r is None:
+        raise HTTPException(404, "Rule not found")
+    return r
+
+
+@router.put("/rules/{rule_id}", response_model=alert_rules.RuleOut)
+async def update_rule(rule_id: uuid.UUID, body: alert_rules.RuleIn, user: User = Depends(require_role(Role.admin)),
+                      db: AsyncSession = Depends(get_db)):
+    r = await _rule(db, rule_id)
+    alert_rules.apply(r, body)
+    audit.record(db, "alert_rule.updated", actor_id=user.id, target=f"alert_rule:{r.id}", detail={"name": r.name})
+    await db.commit()
+    await db.refresh(r)
+    return alert_rules.to_out(r)
+
+
+@router.delete("/rules/{rule_id}", status_code=204)
+async def delete_rule(rule_id: uuid.UUID, user: User = Depends(require_role(Role.admin)),
+                      db: AsyncSession = Depends(get_db)) -> None:
+    r = await _rule(db, rule_id)
+    audit.record(db, "alert_rule.deleted", actor_id=user.id, target=f"alert_rule:{r.id}", detail={"name": r.name})
+    await db.delete(r)
+    # Its alert (if raised) clears on the next check because the condition is no longer reported.
+    await db.commit()
+
+
+@router.post("/rules/{rule_id}/test")
+async def test_rule(rule_id: uuid.UUID, request: Request, user: User = Depends(require_role(Role.admin)),
+                    db: AsyncSession = Depends(get_db)) -> dict:
+    r = await _rule(db, rule_id)
+    if not r.actions:
+        raise HTTPException(400, detail={"code": "no_actions", "message": "This rule has no actions to test."})
+    audit.record(db, "alert_rule.tested", actor_id=user.id, target=f"alert_rule:{r.id}")
+    await db.commit()
+    result = await alert_rules.test_rule(request.app.state.registry, r)
+    return {"result": result}
+
+
 @router.post("/{alert_id}/ack", response_model=AlertOut)
 async def acknowledge(alert_id: uuid.UUID, user: User = Depends(require_role(Role.member)),
                       db: AsyncSession = Depends(get_db)):
@@ -242,10 +382,10 @@ async def evaluate_now(request: Request, _: User = Depends(require_role(Role.adm
 
 
 manifest = ModuleManifest(
-    id="alerts", name="Alerts", version="0.7.0",
+    id="alerts", name="Alerts", version="0.14.0",
     description="Raises and clears alerts from equipment thresholds, weather warnings, internet failover, Starlink, Wi-Fi, "
-                "propane, Home Assistant "
-                "and overdue maintenance.",
+                "propane, Home Assistant, overdue maintenance and your own custom rules, and can flash a light "
+                "or start a Home Assistant script when an alert is raised.",
     depends_on=("control_center",), settings_model=AlertSettings,
     cards=[CardSpec(id="alerts.card", title="Alerts", default_order=5)],
     router=router,

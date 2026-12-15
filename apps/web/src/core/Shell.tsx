@@ -6,6 +6,7 @@ import { useRealtime } from "./realtime";
 import { atLeast, type ModuleInfo, type User } from "./types";
 import { modulePages } from "../modules";
 import { Kiosk, useKioskReturn } from "../modules/control_center/Kiosk";
+import { AlertBell } from "../modules/control_center/AlertBell";
 import { ModulesPage } from "../pages/ModulesPage";
 import { UsersPage } from "../pages/UsersPage";
 import { AccountPage, AuditPage } from "../pages/AccountPages";
@@ -85,6 +86,7 @@ export function Shell({ user, theme, setTheme }: { user: User; theme: Theme; set
         <header className="topbar">
           <strong className="mobile-only">RV Command Center</strong>
           <span className="grow" />
+          <AlertBell />
           {info.data?.demo_mode && <span className="badge demo">Demo</span>}
           <ConnectionBadge />
         </header>

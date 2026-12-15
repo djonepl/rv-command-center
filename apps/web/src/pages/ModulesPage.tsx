@@ -7,6 +7,7 @@ import { CompassSettings } from "../modules/compass/CompassSettings";
 import { HAPanel } from "../modules/homeassistant/HAPanel";
 import { PropaneSettings } from "../modules/propane/PropaneSettings";
 import { TbbSettings } from "../modules/tbb_power/TbbSettings";
+import { NearbySettings } from "../modules/unifi/NearbySettings";
 
 /** Modules whose settings need more than the generic form. */
 const CUSTOM_SETTINGS: Record<string, (m: ModuleInfo) => ReactNode> = {
@@ -14,6 +15,7 @@ const CUSTOM_SETTINGS: Record<string, (m: ModuleInfo) => ReactNode> = {
   propane: () => <PropaneSettings />,
   tbb_power: () => <TbbSettings />,
   compass: () => <CompassSettings />,
+  unifi: (m) => <><ModuleSettings module={m} /><NearbySettings /></>,
 };
 
 export function ModulesPage() {
