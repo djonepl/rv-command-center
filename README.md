@@ -42,6 +42,7 @@ Open `http://<server-ip>:8088`. The first visit asks you to create the admin acc
 - [docs/HOME-ASSISTANT.md](docs/HOME-ASSISTANT.md): connecting Home Assistant (Argus) and the propane module
 - [docs/TBB-POWER.md](docs/TBB-POWER.md): the TBB solar charger and inverter through Home Assistant
 - [docs/COMPASS.md](docs/COMPASS.md): Grand Design Compass Connect lights, holding tanks and gateway health through Home Assistant
+- [docs/SHOPPING-AND-CAMERAS.md](docs/SHOPPING-AND-CAMERAS.md): Buy Me a Pie shopping lists and Blink security cameras through Home Assistant
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the system fits together
 - [docs/MODULES.md](docs/MODULES.md): the module contract and how to add a module
 - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md): installing, updating, backups, HTTPS

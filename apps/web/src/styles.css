@@ -581,3 +581,89 @@ a.tk-col:hover { background: var(--panel-2); }
 .kiosk-head { flex-wrap: wrap; row-gap: 8px; }
 .cc-alert.compact { padding: 5px 10px; margin: 5px 0; }
 .cc-alert.compact strong { font-weight: 550; font-size: 15px; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---- Shopping lists ---- */
+.sh-page { max-width: 760px; }
+.sh-head h1 { margin: 0; }
+.sh-lists { display: flex; gap: 8px; overflow-x: auto; margin: 12px 0; padding-bottom: 4px; }
+.sh-lists button { display: flex; gap: 10px; align-items: center; white-space: nowrap; min-height: 48px; }
+.sh-lists button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.sh-count { min-width: 26px; padding: 1px 8px; border-radius: 999px; background: color-mix(in srgb, var(--text) 14%, transparent); font-size: 14px; font-weight: 650; text-align: center; }
+.sh-tile { padding: 14px; }
+.sh-add { display: flex; gap: 8px; margin-bottom: 12px; position: relative; }
+.sh-add-name { flex: 1; min-width: 0; position: relative; }
+.sh-add-name input { width: 100%; }
+.sh-add-qty { width: 92px; }
+.sh-suggest { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 20; list-style: none; margin: 0; padding: 4px; box-shadow: 0 8px 24px rgb(0 0 0 / .3); }
+.sh-suggest button { width: 100%; display: flex; gap: 10px; align-items: center; text-align: left; background: transparent; border-color: transparent; }
+.sh-suggest button.active, .sh-suggest button:hover { background: var(--panel-2); }
+.sh-suggest-note { padding: 8px 12px; }
+.sh-swatch { display: inline-block; border-radius: 50%; border: 1px solid; flex-shrink: 0; }
+.sh-items { list-style: none; margin: 0; padding: 0; }
+.sh-item { display: flex; align-items: center; gap: 10px; border-left: 6px solid transparent; border-bottom: 1px solid var(--border); padding: 4px 4px 4px 10px; min-height: 54px; position: relative; }
+.sh-item:last-child { border-bottom: 0; }
+.sh-check { display: flex; align-items: center; gap: 14px; flex: 1; min-width: 0; min-height: 46px; cursor: pointer; }
+.sh-check input { width: 26px; height: 26px; flex-shrink: 0; }
+.sh-name { overflow-wrap: anywhere; }
+.sh-qty { font-size: 14px; padding: 2px 10px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--border); white-space: nowrap; }
+.sh-more { min-width: 44px; padding: 6px 10px; font-size: 20px; line-height: 1; background: transparent; border-color: transparent; }
+.sh-done .sh-name { text-decoration: line-through; color: var(--muted); }
+.sh-pending { opacity: .6; }
+.sh-compact { min-height: 44px; }
+.sh-compact .sh-check { min-height: 40px; }
+.sh-empty { padding: 12px 0; }
+.sh-purchased { margin-top: 10px; border-top: 1px solid var(--border); padding-top: 6px; }
+.sh-toggle { background: transparent; border-color: transparent; color: var(--muted); padding-left: 4px; }
+.sh-menu { position: absolute; right: 0; top: calc(100% - 4px); z-index: 25; width: min(340px, 92vw); padding: 12px; box-shadow: 0 8px 24px rgb(0 0 0 / .35); }
+.sh-menu-list { display: flex; flex-direction: column; gap: 6px; }
+.sh-menu-list button { text-align: left; }
+.sh-danger { color: var(--bad); }
+.sh-palette { display: grid; grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); gap: 6px; }
+.sh-color { min-height: 40px; padding: 0; border: 2px solid transparent; color: #fff; font-weight: 700; text-shadow: 0 1px 2px rgb(0 0 0 / .6); }
+.sh-color.active { border-color: var(--text); }
+.sh-color.sh-none { background: var(--panel-2); border-color: var(--border); color: var(--muted); text-shadow: none; }
+.sh-msg { display: flex; align-items: center; gap: 8px; }
+.sh-x { min-height: 32px; padding: 2px 10px; }
+.sh-card-items .sh-item { padding-left: 8px; }
+.sh-card .cc-big { margin-right: 4px; }
+
+/* ---- Security & Cameras ---- */
+.cam-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; align-items: start; }
+.cam-tile { margin-bottom: 0; padding: 16px; }
+.cam-tile h2 { font-size: 18px; margin: 0; }
+.cam-tile.cam-low { border-color: var(--warn); }
+.cam-tile-head { margin-bottom: 10px; }
+.cam-shot { display: grid; place-items: center; width: 100%; padding: 0; border-radius: 8px; overflow: hidden; background: #000; border: 1px solid var(--border); position: relative; min-height: 0; cursor: zoom-in; }
+.cam-shot:disabled { cursor: default; opacity: 1; background: var(--panel-2); }
+.cam-shot img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.cam-tile .cam-shot.cam-square { max-width: 360px; margin: 0 auto; }
+.cam-shot-small.cam-square { max-width: 220px; margin: 0 auto; }
+.cam-shot-small { max-height: 220px; }
+.cam-pending { position: absolute; left: 8px; bottom: 8px; background: rgb(0 0 0 / .65); color: #fff; padding: 4px 10px; border-radius: 999px; font-size: 13px; }
+.cam-age { min-height: 28px; margin-top: 6px; }
+.cam-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px 12px; margin: 8px 0 12px; }
+.cam-fact { display: flex; flex-direction: column; }
+.cam-fact strong { font-weight: 600; }
+.cam-warn strong { color: var(--warn); }
+.badge.cam-badge-low { color: var(--warn); border-color: var(--warn); }
+.cam-actions { margin-bottom: 6px; }
+.cam-details summary { cursor: pointer; color: var(--muted); font-size: 14px; padding: 6px 0; }
+.cam-details dl { margin: 6px 0 0; display: grid; gap: 6px; }
+.cam-details dl div { display: grid; grid-template-columns: minmax(140px, 46%) 1fr; gap: 8px; }
+.cam-details dd { margin: 0; overflow-wrap: anywhere; }
+.cam-sync { padding: 14px 18px; }
+.badge.cam-armed { font-weight: 600; }
+.badge.cam-is-armed { color: var(--bad); border-color: var(--bad); }
+.cam-viewer { position: fixed; inset: 0; z-index: 100; background: rgb(0 0 0 / .85); display: grid; place-items: center; padding: 16px; }
+.cam-viewer figure { margin: 0; max-width: min(1400px, 96vw); width: 100%; }
+.cam-viewer img { display: block; max-width: 100%; max-height: calc(100vh - 110px); margin: 0 auto; object-fit: contain; border-radius: 8px; }
+.cam-viewer figcaption { color: #fff; margin-top: 10px; }
+.cam-card-warn { border-color: var(--warn); }
+.cam-edit input:first-child { width: 140px; }
+.cam-pop { width: min(300px, 80vw); }
+.fp-cam { min-height: 36px; min-width: 36px; padding: 6px; border-radius: 50%; display: grid; place-items: center; background: var(--panel); border: 2px solid var(--accent-2); color: var(--accent-2); }
+.fp-cam.fp-cam-low { border-color: var(--warn); color: var(--warn); }
+@media (max-width: 760px) {
+  .cam-grid { grid-template-columns: 1fr; }
+  .sh-add-qty { width: 70px; }
+}

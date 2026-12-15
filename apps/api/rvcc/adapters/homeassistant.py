@@ -74,9 +74,50 @@ class HAClient:
 
         Never retried: a command that timed out may still have been carried out.
         """
+        body = await self._post_service(domain, service, data, False)
+        return [x for x in body if isinstance(x, dict)] if isinstance(body, list) else []
+
+    async def call_service_response(self, domain: str, service: str, data: dict) -> tuple[list[dict], dict]:
+        """POST /api/services/<domain>/<service>?return_response, for services that answer with data
+        (todo.get_items, buymeapie.search_products...). Returns (changed states, service_response).
+
+        Never retried, like call_service().
+        """
+        body = await self._post_service(domain, service, data, True)
+        if isinstance(body, dict):
+            states = body.get("changed_states")
+            resp = body.get("service_response")
+            return ([x for x in states if isinstance(x, dict)] if isinstance(states, list) else [],
+                    resp if isinstance(resp, dict) else {})
+        return ([x for x in body if isinstance(x, dict)] if isinstance(body, list) else []), {}
+
+    async def image(self, path: str, *, max_bytes: int = 8 * 1024 * 1024) -> tuple[str, bytes]:
+        """GET a binary resource such as /api/camera_proxy/<camera>. Returns (content type, bytes).
+
+        The token stays in the request header; the bytes are served to browsers by RV Central itself.
+        """
+        try:
+            r = await self._http.get(self.base + path, headers={"Accept": "image/*"})
+        except httpx.TimeoutException as exc:
+            raise AdapterError("Home Assistant did not send the image in time.") from exc
+        except httpx.HTTPError as exc:
+            raise AdapterError(f"Home Assistant not reachable at {self.base} ({exc.__class__.__name__}).") from exc
+        if r.status_code == 401:
+            raise AdapterError("Home Assistant rejected the access token (HTTP 401). Create a new long-lived token.")
+        if r.status_code == 403:
+            raise AdapterError("Home Assistant refused the image (HTTP 403). Check the user's permissions.")
+        if r.status_code == 404:
+            raise AdapterError(f"Home Assistant has no {path.split('?')[0]} (HTTP 404).")
+        if r.status_code >= 400:
+            raise AdapterError(f"Home Assistant answered HTTP {r.status_code} for the image.")
+        if len(r.content) > max_bytes:
+            raise AdapterError("The image from Home Assistant is too large.")
+        return (r.headers.get("content-type") or "application/octet-stream").split(";")[0].strip(), r.content
+
+    async def _post_service(self, domain: str, service: str, data: dict, return_response: bool):
         path = f"/api/services/{domain}/{service}"
         try:
-            r = await self._http.post(self.base + path, json=data)
+            r = await self._http.post(self.base + path + ("?return_response" if return_response else ""), json=data)
         except httpx.TimeoutException as exc:
             raise AdapterError(f"Home Assistant did not answer the {domain}.{service} command in time. "
                                "It may still have been carried out.") from exc
@@ -86,6 +127,8 @@ class HAClient:
             raise AdapterError("Home Assistant rejected the access token (HTTP 401). Create a new long-lived token.")
         if r.status_code == 403:
             raise AdapterError(f"Home Assistant refused {domain}.{service} (HTTP 403). Check the user's permissions.")
+        if r.status_code in (400, 500) and _message(r):
+            raise AdapterError(f"Home Assistant refused {domain}.{service}: {_message(r)}")
         if r.status_code == 400:
             raise AdapterError(f"Home Assistant refused {domain}.{service} as invalid (HTTP 400).")
         if r.status_code == 404:
@@ -93,10 +136,9 @@ class HAClient:
         if r.status_code >= 400:
             raise AdapterError(f"Home Assistant answered HTTP {r.status_code} to {domain}.{service}.")
         try:
-            body = r.json()
+            return r.json()
         except ValueError:
             return []
-        return [x for x in body if isinstance(x, dict)] if isinstance(body, list) else []
 
     async def ping(self) -> dict:
         """GET /api/ -> {"message": "API running."}"""
@@ -126,6 +168,16 @@ class HAClient:
             params["end_time"] = end.isoformat()
         data = await self._get(f"/api/history/period/{start.isoformat()}", params)
         return data if isinstance(data, list) else []
+
+
+def _message(r: httpx.Response) -> str:
+    """Home Assistant's own error text ({"message": ...}), shortened. Never contains the token."""
+    try:
+        body = r.json()
+    except ValueError:
+        return ""
+    msg = body.get("message") if isinstance(body, dict) else None
+    return str(msg)[:200] if msg else ""
 
 
 def parse_history(raw: list[list[dict]]) -> dict[str, list[tuple[datetime, str]]]:

@@ -4,6 +4,21 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-15
+
+### Added
+- **Shopping lists** (menu: Shopping): the family's Buy Me a Pie lists through Home Assistant's Buy Me a Pie integration, synced both ways with the Buy Me a Pie apps. Lists are found automatically (todo entities with `source_list_id`, named by `source_list_name`); extra todo lists can be added and lists hidden in settings. List picker with items-to-buy counts, quick add with Buy Me a Pie product suggestions (250 ms after typing stops, with each product's category colour; new products can always be added) and the `Milk:2` shorthand or a separate quantity (`2`, `2 lb`, `1 gallon`), items grouped by category in Buy Me a Pie's own order with coloured left borders and A–Z inside each group, big checkboxes, a collapsible **Purchased** section where items can be put back, and an item menu to edit the name or quantity, change the category (colour picker, optionally remembered for future purchases) or delete. Purchased items are never deleted automatically. A dashboard card shows the default list with tap-to-check-off.
+- Shopping sync: lists are read again whenever Home Assistant reports any change to the list entity (not only the item count), after every write, and every 2 minutes as a fallback. Changes show at once and are then replaced by what Home Assistant really has; if a step fails the screen says which part was saved. Adding an item is never retried automatically (it could be added twice) and a double tap is ignored. When Home Assistant is down the last list stays on screen marked **Stale**, never an empty list.
+- **Security & Cameras** (menu: Cameras): the three Blink cameras and the Sync Module through Home Assistant. Sync Module header with connectivity and armed/disarmed shown separately (read only; no arming). Camera tiles with the last image at its own shape (widescreen or square doorbell), tap to enlarge, the picture's real age from Blink's thumbnail time (with date and time in the details), Blink's battery status with a low-battery warning, Wi-Fi or Sync Module signal, temperature and motion detection, and **Advanced details** (raw battery voltage and level, firmware, download and Home Assistant update times, last snapshot request). Missing values show as unavailable, never zero; no battery percentage is ever calculated.
+- **Capture** per camera and **Capture all** (one camera after another): asks Blink for a new snapshot, keeps the old image on screen, checks Home Assistant every 5 s for up to 90 s, and only reports success when a new thumbnail or a different image arrives; otherwise "Capture requested — no new image received." Never repeated automatically, at most one request per camera per minute, one at a time. Who can capture and the timings are settings.
+- Battery-friendly camera checks: Home Assistant's cached state is read every 60 s (and on every change it reports) without waking the cameras; images are downloaded only when the thumbnail time changes or no image is stored. No streaming, recording or clip downloads. Images are served by RV Central, so the browser never sees the Home Assistant token or Blink.
+- **Cameras on the floorplan**: admins place camera icons on the RV floorplan (Cameras page); tapping one, there or on the Lighting floorplan and the dashboard floorplan card, shows its snapshot and status.
+- **Security & Cameras** dashboard card: number of cameras, how many report a low battery, Sync Module connectivity and armed state.
+- Alerts for a low camera battery and an offline Sync Module (can be turned off).
+
+### Changed
+- The Home Assistant module's allow-list now also covers shopping-list item services (`todo.get_items/add_item/update_item/remove_item`, `buymeapie.add_item/set_item_category/search_products/get_categories`) and `blink.trigger_camera`, and can read camera images through Home Assistant's camera proxy. Arming or disarming and anything else stay impossible.
+
 ## [0.14.0] - 2026-12-15
 
 ### Added

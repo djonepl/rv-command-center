@@ -3,9 +3,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, errorMessage, post, put } from "../core/api";
 import { useModules } from "../core/hooks";
 import type { ModuleInfo } from "../core/types";
+import { CameraListSettings } from "../modules/cameras/CamerasSettings";
 import { CompassSettings } from "../modules/compass/CompassSettings";
 import { HAPanel } from "../modules/homeassistant/HAPanel";
 import { PropaneSettings } from "../modules/propane/PropaneSettings";
+import { ShoppingListsSettings } from "../modules/shopping/ShoppingSettings";
 import { TbbSettings } from "../modules/tbb_power/TbbSettings";
 import { NearbySettings } from "../modules/unifi/NearbySettings";
 
@@ -16,6 +18,8 @@ const CUSTOM_SETTINGS: Record<string, (m: ModuleInfo) => ReactNode> = {
   tbb_power: () => <TbbSettings />,
   compass: () => <CompassSettings />,
   unifi: (m) => <><ModuleSettings module={m} /><NearbySettings /></>,
+  shopping: (m) => <><ModuleSettings module={m} /><ShoppingListsSettings /></>,
+  cameras: (m) => <><ModuleSettings module={m} /><CameraListSettings /></>,
 };
 
 export function ModulesPage() {
