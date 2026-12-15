@@ -89,3 +89,28 @@ async def test_status_shows_current_and_next(admin):
     st = (await admin.get("/api/reservations/status")).json()
     assert st["current"]["name"].startswith("Demo") and st["current"]["phase"] == "current"
     assert st["next"]["phase"] == "upcoming"
+
+
+async def test_status_estimates_distance_to_next_stay(admin):
+    from rvcc.db import db
+    from rvcc.modules.control_center import telemetry
+
+    today = date.today()
+    nxt = {"name": "Mountain View", "latitude": 39.634, "longitude": -105.317, "timezone": DEN,
+           "arrival_date": (today + timedelta(days=5)).isoformat(), "departure_date": (today + timedelta(days=7)).isoformat()}
+    assert (await admin.post("/api/reservations", json=nxt)).status_code == 201
+    r = await admin.get("/api/reservations/status")
+    assert r.json()["next"]["name"] == "Mountain View" and r.json()["next_distance"] is None  # no GPS position yet
+
+    async with db.session() as session:  # the RV parked near Austin, TX
+        await telemetry.write(session, "location", [telemetry.Reading(
+            "location.fix", {"latitude": 30.392, "longitude": -97.907}, source="gpsd")], broadcast=False)
+    d = (await admin.get("/api/reservations/status")).json()["next_distance"]
+    assert d["basis"] == "straight_line" and 1220 < d["km"] < 1235 and d["position_status"] == "live"
+
+    # A stay without coordinates gets no distance.
+    nocoord = {**nxt, "name": "Sooner", "latitude": None, "longitude": None,
+               "arrival_date": (today + timedelta(days=2)).isoformat(), "departure_date": (today + timedelta(days=3)).isoformat()}
+    assert (await admin.post("/api/reservations", json=nocoord)).status_code == 201
+    r = (await admin.get("/api/reservations/status")).json()
+    assert r["next"]["name"] == "Sooner" and r["next_distance"] is None

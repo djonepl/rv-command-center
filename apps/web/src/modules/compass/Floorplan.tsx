@@ -4,6 +4,8 @@ import { errorMessage, put } from "../../core/api";
 import { useModules } from "../../core/hooks";
 import { CameraIcon, CameraPopover } from "../cameras/CameraMap";
 import { useCameras } from "../cameras/data";
+import { useOutlets } from "../outlets/data";
+import { OutletLayer } from "../outlets/OutletMap";
 import { Bulb, Dimmer } from "./LightControl";
 import { isLight, shownState, useCommand } from "./data";
 import type { CompassNow, DeviceNow } from "./types";
@@ -99,6 +101,9 @@ export function Floorplan({ data, admin = false, compact = false, onError }: {
   const camerasOn = !!useModules().data?.find((m) => m.id === "cameras")?.enabled;
   const cams = useCameras(camerasOn);
   const [camOpen, setCamOpen] = useState<string | null>(null);
+  // Smart outlets placed on the same plan: tap for the outlet's controls and details.
+  const outletsOn = !!useModules().data?.find((m) => m.id === "outlets")?.enabled;
+  const outlets = useOutlets(outletsOn);
   if (!plan) {
     return <p className="muted small">No floorplan yet. {admin ? "Upload one under Modules › Compass Connect › Floorplan." : "An admin can upload one."}</p>;
   }
@@ -161,6 +166,7 @@ export function Floorplan({ data, admin = false, compact = false, onError }: {
           const c = camOpen && !edit ? cams.data?.cameras.find((x) => x.key === camOpen) : undefined;
           return c?.floorplan ? <CameraPopover c={c} pos={c.floorplan} onClose={() => setCamOpen(null)} /> : null;
         })()}
+        {outlets.data && <OutletLayer data={outlets.data} onError={onError} hidden={edit} />}
         {openDev && !edit && openDev.floorplan && <LightPopover d={openDev} pos={openDev.floorplan} onClose={() => setOpen(null)} onError={onError} />}
       </div>
       {admin && !compact && (

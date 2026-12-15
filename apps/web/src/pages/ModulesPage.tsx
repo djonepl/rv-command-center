@@ -4,6 +4,7 @@ import { api, ApiError, errorMessage, post, put } from "../core/api";
 import { useModules } from "../core/hooks";
 import type { ModuleInfo } from "../core/types";
 import { CameraListSettings } from "../modules/cameras/CamerasSettings";
+import { OutletsSettingsEditor } from "../modules/outlets/OutletsSettings";
 import { CompassSettings } from "../modules/compass/CompassSettings";
 import { HAPanel } from "../modules/homeassistant/HAPanel";
 import { PropaneSettings } from "../modules/propane/PropaneSettings";
@@ -21,6 +22,7 @@ const CUSTOM_SETTINGS: Record<string, (m: ModuleInfo) => ReactNode> = {
   unifi: (m) => <><ModuleSettings module={m} /><NearbySettings /></>,
   shopping: (m) => <><ModuleSettings module={m} /><ShoppingListsSettings /></>,
   cameras: (m) => <><ModuleSettings module={m} /><CameraListSettings /></>,
+  outlets: (m) => <><ModuleSettings module={m} /><OutletsSettingsEditor /></>,
 };
 
 export function ModulesPage() {

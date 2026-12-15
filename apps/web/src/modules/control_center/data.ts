@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../core/api";
 import { useRealtime } from "../../core/realtime";
 import type {
-  Alert, AlertRule, CCSettings, EquipmentWithReading, Layout, LocationNow, NetworkNow, StarlinkHistory, StarlinkNow, Stay,
+  Alert, AlertRule, CCSettings, EquipmentWithReading, Layout, LocationNow, NetworkNow, NextDistance, StarlinkHistory, StarlinkNow, Stay,
   UnifiNow, WeatherNow,
 } from "./types";
 
@@ -59,7 +59,7 @@ export const useAlerts = (enabled = true, includeCleared = false) =>
   });
 
 export const useStayStatus = (enabled = true) =>
-  useQuery<{ current: Stay | null; next: Stay | null }>({
+  useQuery<{ current: Stay | null; next: Stay | null; next_distance?: NextDistance | null }>({
     queryKey: ["cc", "stays", "status"], queryFn: () => api("/api/reservations/status"), refetchInterval: POLL, enabled,
   });
 
@@ -90,6 +90,7 @@ const TELEMETRY_KEYS: Record<string, string[][]> = {
   tbb_power: [["tbb"]],
   shopping: [["shopping"]],
   cameras: [["cameras"]],
+  outlets: [["outlets"]],
 };
 
 /** Refreshes Control Center data when the server pushes changes. Telemetry is throttled to 1/s per module. */
@@ -107,7 +108,7 @@ export function useControlCenterLiveSync() {
         timers.set(module, setTimeout(() => {
           timers.delete(module);
           (TELEMETRY_KEYS[module] ?? [["cc"]]).forEach((queryKey) => qc.invalidateQueries({ queryKey }));
-        }, module === "compass" || module === "shopping" ? 250 : 1000)); // lights should follow wall switches quickly
+        }, module === "compass" || module === "shopping" || module === "outlets" ? 250 : 1000)); // lights should follow wall switches quickly
       } else if (e.type.startsWith("alert.")) {
         qc.invalidateQueries({ queryKey: ["cc", "alerts"] });
       } else if (e.type === "reservation.updated") {

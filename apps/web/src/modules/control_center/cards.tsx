@@ -5,7 +5,7 @@ import { errorMessage, post } from "../../core/api";
 import { useMe } from "../../core/hooks";
 import { atLeast } from "../../core/types";
 import { DataBadge, worstStatus } from "./DataBadge";
-import { ago, clockIn, compass, countdown, dateShort, elevation, speed, temp, timeIn, wallClock, watts, type Units } from "./format";
+import { ago, clockIn, compass, countdown, dateShort, distance, elevation, speed, temp, timeIn, wallClock, watts, type Units } from "./format";
 import {
   useAlerts, useChecklistStatus, useLocationNow, useNetwork, usePower, useSensors, useStayStatus, useUnifi, useWeather,
 } from "./data";
@@ -19,6 +19,7 @@ import { useModules } from "../../core/hooks";
 import { StarlinkCard } from "./StarlinkCard";
 import { ShoppingCard } from "../shopping/ShoppingCard";
 import { CamerasCard } from "../cameras/CamerasCard";
+import { OutletsCard } from "../outlets/OutletsCard";
 
 export interface CardProps {
   units: Units;
@@ -452,10 +453,16 @@ function NearbyList({ people }: { people: Presence[] }) {
 }
 
 // ---- Reservations --------------------------------------------------------------------
-export function StayCard(_: CardProps) {
+export function StayCard({ units }: CardProps) {
   const q = useStayStatus();
   const cur = q.data?.current;
   const next = q.data?.next;
+  const far = q.data?.next_distance;
+  const away = far ? (
+    <span className="muted" title={`Straight-line distance from the RV's current GPS position${far.position_status === "stale" ? " (last known position)" : ""}. Driving distance is usually longer.`}>
+      {" "}· ≈{distance(far.km, units)} away
+    </span>
+  ) : null;
   return (
     <Card title="Stay" to="/stays">
       {q.isLoading ? <Empty>Loading…</Empty> : cur ? (
@@ -472,14 +479,14 @@ export function StayCard(_: CardProps) {
             )}
           </div>
           {cur.hookups.length > 0 && <p className="muted small">{cur.hookups.join(" · ")}</p>}
-          {next && <p className="small">Next: {next.name}, {dateShort(next.arrival_date)}</p>}
+          {next && <p className="small">Next: {next.name}, {dateShort(next.arrival_date)}{away}</p>}
         </>
       ) : next ? (
         <>
           <p className="muted small">Next stay</p>
           <div className="cc-mid">{next.name}</div>
           <p>{dateShort(next.arrival_date)} · {next.nights} night{next.nights === 1 ? "" : "s"} ·{" "}
-            {next.days_until_arrival === 0 ? "today" : next.days_until_arrival === 1 ? "tomorrow" : `in ${next.days_until_arrival} days`}</p>
+            {next.days_until_arrival === 0 ? "today" : next.days_until_arrival === 1 ? "tomorrow" : `in ${next.days_until_arrival} days`}{away}</p>
         </>
       ) : <Empty>No upcoming stays. <Link to="/stays">Add one</Link></Empty>}
     </Card>
@@ -564,4 +571,5 @@ export const CARDS: Record<string, (p: CardProps) => ReactNode> = {
   "compass.motion": MotionCard,
   "shopping.card": ShoppingCard,
   "cameras.summary": CamerasCard,
+  "outlets.card": OutletsCard,
 };

@@ -194,6 +194,14 @@ export interface Alert {
   acknowledged_at: string | null;
 }
 
+/** Straight-line distance from the RV's GPS position to the next stay (an estimate; roads are longer). */
+export interface NextDistance {
+  km: number;
+  basis: "straight_line";
+  position_status: string;
+  position_at: string | null;
+}
+
 export interface Stay {
   id: string;
   name: string;

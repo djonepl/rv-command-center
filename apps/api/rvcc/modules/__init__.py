@@ -13,6 +13,7 @@ def builtin_manifests() -> list[ModuleManifest]:
     from rvcc.modules.homeassistant import manifest as homeassistant
     from rvcc.modules.maintenance import manifest as maintenance
     from rvcc.modules.network import manifest as network
+    from rvcc.modules.outlets import manifest as outlets
     from rvcc.modules.power import manifest as power
     from rvcc.modules.propane import manifest as propane
     from rvcc.modules.reservations import manifest as reservations
@@ -25,4 +26,4 @@ def builtin_manifests() -> list[ModuleManifest]:
     from rvcc.modules.weather import manifest as weather
 
     return [control_center, checklist, power, rv_sensors, location, weather, network, starlink, unifi, reservations, trips, maintenance,
-            homeassistant, propane, tbb_power, compass, shopping, cameras, alerts]
+            homeassistant, propane, tbb_power, compass, shopping, cameras, outlets, alerts]
