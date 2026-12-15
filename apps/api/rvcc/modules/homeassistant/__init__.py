@@ -354,7 +354,8 @@ async def _apply_changed(session: AsyncSession, registry, states: list[dict]) ->
         await cache.notify(session, registry, changed)
 
 
-async def call_service(session: AsyncSession, registry, domain: str, service: str, data: dict) -> list[dict]:
+async def call_service(session: AsyncSession, registry, domain: str, service: str, data: dict, *,
+                       timeout: float | None = None) -> list[dict]:
     """Send one allow-listed service call and put the states Home Assistant reports into the cache.
 
     Home Assistant answers with the states it changed. Integrations may update optimistically, so
@@ -363,7 +364,7 @@ async def call_service(session: AsyncSession, registry, domain: str, service: st
     """
     _check_service(domain, service, data)
     async with await _client(session, registry) as client:
-        states = await client.call_service(domain, service, data)
+        states = await client.call_service(domain, service, data, timeout=timeout)
     await _apply_changed(session, registry, states)
     return states
 

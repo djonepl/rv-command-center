@@ -1,4 +1,4 @@
-export type CaptureStatus = "pending" | "new_image" | "no_new_image" | "failed" | null;
+export type CaptureStatus = "requesting" | "waiting" | "timed_out_checking" | "confirmed" | "no_new_image" | "rejected" | null;
 
 export interface CameraNow {
   key: string;
@@ -23,10 +23,13 @@ export interface CameraNow {
   image: {
     available: boolean; version: string | null; width: number | null; height: number | null;
     thumbnail_at: string | null; retrieved_at: string | null; changed_at: string | null;
+    /** "thumbnail": taken_at is when the picture was taken. "received": only when it arrived is known. */
+    time_source: "thumbnail" | "received" | null; taken_at: string | null;
     last_error: string | null; last_error_at: string | null;
   };
   capture: {
-    status: CaptureStatus; requested_at: string | null; finished_at: string | null; message: string | null;
+    status: CaptureStatus; pending: boolean; requested_at: string | null; finished_at: string | null; message: string | null;
+    detail: string | null; confirmed_at: string | null;
     can_capture: boolean; blocked_reason: string | null; retry_after: number | null;
   };
   floorplan: { x: number; y: number } | null;

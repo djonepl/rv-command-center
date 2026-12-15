@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { errorMessage, put } from "../../core/api";
 import { useDismiss } from "../shopping/data";
 import { useNow } from "../tbb_power/cards";
-import { batteryLabel, captureLabel, useCapture } from "./data";
+import { batteryLabel, captureLabel, captureTone, useCapture } from "./data";
 import { Icon } from "../../core/Icon";
 import { ShotAge, Snapshot } from "./CameraTile";
 import type { CameraNow, CamerasNow } from "./types";
@@ -46,11 +46,11 @@ export function CameraPopover({ c, pos, onClose }: { c: CameraNow; pos: Pos; onC
         <button type="button" className="icon-button" aria-label="Close" onClick={onClose}><Icon name="close" size={18} /></button>
       </header>
       <div className="cam-pop-shot"><Snapshot c={c} /></div>
-      {status && <p className={`small cam-pop-status ${c.capture.status === "new_image" && !msg ? "good" : c.capture.status === "pending" ? "muted" : "notice"}`}>{status}</p>}
+      {status && <p className={`small cam-pop-status ${msg ? "notice" : captureTone(c)}`}>{status}</p>}
       <div className="cam-pop-actions">
-        <button type="button" onClick={() => cap.one.mutate(c.key)} disabled={!c.capture.can_capture || cap.one.isPending || c.capture.status === "pending"}
+        <button type="button" onClick={() => cap.one.mutate(c.key)} disabled={!c.capture.can_capture || cap.one.isPending || c.capture.pending}
           title={c.capture.blocked_reason ?? (wait ? `Wait ${wait} s` : "Ask the camera for a new picture. Uses some battery.")}>
-          {c.capture.status === "pending" ? "Capturing…" : wait ? `Capture (${wait} s)` : "Capture"}
+          {c.capture.pending ? "Capturing…" : wait ? `Capture (${wait} s)` : "Capture"}
         </button>
         <Link to={`/cameras#cam-${c.key}`} className="button-link primary-link">Open in Cameras</Link>
       </div>

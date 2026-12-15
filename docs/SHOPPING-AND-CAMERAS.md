@@ -65,20 +65,30 @@ as such). Also: when RV Central last downloaded the image, when the image bytes 
 Home Assistant last updated the entity, and the last manual snapshot request. Home Assistant's
 `last_updated` is never used as the capture time.
 
-**Battery-friendly defaults.** Every `check_seconds` (60 s), and on every change Home Assistant
-reports, the cached thumbnail time is compared with the stored image's; the image is downloaded from
-`/api/camera_proxy/<camera>` only when it changed or none is stored. The last good image is kept in
-the database (a failed download keeps it). No automatic captures, no streaming, no recordings or clip
-downloads.
+**Battery-friendly defaults.** On every change Home Assistant reports for a camera, the cached
+thumbnail time is compared with the stored image's and the image is downloaded from
+`/api/camera_proxy/<camera>` when it changed. In addition, every `check_seconds` (60 s) each camera's
+image is re-read from Home Assistant and kept if its SHA-256 differs, because a picture taken in the
+Blink app or Home Assistant can arrive without a new thumbnail time. Both only read Home Assistant's
+copy: no camera is woken. The last good image is kept in the database (a failed download keeps it)
+and served with its hash in the URL (`/api/cameras/<key>/image?v=<hash>`, `no-cache`). No automatic
+captures, no streaming, no recordings or clip downloads.
 
-**Capture (request and verify).** RV Central notes the thumbnail time and image hash, calls
-`blink.trigger_camera`, shows "Capturing…" over the previous image, and checks Home Assistant every
-`capture_poll_seconds` (5 s) for up to `capture_timeout_seconds` (90 s). It reports success only for
-a new thumbnail time or a different image; otherwise "Capture requested — no new image received."
-(seen on 2026-12-15 with the low-battery front camera). An empty service answer is not a failure.
-One request per camera at a time, at most one per `capture_min_interval_seconds` (60 s), never
-repeated automatically. **Capture all** asks one camera after another. Members and up may capture
-by default (`capture_role`); `view_role` decides who sees the cameras.
+If the image changed but the thumbnail time did not, the screen says **Received** with the time the
+new image arrived instead of claiming a capture time.
+
+**Capture (request and verify, 0.15.2).** RV Central notes the thumbnail time and image hash and
+answers at once. A background task sends `blink.trigger_camera` once, with its own timeout
+(`capture_request_timeout_seconds`, 120 s), and meanwhile reads the entity and the image straight from
+Home Assistant every `capture_poll_seconds` (5 s) for up to `capture_timeout_seconds` (120 s). A new
+thumbnail time or different image bytes confirm the capture, even if the request timed out (on
+2026-12-15 Home Assistant took longer than 5 s to answer while the camera did take the picture).
+States: Requesting capture… → Waiting for new image… (request accepted) or Request timed out —
+checking for new image… → Capture confirmed. / No new image received within the verification period.
+/ Capture request rejected (Home Assistant refused it). The request is never re-sent. One request per
+camera at a time, at most one per `capture_min_interval_seconds` (60 s). **Capture all** asks one
+camera after another. Members and up may capture by default (`capture_role`); `view_role` decides who
+sees the cameras. Every step is logged under `rvcc.cameras` (no tokens).
 
 **Floorplan.** The cameras page shows the RV floorplan uploaded for Compass Connect. Admins use
 **Place cameras** to put the icons; positions are percentages in the camera settings. Tapping an icon
