@@ -4,7 +4,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { errorMessage, put } from "../../core/api";
 import { useDismiss } from "../shopping/data";
 import { useNow } from "../tbb_power/cards";
-import { batteryLabel } from "./data";
+import { batteryLabel, captureLabel, useCapture } from "./data";
+import { Icon } from "../../core/Icon";
 import { ShotAge, Snapshot } from "./CameraTile";
 import type { CameraNow, CamerasNow } from "./types";
 
@@ -21,17 +22,38 @@ export function CameraIcon({ c, onClick }: { c: CameraNow; onClick?: () => void 
   );
 }
 
-/** Snapshot and status of a camera, opened from its floorplan icon. */
+/** Snapshot and status of a camera, opened from its floorplan icon. On phones it shows as a sheet above the bottom bar. */
 export function CameraPopover({ c, pos, onClose }: { c: CameraNow; pos: Pos; onClose: () => void }) {
   const ref = useDismiss<HTMLDivElement>(onClose);
   const now = useNow(15_000);
+  const [msg, setMsg] = useState<string | null>(null);
+  const cap = useCapture(setMsg);
+  const status = msg ?? captureLabel(c);
+  const wait = c.capture.retry_after;
   const style = { left: `${Math.min(Math.max(pos.x, 20), 80)}%`, top: `${pos.y}%`, transform: `translate(-50%, ${pos.y > 50 ? "calc(-100% - 22px)" : "22px"})` };
   return (
     <div ref={ref} className="fp-pop tile cam-pop" style={style} role="dialog" aria-label={`${c.name} camera`}>
-      <div className="row"><strong className="grow">{c.name}</strong><button type="button" aria-label="Close" onClick={onClose}>×</button></div>
-      <Snapshot c={c} small />
-      <div className="row small"><ShotAge c={c} now={now} /><span className={`grow ${c.battery_low ? "notice" : "muted"}`}>Battery {batteryLabel(c)}</span></div>
-      <Link to={`/cameras#cam-${c.key}`} className="small">Open in Cameras ›</Link>
+      <header className="cam-pop-head">
+        <div className="grow">
+          <strong className="cam-pop-title">{c.name}</strong>
+          <div className="cam-pop-meta">
+            <ShotAge c={c} now={now} />
+            {c.available
+              ? <span className={`badge ${c.battery_low ? "cam-badge-low" : ""}`}>Battery {batteryLabel(c)}</span>
+              : <span className="badge ds-offline">{c.present ? "Unavailable" : "Not in Home Assistant"}</span>}
+          </div>
+        </div>
+        <button type="button" className="icon-button" aria-label="Close" onClick={onClose}><Icon name="close" size={18} /></button>
+      </header>
+      <div className="cam-pop-shot"><Snapshot c={c} /></div>
+      {status && <p className={`small cam-pop-status ${c.capture.status === "new_image" && !msg ? "good" : c.capture.status === "pending" ? "muted" : "notice"}`}>{status}</p>}
+      <div className="cam-pop-actions">
+        <button type="button" onClick={() => cap.one.mutate(c.key)} disabled={!c.capture.can_capture || cap.one.isPending || c.capture.status === "pending"}
+          title={c.capture.blocked_reason ?? (wait ? `Wait ${wait} s` : "Ask the camera for a new picture. Uses some battery.")}>
+          {c.capture.status === "pending" ? "Capturing…" : wait ? `Capture (${wait} s)` : "Capture"}
+        </button>
+        <Link to={`/cameras#cam-${c.key}`} className="button-link primary-link">Open in Cameras</Link>
+      </div>
     </div>
   );
 }

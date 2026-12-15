@@ -9,6 +9,7 @@ import { useTripOverview } from "./data";
 import { PlaceSearch } from "./PlaceSearch";
 import { TripMap } from "./TripMap";
 import type { TripLeg, TripStop } from "./types";
+import { PageHeader } from "../../core/PageHeader";
 
 const RANGES: { label: string; days: number | undefined }[] = [
   { label: "Default", days: undefined },
@@ -57,12 +58,11 @@ export function TripsPage() {
 
   return (
     <section>
-      <div className="row">
-        <h1 className="grow">Trips</h1>
+      <PageHeader title="Trips">
         {isAdmin && !hasDemo && d && d.stops.length === 0 && <button onClick={() => run(() => post("/api/trips/demo"))}>Add demo places</button>}
         {isAdmin && hasDemo && <button onClick={() => run(() => api("/api/trips/demo", { method: "DELETE" }))}>Remove demo places</button>}
         {canEdit && <button className="primary" onClick={() => setEditing(blank())}>Add place</button>}
-      </div>
+      </PageHeader>
       <div className="chips">
         {RANGES.map((r, i) => <button key={r.label} className={i === range ? "active" : ""} onClick={() => setRange(i)}>{r.label}</button>)}
       </div>

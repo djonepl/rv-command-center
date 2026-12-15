@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { useLogout } from "./useLogout";
 import { useModules, useSystemInfo } from "./hooks";
@@ -12,7 +13,7 @@ import { UsersPage } from "../pages/UsersPage";
 import { AccountPage, AuditPage } from "../pages/AccountPages";
 import type { Theme } from "./theme";
 
-interface NavItem { id: string; label: string; path: string; icon: string }
+interface NavItem { id: string; label: string; path: string; icon: string; section?: "settings" }
 
 function navFor(user: User, modules: ModuleInfo[]): NavItem[] {
   const fromModules = modules
@@ -21,12 +22,76 @@ function navFor(user: User, modules: ModuleInfo[]): NavItem[] {
     .flatMap((m) => m.nav.filter((n) => atLeast(user.role, n.min_role)));
   const settings: NavItem[] = atLeast(user.role, "admin")
     ? [
-        { id: "modules", label: "Modules", path: "/settings/modules", icon: "modules" },
-        { id: "users", label: "Users", path: "/settings/users", icon: "users" },
-        { id: "audit", label: "Audit", path: "/settings/audit", icon: "audit" },
+        { id: "modules", label: "Modules", path: "/settings/modules", icon: "modules", section: "settings" },
+        { id: "users", label: "Users", path: "/settings/users", icon: "users", section: "settings" },
+        { id: "audit", label: "Audit", path: "/settings/audit", icon: "audit", section: "settings" },
       ]
     : [];
-  return [...fromModules, ...settings, { id: "account", label: "Account", path: "/settings/account", icon: "account" }];
+  return [...fromModules, ...settings, { id: "account", label: "Account", path: "/settings/account", icon: "account", section: "settings" }];
+}
+
+function NavLinks({ items, onPick }: { items: NavItem[]; onPick?: () => void }) {
+  const main = items.filter((n) => !n.section);
+  const settings = items.filter((n) => n.section === "settings");
+  const link = (n: NavItem) => (
+    <NavLink key={n.id} to={n.path} onClick={onPick} className={({ isActive }) => (isActive ? "active" : "")}>
+      <Icon name={n.icon} /> <span>{n.label}</span>
+    </NavLink>
+  );
+  return (
+    <>
+      {main.map(link)}
+      {settings.length > 0 && <div className="nav-section">Settings</div>}
+      {settings.map(link)}
+    </>
+  );
+}
+
+/** Phone navigation: the first few pages in the bottom bar, everything else (and sign out) behind "More". */
+function BottomBar({ nav, user, onLogout }: { nav: NavItem[]; user: User; onLogout: () => void }) {
+  const [open, setOpen] = useState(false);
+  const location = useLocation();
+  useEffect(() => setOpen(false), [location.pathname]);
+  useEffect(() => {
+    if (!open) return;
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("keydown", esc);
+    return () => document.removeEventListener("keydown", esc);
+  }, [open]);
+  const shown = nav.filter((n) => !n.section).slice(0, 4);
+  const rest = nav.filter((n) => !shown.includes(n));
+  const restActive = rest.some((n) => location.pathname.startsWith(n.path));
+  return (
+    <>
+      <nav className="bottombar">
+        {shown.map((n) => (
+          <NavLink key={n.id} to={n.path} className={({ isActive }) => (isActive ? "active" : "")}>
+            <Icon name={n.icon} />
+            <span>{n.label}</span>
+          </NavLink>
+        ))}
+        <button type="button" className={`bottombar-more ${open || restActive ? "active" : ""}`} aria-expanded={open} onClick={() => setOpen(!open)}>
+          <Icon name="more" />
+          <span>More</span>
+        </button>
+      </nav>
+      {open && (
+        <div className="more-sheet-backdrop" onClick={() => setOpen(false)}>
+          <div className="more-sheet" role="dialog" aria-label="All pages" onClick={(e) => e.stopPropagation()}>
+            <div className="more-sheet-head">
+              <strong className="grow">All pages</strong>
+              <button type="button" className="icon-button" aria-label="Close" onClick={() => setOpen(false)}><Icon name="close" size={20} /></button>
+            </div>
+            <nav className="more-sheet-nav"><NavLinks items={rest} /></nav>
+            <div className="more-sheet-foot">
+              <span className="muted small grow">{user.display_name}</span>
+              <button type="button" onClick={onLogout}>Sign out</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
 }
 
 function ConnectionBadge() {
@@ -71,11 +136,7 @@ export function Shell({ user, theme, setTheme }: { user: User; theme: Theme; set
           <strong>RV Command Center</strong>
         </div>
         <nav>
-          {nav.map((n) => (
-            <NavLink key={n.id} to={n.path} className={({ isActive }) => (isActive ? "active" : "")}>
-              <Icon name={n.icon} /> <span>{n.label}</span>
-            </NavLink>
-          ))}
+          <NavLinks items={nav} />
         </nav>
         <div className="sidebar-foot">
           <span className="muted small">{user.display_name}</span>
@@ -120,14 +181,7 @@ export function Shell({ user, theme, setTheme }: { user: User; theme: Theme; set
           )}
         </main>
       </div>
-      <nav className="bottombar">
-        {nav.slice(0, 5).map((n) => (
-          <NavLink key={n.id} to={n.path} className={({ isActive }) => (isActive ? "active" : "")}>
-            <Icon name={n.icon} />
-            <span>{n.label}</span>
-          </NavLink>
-        ))}
-      </nav>
+      <BottomBar nav={nav} user={user} onLogout={logout} />
     </div>
   );
 }

@@ -5,6 +5,7 @@ import { AlertsPage } from "./AlertsPage";
 import { DashboardPage } from "./Dashboard";
 import { useControlCenterLiveSync } from "./data";
 import { EquipmentPage } from "./EquipmentPage";
+import { PageHeader } from "../../core/PageHeader";
 
 export function ControlCenterHome() {
   useControlCenterLiveSync();
@@ -15,8 +16,7 @@ export function ControlCenterHome() {
   const customizing = params.get("customize") === "1";
   return (
     <section>
-      <div className="row">
-        <h1 className="grow">Control Center</h1>
+      <PageHeader title="Control Center">
         <nav className="tabs" aria-label="Control Center sections">
           <NavLink to="/control-center" end>Dashboard</NavLink>
           <NavLink to="/control-center/alerts">Alerts</NavLink>
@@ -26,7 +26,7 @@ export function ControlCenterHome() {
           <button onClick={() => setParams(customizing ? {} : { customize: "1" })}>{customizing ? "Done" : "Customize"}</button>
         )}
         <Link className="button-link" to="/kiosk">Wall display</Link>
-      </div>
+      </PageHeader>
       <Routes>
         <Route index element={<DashboardPage />} />
         <Route path="alerts" element={<AlertsPage />} />

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { errorMessage, post } from "../../core/api";
 import { useMe } from "../../core/hooks";
@@ -9,6 +9,7 @@ import { LineChart } from "../propane/Charts";
 import { Diagnostics, InverterCard, SolarCard, Stat, Value, useNow } from "./cards";
 import { CONNECTION_LABEL, DEVICE_LABEL, MEASURE_LABEL, badgeClass, commAge, fmt, since, useTBB, useTBBHistory, yBounds } from "./data";
 import type { Range } from "./types";
+import { PageHeader, SettingsButton } from "../../core/PageHeader";
 
 const RANGES: Range[] = ["6h", "24h", "7d", "30d"];
 const RANGE_MS: Record<Range, number> = { "6h": 6 * 3600_000, "24h": 86400_000, "7d": 7 * 86400_000, "30d": 30 * 86400_000 };
@@ -54,10 +55,9 @@ export function TbbPowerPage() {
 
   return (
     <section className="pt-page tbb-page">
-      <div className="row">
-        <h1 className="grow">Solar & inverter</h1>
-        {atLeast(me.role, "admin") && <Link to="/settings/modules#tbb_power">Settings</Link>}
-      </div>
+      <PageHeader title="Solar & inverter">
+        {atLeast(me.role, "admin") && <SettingsButton to="/settings/modules#tbb_power" />}
+      </PageHeader>
       {devices.length > 1 && (
         <div className="seg tbb-tabs" role="tablist" aria-label="Device">
           {devices.map((x) => (

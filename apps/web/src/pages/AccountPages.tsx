@@ -6,6 +6,7 @@ import { appVersion } from "../core/updates";
 import { useLogout } from "../core/useLogout";
 import { isWallDisplay, setWallDisplay } from "../modules/control_center/Kiosk";
 import type { Theme } from "../core/theme";
+import { PageHeader } from "../core/PageHeader";
 
 export function AccountPage({ theme, setTheme }: { theme: Theme; setTheme: (t: Theme) => void }) {
   const me = useMe();
@@ -28,7 +29,7 @@ export function AccountPage({ theme, setTheme }: { theme: Theme; setTheme: (t: T
   };
   return (
     <section>
-      <h1>Account</h1>
+      <PageHeader title="Account" />
       <div className="grid">
         <div className="tile">
           <h3>SIGNED IN AS</h3>
@@ -51,7 +52,7 @@ export function AccountPage({ theme, setTheme }: { theme: Theme; setTheme: (t: T
           </p>
           <button onClick={logout}>Sign out</button>
         </div>
-        <form className="tile settings" onSubmit={submit}>
+        <form className="tile" onSubmit={submit}>
           <h3>CHANGE PASSWORD</h3>
           <label className="field"><span>Current password</span><input type="password" value={current} onChange={(e) => setCurrent(e.target.value)} autoComplete="current-password" required /></label>
           <label className="field"><span>New password (8+ characters)</span><input type="password" value={next} onChange={(e) => setNext(e.target.value)} autoComplete="new-password" minLength={8} required /></label>
@@ -71,7 +72,7 @@ export function AuditPage() {
   const who = (id: string | null) => users.data?.find((u) => u.id === id)?.display_name ?? "System";
   return (
     <section>
-      <h1>Audit log</h1>
+      <PageHeader title="Audit log" />
       <div className="tile list">
         {audit.data?.map((a) => (
           <div key={a.id} className="list-item row small">

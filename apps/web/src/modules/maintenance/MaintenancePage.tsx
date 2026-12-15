@@ -7,6 +7,7 @@ import { useControlCenterLiveSync } from "../control_center/data";
 import { dateShort } from "../control_center/format";
 import { intervalText, num, statusClass, statusLabel, useMaintenance, useServiceLog } from "./data";
 import type { ItemInput, MaintItem, ServiceEntry, TimeUnit, Vehicle, VehicleInput } from "./types";
+import { PageHeader } from "../../core/PageHeader";
 
 type View =
   | { kind: "list" }
@@ -68,13 +69,12 @@ export function MaintenancePage() {
   const hasDemo = vehicles.some((v) => v.demo);
   return (
     <section>
-      <div className="row maint-head">
-        <h1 className="grow">Maintenance</h1>
+      <PageHeader title="Maintenance" className="maint-head">
         {atLeast(me.role, "admin") && (hasDemo
           ? <button onClick={() => run(() => api("/api/maintenance/demo", { method: "DELETE" }))}>Remove demo vehicles</button>
           : vehicles.length === 0 && <button onClick={() => run(() => post("/api/maintenance/demo"))}>Add demo vehicles</button>)}
         {canEdit && <button className="primary" onClick={() => setView({ kind: "vehicle", draft: blankVehicle() })}>Add vehicle</button>}
-      </div>
+      </PageHeader>
       {error && <p className="error">{error}</p>}
       {q.isLoading && <p className="muted">Loading…</p>}
       {q.isError && <p className="error">{errorMessage(q.error)}</p>}
@@ -415,10 +415,9 @@ function History({ vehicle, canEdit, onBack, onEdit }: { vehicle: Vehicle; canEd
   const total = rows.reduce((sum, r) => sum + (r.cost ? Number(r.cost) : 0), 0);
   return (
     <section>
-      <div className="row">
-        <h1 className="grow">Service log · {vehicle.name}</h1>
+      <PageHeader title={`Service log · ${vehicle.name}`}>
         <button onClick={onBack}>Back</button>
-      </div>
+      </PageHeader>
       {q.isLoading && <p className="muted">Loading…</p>}
       {!q.isLoading && rows.length === 0 && <p className="muted">Nothing logged yet.</p>}
       {rows.length > 0 && (

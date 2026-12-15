@@ -2,6 +2,7 @@ import { useState } from "react";
 import { errorMessage } from "../../core/api";
 import { useMe } from "../../core/hooks";
 import { atLeast } from "../../core/types";
+import { PageHeader, SettingsButton } from "../../core/PageHeader";
 import { useNow } from "../tbb_power/cards";
 import { since } from "../tbb_power/data";
 import { HealthPanel } from "./Health";
@@ -20,10 +21,12 @@ export function CompassPage() {
   const me = useMe().data;
   const admin = Boolean(me && atLeast(me.role, "admin"));
   const now = useNow(10_000);
-  if (!q.data) return <section><h1>Compass</h1><p className="muted">{q.isError ? errorMessage(q.error) : "Loading…"}</p></section>;
+  if (!q.data) return <section><PageHeader title="Compass" /><p className="muted">{q.isError ? errorMessage(q.error) : "Loading…"}</p></section>;
   return (
     <section className="cp-page">
-      <h1>Compass</h1>
+      <PageHeader title="Compass">
+        {admin && <SettingsButton to="/settings/modules#compass" />}
+      </PageHeader>
       <h2 className="pt-h2">Slides, awnings and leveling</h2>
       <div className="tile"><MotionList devices={q.data.devices} now={now} lockout={q.data.health.in_motion_lockout} /></div>
       <h2 id="health" className="pt-h2">Connection</h2>

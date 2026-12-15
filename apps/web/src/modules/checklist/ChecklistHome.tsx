@@ -4,19 +4,19 @@ import { CycleDetailPage, HistoryPage } from "./HistoryPage";
 import { TemplateEditor } from "./TemplateEditor";
 import { TemplatesPage } from "./TemplatesPage";
 import { TodayPage } from "./TodayPage";
+import { PageHeader } from "../../core/PageHeader";
 
 export function ChecklistHome() {
   useChecklistLiveSync();
   return (
     <section>
-      <div className="row">
-        <h1 className="grow">Checklist</h1>
+      <PageHeader title="Checklist">
         <nav className="tabs" aria-label="Checklist sections">
           <NavLink to="/checklist" end>Today</NavLink>
           <NavLink to="/checklist/templates">Templates</NavLink>
           <NavLink to="/checklist/history">History</NavLink>
         </nav>
-      </div>
+      </PageHeader>
       <Routes>
         <Route index element={<TodayPage />} />
         <Route path="templates" element={<TemplatesPage />} />

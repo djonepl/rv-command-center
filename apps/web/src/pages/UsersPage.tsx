@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { errorMessage, patch, post } from "../core/api";
 import { useUsers } from "../core/hooks";
 import type { Role, User } from "../core/types";
+import { PageHeader } from "../core/PageHeader";
 
 const ROLES: { value: Role; label: string; help: string }[] = [
   { value: "admin", label: "Admin", help: "Everything, including modules and users" },
@@ -16,10 +17,9 @@ export function UsersPage() {
   const [editing, setEditing] = useState<User | "new" | null>(null);
   return (
     <section>
-      <div className="row">
-        <h1>Family and users</h1>
+      <PageHeader title="Family and users">
         <button className="primary" onClick={() => setEditing("new")}>Add person</button>
-      </div>
+      </PageHeader>
       <p className="muted">Everyone who uses the RV system gets their own sign-in, so checklist progress shows who did what.</p>
       {editing && <UserForm user={editing === "new" ? null : editing} onDone={() => setEditing(null)} />}
       <div className="tile list">
