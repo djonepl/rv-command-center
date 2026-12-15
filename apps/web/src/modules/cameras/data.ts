@@ -63,7 +63,9 @@ const CAPTURE_TEXT: Record<NonNullable<CameraNow["capture"]["status"]>, string> 
   requesting: "Requesting capture…",
   waiting: "Waiting for new image…",
   timed_out_checking: "Request timed out — checking for new image…",
+  syncing: "Capture requested — waiting for Blink synchronization.",
   confirmed: "Capture confirmed.",
+  awaiting_snapshot: "Waiting for updated snapshot",
   no_new_image: "No new image received within the verification period.",
   rejected: "Capture request rejected.",
 };
@@ -74,7 +76,9 @@ export function captureLabel(c: CameraNow): string | null {
 
 /** good / muted / notice, for colouring the capture message. */
 export function captureTone(c: CameraNow): string {
-  return c.capture.pending ? "muted" : c.capture.status === "confirmed" ? "good" : "notice";
+  const s = c.capture.status;
+  // Blink can take minutes to deliver the picture; waiting is never shown as a failure.
+  return c.capture.pending || s === "awaiting_snapshot" ? "muted" : s === "confirmed" ? "good" : "notice";
 }
 
 /** "Taken 5 min ago" when Blink's thumbnail time is known, otherwise "Received 5 min ago". */

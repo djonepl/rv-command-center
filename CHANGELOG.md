@@ -4,6 +4,13 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.15.3] - 2026-12-15
+
+### Changed
+- **Camera Capture waits longer for Blink.** Real testing showed Blink takes the picture but Home Assistant can need several minutes to receive it. RV Command Center now watches for up to 360 s (setting "Snapshot: wait for the new image"), checks the camera's thumbnail time every 10 s and downloads the image every 15 s (both settings). Only a different image (by hash) confirms the capture.
+- After 30 s the tile says "Capture requested — waiting for Blink synchronization." If time runs out it says "Waiting for updated snapshot" instead of reporting a failure, and the regular 60 s image refresh keeps going; when the new image arrives later the capture is marked confirmed.
+- The capture request is still sent only once, and `homeassistant.update_entity` is never sent. Blink's own polling in Home Assistant is unchanged.
+
 ## [0.15.2] - 2026-12-15
 
 ### Fixed

@@ -32,7 +32,7 @@ class CameraSnapshot(Base):
     image_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     capture_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     capture_finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    # requesting, waiting, timed_out_checking (still pending), then confirmed, no_new_image or rejected
+    # requesting, waiting, timed_out_checking, syncing (still pending), then confirmed, awaiting_snapshot or rejected
     capture_result: Mapped[str | None] = mapped_column(String(24), nullable=True)
     capture_message: Mapped[str | None] = mapped_column(String(300), nullable=True)
     capture_detail: Mapped[str | None] = mapped_column(String(300), nullable=True)  # what the service request did

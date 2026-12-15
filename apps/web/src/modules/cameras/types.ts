@@ -1,4 +1,4 @@
-export type CaptureStatus = "requesting" | "waiting" | "timed_out_checking" | "confirmed" | "no_new_image" | "rejected" | null;
+export type CaptureStatus = "requesting" | "waiting" | "timed_out_checking" | "syncing" | "confirmed" | "awaiting_snapshot" | "no_new_image" | "rejected" | null;
 
 export interface CameraNow {
   key: string;
