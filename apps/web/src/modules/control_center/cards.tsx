@@ -17,6 +17,8 @@ import { InverterCard, SolarCard } from "../tbb_power/cards";
 import { CompassHealthCard, FloorplanCard, HoldingTanksCard, LightingCard, MotionCard, UtilitiesCard } from "../compass/cards";
 import { useModules } from "../../core/hooks";
 import { StarlinkCard } from "./StarlinkCard";
+import { ShoppingCard } from "../shopping/ShoppingCard";
+import { CamerasCard } from "../cameras/CamerasCard";
 
 export interface CardProps {
   units: Units;
@@ -560,4 +562,6 @@ export const CARDS: Record<string, (p: CardProps) => ReactNode> = {
   "compass.floorplan": FloorplanCard,
   "compass.utilities": UtilitiesCard,
   "compass.motion": MotionCard,
+  "shopping.card": ShoppingCard,
+  "cameras.summary": CamerasCard,
 };

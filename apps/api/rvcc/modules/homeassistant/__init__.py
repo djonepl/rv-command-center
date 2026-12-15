@@ -5,10 +5,12 @@ feeds the cache within about a second of a change, including physical wall switc
 connected the fast watch below is skipped; the full poll keeps running as a safety net, and both
 take over again whenever the WebSocket is down.
 
-Commands: call_service() is the only way anything is sent to Home Assistant. It only passes
-services listed in ALLOWED_SERVICES (lights, switches, and starting a Home Assistant script), and
-only after the calling module has validated the request against its own settings (the compass
-module for lights, the alerts module for admin-made alert actions). Everything else stays read-only.
+Commands: call_service() / call_service_response() are the only way anything is sent to Home
+Assistant. They only pass services listed in SERVICES (lights, switches, starting a Home Assistant
+script, shopping-list todo items, and asking a Blink camera for a snapshot), and only after the
+calling module has validated the request against its own settings (compass for lights, alerts for
+admin-made alert actions, shopping for its lists, cameras for its cameras). Everything else stays
+read-only. camera_image() reads a camera's image through Home Assistant's camera proxy.
 
 A second, fast job (every fast_poll_seconds, 5 s by default) reads only the entities that
 consumer modules watch (cache.watch), one GET /api/states/<id> each, so live screens such as
@@ -291,19 +293,65 @@ async def ws_job(ctx: JobContext) -> None:
 
 
 # ---- commands -----------------------------------------------------------------------------------
-# The only Home Assistant services RV Central may call. Consumer modules also check their own
-# equipment settings; this list is the last guard, so nothing else can be sent by mistake.
-ALLOWED_SERVICES: frozenset[tuple[str, str]] = frozenset({
-    ("light", "turn_on"), ("light", "turn_off"), ("switch", "turn_on"), ("switch", "turn_off"),
+# The only Home Assistant services RV Central may call, with the fields each may carry and the entity
+# domain its target must be in (None = the service takes no entity). Consumer modules also check their
+# own settings; this list is the last guard, so nothing else can be sent by mistake.
+SERVICES: dict[tuple[str, str], tuple[frozenset[str], str | None]] = {
+    ("light", "turn_on"): (frozenset({"entity_id", "brightness_pct", "effect"}), "light"),
+    ("light", "turn_off"): (frozenset({"entity_id"}), "light"),
+    ("switch", "turn_on"): (frozenset({"entity_id"}), "switch"),
+    ("switch", "turn_off"): (frozenset({"entity_id"}), "switch"),
     # Starting a script the household wrote in Home Assistant (alert actions). The script decides what happens.
-    ("script", "turn_on"),
-})
-ALLOWED_DATA = {"light": {"entity_id", "brightness_pct", "effect"}, "switch": {"entity_id"},
-                "script": {"entity_id", "variables"}}
+    ("script", "turn_on"): (frozenset({"entity_id", "variables"}), "script"),
+    # Shopping lists (Buy Me a Pie integration, through Home Assistant's todo entities).
+    ("todo", "get_items"): (frozenset({"entity_id", "status"}), "todo"),
+    ("todo", "add_item"): (frozenset({"entity_id", "item", "description"}), "todo"),
+    ("todo", "update_item"): (frozenset({"entity_id", "item", "rename", "status", "description"}), "todo"),
+    ("todo", "remove_item"): (frozenset({"entity_id", "item"}), "todo"),
+    ("buymeapie", "add_item"): (frozenset({"entity_id", "item", "group_id", "remember_category"}), "todo"),
+    ("buymeapie", "set_item_category"): (frozenset({"entity_id", "uid", "group_id", "remember_category"}), "todo"),
+    ("buymeapie", "search_products"): (frozenset({"query", "limit"}), None),
+    ("buymeapie", "get_categories"): (frozenset(), None),
+    # Security cameras (Blink): ask for a new snapshot. Never arming or disarming.
+    ("blink", "trigger_camera"): (frozenset({"entity_id"}), "camera"),
+}
+ALLOWED_SERVICES: frozenset[tuple[str, str]] = frozenset(SERVICES)
 
 
 class NotAllowed(Exception):
     pass
+
+
+def _check_service(domain: str, service: str, data: dict) -> None:
+    spec = SERVICES.get((domain, service))
+    if spec is None:
+        raise NotAllowed(f"{domain}.{service} is not a service RV Central may call.")
+    fields, target = spec
+    extra = set(data) - fields
+    if extra:
+        raise NotAllowed(f"Not allowed in a command: {', '.join(sorted(extra))}.")
+    if target is None:
+        return
+    ids = data.get("entity_id")
+    ids = [ids] if isinstance(ids, str) else list(ids or [])
+    if not ids or any(not isinstance(e, str) or not e.startswith(target + ".") for e in ids):
+        raise NotAllowed(f"{domain}.{service} needs {target} entities.")
+
+
+async def _client(session: AsyncSession, registry) -> HAClient:
+    if registry is not None and not registry.is_enabled(MODULE):
+        raise NotSetUp("the Home Assistant module is turned off")
+    full = {**(registry.settings_for(MODULE) if registry else {}),
+            **(await registry.full_settings(session, MODULE) if registry else {})}
+    return client_for(full)
+
+
+async def _apply_changed(session: AsyncSession, registry, states: list[dict]) -> None:
+    if states:
+        async with _write_lock:
+            changed = await cache.apply_states(session, states, full=False)
+            await session.commit()
+        await cache.notify(session, registry, changed)
 
 
 async def call_service(session: AsyncSession, registry, domain: str, service: str, data: dict) -> list[dict]:
@@ -313,27 +361,45 @@ async def call_service(session: AsyncSession, registry, domain: str, service: st
     callers must not treat that answer as proof the device switched. Raises NotAllowed, NotSetUp
     or AdapterError.
     """
-    if (domain, service) not in ALLOWED_SERVICES:
-        raise NotAllowed(f"{domain}.{service} is not a service RV Central may call.")
-    extra = set(data) - ALLOWED_DATA.get(domain, {"entity_id"})
-    if extra:
-        raise NotAllowed(f"Not allowed in a command: {', '.join(sorted(extra))}.")
-    ids = data.get("entity_id")
-    ids = [ids] if isinstance(ids, str) else list(ids or [])
-    if not ids or any(not isinstance(e, str) or not e.startswith(domain + ".") for e in ids):
-        raise NotAllowed(f"{domain}.{service} needs {domain} entities.")
-    if registry is not None and not registry.is_enabled(MODULE):
-        raise NotSetUp("the Home Assistant module is turned off")
-    full = {**(registry.settings_for(MODULE) if registry else {}),
-            **(await registry.full_settings(session, MODULE) if registry else {})}
-    async with client_for(full) as client:
+    _check_service(domain, service, data)
+    async with await _client(session, registry) as client:
         states = await client.call_service(domain, service, data)
-    if states:
-        async with _write_lock:
-            changed = await cache.apply_states(session, states, full=False)
-            await session.commit()
-        await cache.notify(session, registry, changed)
+    await _apply_changed(session, registry, states)
     return states
+
+
+async def call_service_response(session: AsyncSession, registry, domain: str, service: str, data: dict) -> dict:
+    """Like call_service(), for allow-listed services that answer with data (?return_response).
+
+    Returns Home Assistant's service_response ({} when it sent none: that alone is not a failure).
+    """
+    _check_service(domain, service, data)
+    async with await _client(session, registry) as client:
+        states, response = await client.call_service_response(domain, service, data)
+    await _apply_changed(session, registry, states)
+    return response
+
+
+async def read_state(session: AsyncSession, registry, entity_id: str) -> dict | None:
+    """A fresh GET /api/states/<entity_id> (not the cache), also put into the cache. None if HA has no such entity."""
+    async with await _client(session, registry) as client:
+        state = await client.state(entity_id, missing_ok=True)
+    if state:
+        async with _write_lock:
+            await cache.apply_states(session, [state], full=False)
+            await session.commit()
+    return state
+
+
+async def camera_image(session: AsyncSession, registry, entity_id: str) -> tuple[str, bytes]:
+    """The camera's current image from Home Assistant's camera proxy: (content type, bytes).
+
+    Home Assistant serves the image its integration last received; this does not wake the camera.
+    """
+    if not entity_id.startswith("camera.") or "/" in entity_id or "?" in entity_id:
+        raise NotAllowed(f"{entity_id} is not a camera.")
+    async with await _client(session, registry) as client:
+        return await client.image(f"/api/camera_proxy/{entity_id}")
 
 
 async def test_connection(settings: dict) -> TestResult:
@@ -488,9 +554,9 @@ async def alert_conditions(session: AsyncSession, registry) -> list[AlertConditi
 
 
 manifest = ModuleManifest(
-    id=MODULE, name="Home Assistant", version="0.11.0",
+    id=MODULE, name="Home Assistant", version="0.12.0",
     description="Reads sensors from Home Assistant (Argus) for other modules, with live updates over WebSocket. "
-                "Sends only allow-listed light, switch and script commands that another module has validated.",
+                "Sends only allow-listed light, switch, script, shopping-list and camera-snapshot calls that another module has validated.",
     settings_model=HASettings, router=router, test_connection=test_connection,
     alert_conditions=alert_conditions,
     jobs=[JobSpec(name="poll", interval_seconds=30, run=poll_job, interval_setting="poll_seconds"),

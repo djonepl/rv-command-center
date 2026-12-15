@@ -4,6 +4,8 @@ import { ControlCenterHome } from "./control_center/ControlCenterHome";
 import { LightingPage } from "./compass/LightingPage";
 import { TanksPage } from "./compass/TanksPage";
 import { CompassPage } from "./compass/CompassPage";
+import { CamerasPage } from "./cameras/CamerasPage";
+import { ShoppingPage } from "./shopping/ShoppingPage";
 import { MaintenancePage } from "./maintenance/MaintenancePage";
 import { PropanePage } from "./propane/PropanePage";
 import { StaysPage } from "./reservations/StaysPage";
@@ -25,5 +27,7 @@ export const modulePages: Record<string, { path: string; element: ReactNode }[]>
   propane: [{ path: "/propane", element: <PropanePage /> }],
   // /solar is the 0.9.0 address, kept for bookmarks and wall tablets.
   compass: [{ path: "/lighting", element: <LightingPage /> }, { path: "/tanks", element: <TanksPage /> }, { path: "/compass", element: <CompassPage /> }],
+  shopping: [{ path: "/shopping", element: <ShoppingPage /> }],
+  cameras: [{ path: "/cameras", element: <CamerasPage /> }],
   tbb_power: [{ path: "/tbb-power", element: <TbbPowerPage /> }, { path: "/solar", element: <TbbPowerPage /> }],
 };

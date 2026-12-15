@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { errorMessage, put } from "../../core/api";
+import { useModules } from "../../core/hooks";
+import { CameraIcon, CameraPopover } from "../cameras/CameraMap";
+import { useCameras } from "../cameras/data";
 import { Bulb, Dimmer } from "./LightControl";
 import { isLight, shownState, useCommand } from "./data";
 import type { CompassNow, DeviceNow } from "./types";
@@ -92,6 +95,10 @@ export function Floorplan({ data, admin = false, compact = false, onError }: {
   const [placing, setPlacing] = useState<string | null>(null);
   const [drag, setDrag] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // Cameras placed on the same plan (Security & Cameras module): tap for the snapshot and status.
+  const camerasOn = !!useModules().data?.find((m) => m.id === "cameras")?.enabled;
+  const cams = useCameras(camerasOn);
+  const [camOpen, setCamOpen] = useState<string | null>(null);
   if (!plan) {
     return <p className="muted small">No floorplan yet. {admin ? "Upload one under Modules › Compass Connect › Floorplan." : "An admin can upload one."}</p>;
   }
@@ -145,6 +152,15 @@ export function Floorplan({ data, admin = false, compact = false, onError }: {
             </div>
           );
         })}
+        {!edit && (cams.data?.cameras ?? []).filter((c) => c.floorplan).map((c) => (
+          <div key={`cam-${c.key}`} className="fp-item" style={{ left: `${c.floorplan!.x}%`, top: `${c.floorplan!.y}%` }}>
+            <CameraIcon c={c} onClick={() => { setOpen(null); setCamOpen(c.key); }} />
+          </div>
+        ))}
+        {(() => {
+          const c = camOpen && !edit ? cams.data?.cameras.find((x) => x.key === camOpen) : undefined;
+          return c?.floorplan ? <CameraPopover c={c} pos={c.floorplan} onClose={() => setCamOpen(null)} /> : null;
+        })()}
         {openDev && !edit && openDev.floorplan && <LightPopover d={openDev} pos={openDev.floorplan} onClose={() => setOpen(null)} onError={onError} />}
       </div>
       {admin && !compact && (
