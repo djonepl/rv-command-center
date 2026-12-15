@@ -7,6 +7,7 @@ import { useControlCenterLiveSync, useStays } from "../control_center/data";
 import { countdown, dateShort, timeIn } from "../control_center/format";
 import type { Stay } from "../control_center/types";
 import { PlaceSearch } from "../trips/PlaceSearch";
+import { PageHeader } from "../../core/PageHeader";
 
 type Draft = Omit<Stay, "id" | "cancelled_at" | "nights" | "phase" | "check_in_at" | "check_out_at" | "nights_remaining" |
   "seconds_to_check_out" | "seconds_to_check_in" | "days_until_arrival"> & { id?: string };
@@ -48,12 +49,11 @@ export function StaysPage() {
 
   return (
     <section>
-      <div className="row">
-        <h1 className="grow">Stays</h1>
-        <label className="check"><input type="checkbox" checked={showPast} onChange={(e) => setShowPast(e.target.checked)} /> Show past</label>
+      <PageHeader title="Stays">
+        <label className="check"><input type="checkbox" role="switch" checked={showPast} onChange={(e) => setShowPast(e.target.checked)} /> Show past</label>
         {canEdit && list.length === 0 && atLeast(me.role, "admin") && <button onClick={() => run(() => post("/api/reservations/demo"))}>Add demo stays</button>}
         {canEdit && <button className="primary" onClick={() => setEditing(blank())}>Add stay</button>}
-      </div>
+      </PageHeader>
       {error && <p className="error">{error}</p>}
       {stays.isLoading && <p className="muted">Loading…</p>}
       {!stays.isLoading && list.length === 0 && <p className="muted">No upcoming stays.</p>}

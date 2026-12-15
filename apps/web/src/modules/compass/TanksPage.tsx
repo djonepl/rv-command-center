@@ -1,4 +1,7 @@
 import { useState } from "react";
+import { useMe } from "../../core/hooks";
+import { atLeast } from "../../core/types";
+import { PageHeader, SettingsButton } from "../../core/PageHeader";
 import { errorMessage } from "../../core/api";
 import { StepChart } from "./StepChart";
 import { UtilityTile } from "./Utilities";
@@ -15,16 +18,19 @@ const RANGES = ["24h", "7d", "30d"] as const;
 /** Holding tanks: the five gauges, details, stepped history, and the water pump and tank heater. */
 export function TanksPage() {
   const q = useCompass();
+  const me = useMe().data;
   const now = useNow(10_000);
   const [range, setRange] = useState<(typeof RANGES)[number]>("24h");
   const [msg, setMsg] = useState<string | null>(null);
   const h = useCompassHistory(range).data;
-  if (!q.data) return <section><h1>Holding tanks</h1><p className="muted">{q.isError ? errorMessage(q.error) : "Loading…"}</p></section>;
+  if (!q.data) return <section><PageHeader title="Holding tanks" /><p className="muted">{q.isError ? errorMessage(q.error) : "Loading…"}</p></section>;
   const tanks = q.data.devices.filter(isTank);
   const water = q.data.devices.filter((d) => d.submodule === "water");
   return (
     <section className="cp-page">
-      <h1>Holding tanks</h1>
+      <PageHeader title="Holding tanks">
+        {me && atLeast(me.role, "admin") && <SettingsButton to="/settings/modules#compass" />}
+      </PageHeader>
       {tanks.length === 0 ? <p className="muted">No tanks are enabled.</p> : (
         <div className="tile"><TankRow tanks={tanks} size={1.35} now={now} /></div>
       )}

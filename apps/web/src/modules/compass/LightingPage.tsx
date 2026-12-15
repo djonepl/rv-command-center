@@ -7,6 +7,7 @@ import { SceneBar } from "./Scenes";
 import { HealthPanel } from "./Health";
 import { LightTile } from "./LightControl";
 import { byRoom, isLight, shownState, useCompass, useGroupCommand } from "./data";
+import { PageHeader, SettingsButton } from "../../core/PageHeader";
 
 /** All lights by room, with brightness sliders, room on/off and All off. */
 export function LightingPage() {
@@ -14,15 +15,15 @@ export function LightingPage() {
   const me = useMe().data;
   const [msg, setMsg] = useState<string | null>(null);
   const group = useGroupCommand(setMsg);
-  if (!q.data) return <section><h1>Lighting</h1><p className="muted">{q.isError ? errorMessage(q.error) : "Loading…"}</p></section>;
+  if (!q.data) return <section><PageHeader title="Lighting" /><p className="muted">{q.isError ? errorMessage(q.error) : "Loading…"}</p></section>;
   const lights = q.data.devices.filter(isLight);
   const anyOn = lights.some((d) => shownState(d).on);
   return (
     <section className="cp-page">
-      <div className="row">
-        <h1 className="grow">Lighting</h1>
+      <PageHeader title="Lighting">
+        {me && atLeast(me.role, "admin") && <SettingsButton to="/settings/modules#compass" />}
         <button type="button" className="primary" disabled={!anyOn || group.isPending} onClick={() => { setMsg(null); group.mutate({ action: "off" }); }}>All lights off</button>
-      </div>
+      </PageHeader>
       <SceneBar scenes={q.data.scenes} onMessage={setMsg} />
       {msg && <p className="small notice">{msg}</p>}
       {(q.data.floorplan || (me && atLeast(me.role, "admin"))) && (

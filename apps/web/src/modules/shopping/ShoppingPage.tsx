@@ -7,6 +7,7 @@ import {
   useProductSearch, useShoppingActions, useShoppingList, useShoppingLists, type SyncState,
 } from "./data";
 import type { Category, Product, ShopItem, ShopList } from "./types";
+import { PageHeader } from "../../core/PageHeader";
 
 const SYNC_LABEL: Record<SyncState, string> = { live: "Synced", syncing: "Syncing…", stale: "Stale", offline: "Offline", loading: "Loading…" };
 const SYNC_CLASS: Record<SyncState, string> = { live: "ds-live", syncing: "", stale: "ds-stale", offline: "ds-offline", loading: "" };
@@ -198,11 +199,10 @@ export function ShoppingPage() {
 
   return (
     <section className="sh-page">
-      <div className="row sh-head">
-        <h1 className="grow">Shopping</h1>
+      <PageHeader title="Shopping" className="sh-head">
         <SyncBadge list={list} busy={actions.busy || q.isFetching} />
         <button type="button" onClick={() => { setMsg(null); actions.refresh.mutate(); }} disabled={!listId || actions.refresh.isPending}>Refresh</button>
-      </div>
+      </PageHeader>
       {info.isLoading ? <p className="muted">Loading…</p> : (info.data?.lists.length ?? 0) === 0 ? (
         <div className="tile"><p>No shopping lists found.</p><p className="muted small">Lists come from Home Assistant's Buy Me a Pie integration (todo entities with a source_list_id). Check that Home Assistant is connected, or add a list under Modules › Shopping lists.</p></div>
       ) : (

@@ -4,6 +4,16 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.15.1] - 2026-12-15
+
+### Fixed
+- **Side menu**: the menu is now exactly one screen tall and its page list scrolls inside it, so Audit, Account and Sign out can always be reached. Modules, Users, Audit and Account are grouped under a **Settings** heading, and your name and Sign out stay pinned at the bottom.
+- **Phones**: the bottom bar shows the first four pages plus **More**, which opens a sheet with every other page (including Propane, Solar, Lighting, Tanks, Cameras and Settings) and Sign out. Before, pages past the fifth could not be reached on a phone.
+- **Page headers**: every page uses the same header, with the title on the left and its buttons on the right, evenly spaced. Users' **Add person** now sits on the right. Propane and Solar & inverter have a real **Settings** button instead of a plain link, and Lighting, Tanks, Compass and Cameras gained the same button for admins. On phones the buttons wrap under the title.
+- **On/off switches** (Water & Utilities, Module manager, Stays "Show past") are drawn as sliding toggles instead of plain checkboxes.
+- **Camera popup on the floorplan**: name with the picture's age and battery status, a larger snapshot, any capture message, and **Capture** and **Open in Cameras** buttons side by side. On phones it opens as a sheet above the bottom bar instead of squeezing onto the floorplan.
+- Account page: the two cards line up again.
+
 ## [0.15.0] - 2026-12-15
 
 ### Added

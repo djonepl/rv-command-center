@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { errorMessage, post } from "../../core/api";
 import { useMe } from "../../core/hooks";
@@ -10,6 +10,7 @@ import { DailyBars, LineChart, type Series } from "./Charts";
 import { PropaneCard } from "./PropaneCard";
 import { LEVEL_LABEL, lb, pct, usePropane, usePropaneDiagnostics, usePropaneHistory } from "./data";
 import type { Range, SeriesPoint } from "./types";
+import { PageHeader, SettingsButton } from "../../core/PageHeader";
 
 const RANGES: Range[] = ["24h", "7d", "30d", "90d"];
 const COLORS = ["var(--series-1)", "var(--series-2)", "var(--series-3)", "var(--series-4)"];
@@ -62,10 +63,9 @@ export function PropanePage() {
   const est = now.data?.estimate;
   return (
     <section className="pt-page">
-      <div className="row">
-        <h1 className="grow">Propane</h1>
-        {atLeast(me.role, "admin") && <Link to="/settings/modules#propane">Settings</Link>}
-      </div>
+      <PageHeader title="Propane">
+        {atLeast(me.role, "admin") && <SettingsButton to="/settings/modules#propane" />}
+      </PageHeader>
       <div className="pt-top">
         <PropaneCard units={units} />
         <div className="tile">

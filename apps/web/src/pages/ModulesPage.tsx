@@ -10,6 +10,7 @@ import { PropaneSettings } from "../modules/propane/PropaneSettings";
 import { ShoppingListsSettings } from "../modules/shopping/ShoppingSettings";
 import { TbbSettings } from "../modules/tbb_power/TbbSettings";
 import { NearbySettings } from "../modules/unifi/NearbySettings";
+import { PageHeader } from "../core/PageHeader";
 
 /** Modules whose settings need more than the generic form. */
 const CUSTOM_SETTINGS: Record<string, (m: ModuleInfo) => ReactNode> = {
@@ -54,7 +55,7 @@ export function ModulesPage() {
 
   return (
     <section>
-      <h1>Module manager</h1>
+      <PageHeader title="Module manager" />
       <p className="muted">Turning a module off hides it and stops its background work. Its data and settings are kept and come back when you turn it on again.</p>
       {error && <p className="error">{error}</p>}
       {confirm && (

@@ -6,6 +6,7 @@ import { useNow } from "../tbb_power/cards";
 import { CameraMap } from "./CameraMap";
 import { CameraTile, SyncHeader, Viewer } from "./CameraTile";
 import { useCameras, useCapture } from "./data";
+import { PageHeader, SettingsButton } from "../../core/PageHeader";
 
 export function CamerasPage() {
   useControlCenterLiveSync();
@@ -28,15 +29,15 @@ export function CamerasPage() {
 
   return (
     <section className="cam-page">
-      <div className="row">
-        <h1 className="grow">Security &amp; Cameras</h1>
+      <PageHeader title="Security & Cameras">
+        {atLeast(me.role, "admin") && <SettingsButton to="/settings/modules#cameras" />}
         {data?.settings.capture_enabled && (
           <button type="button" disabled={!anyCapturable || data.capture_all_running || cap.all.isPending} onClick={() => cap.all.mutate()}
             title="Asks each camera for a new picture, one after another. Uses some battery.">
             {data.capture_all_running ? "Capturing all…" : "Capture all"}
           </button>
         )}
-      </div>
+      </PageHeader>
       {!data ? <p className="muted">{q.isError ? "Cameras unavailable." : "Loading…"}</p> : (
         <>
           {haDown && <p className="notice small">Home Assistant is not connected ({data.ha.state.replace(/_/g, " ")}). Showing the last images and states received.</p>}
