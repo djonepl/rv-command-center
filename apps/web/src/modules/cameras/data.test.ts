@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { armedLabel, batteryLabel, captureLabel, connectivityLabel, imageAge, tempLabel, wifiLabel } from "./data";
+import { armedLabel, batteryLabel, captureLabel, captureTone, connectivityLabel, imageAge, tempLabel, wifiLabel } from "./data";
 import type { CameraNow } from "./types";
 
 const cam = (over: Partial<CameraNow>): CameraNow => ({
@@ -37,6 +37,9 @@ describe("camera labels", () => {
     expect(at("confirmed")).toBe("Capture confirmed.");
     expect(at("no_new_image")).toBe("No new image received within the verification period.");
     expect(at("rejected")).toBe("Capture request rejected.");
+    expect(at("syncing", true)).toBe("Capture requested — waiting for Blink synchronization.");
+    expect(at("awaiting_snapshot")).toBe("Waiting for updated snapshot");
+    expect(captureTone(cam({ capture: { ...cam({}).capture, status: "awaiting_snapshot" } }))).toBe("muted");
   });
   it("says Received when only the arrival time is known", () => {
     const ago = () => "5 min ago";

@@ -108,7 +108,7 @@ def blink(monkeypatch):
 async def setup(admin, app, **settings):
     await connect(admin)
     await poll(app)
-    base = {"capture_poll_seconds": 2, "capture_timeout_seconds": 15}
+    base = {"capture_metadata_poll_seconds": 2, "capture_image_poll_seconds": 3, "capture_timeout_seconds": 10}
     r = await admin.put("/api/modules/cameras/settings", json=base | settings)
     assert r.status_code == 200, r.text
 
@@ -221,13 +221,49 @@ async def test_capture_without_new_image_says_so(admin, app, blink):
     assert front["capture"]["pending"] is True and front["image"]["available"]  # old image still shown
     assert front["capture"]["can_capture"] is False
     assert (await admin.post("/api/cameras/front/capture")).status_code == 409  # no duplicate request
-    assert await asyncio.wait_for(cameras._capturing["camera.outside_front"], 30) == "no_new_image"
+    assert await asyncio.wait_for(cameras._capturing["camera.outside_front"], 30) == "awaiting_snapshot"
     front = by_key((await admin.get("/api/cameras/current")).json())["front"]
-    assert front["capture"]["status"] == "no_new_image" and front["capture"]["pending"] is False
-    assert front["capture"]["message"] == "No new image received within the verification period."
+    assert front["capture"]["status"] == "awaiting_snapshot" and front["capture"]["pending"] is False
+    assert front["capture"]["message"] == "Waiting for updated snapshot"  # not a camera failure
     assert blink.calls == [("blink", "trigger_camera", {"entity_id": "camera.outside_front"})]  # sent once only
     r = await admin.post("/api/cameras/front/capture")
     assert r.status_code == 429 and r.json()["detail"]["retry_after"] > 0
+    # Lukas, 2026-12-15: Blink can take minutes. The regular refresh finds the image and confirms it.
+    blink.images["camera.outside_front"] = jpeg(1280, 720, b"late")
+    async with db.session() as s:
+        assert await cameras.check_all(s, app.state.registry, force=True) == 1
+    front = by_key((await admin.get("/api/cameras/current")).json())["front"]
+    assert front["capture"]["status"] == "confirmed" and front["capture"]["confirmed_at"]
+    assert "after the verification period" in front["capture"]["detail"]
+    assert len(blink.calls) == 1
+
+
+async def test_new_thumbnail_time_alone_does_not_confirm(admin, app, blink):
+    """Only a different image (by hash) confirms a capture; a new time with the old picture keeps waiting."""
+    await setup(admin, app)
+    async with db.session() as s:
+        await cameras.check_all(s, app.state.registry)
+    blink.on_trigger = lambda eid: blink.set_attr(eid, thumbnail=thumb(TS1 + 500))
+    assert (await admin.post("/api/cameras/front/capture")).status_code == 202
+    assert await asyncio.wait_for(cameras._capturing["camera.outside_front"], 30) == "awaiting_snapshot"
+    assert "camera.outside_front" in blink.image_requests
+    assert len(blink.calls) == 1
+
+
+async def test_sync_notice_after_a_while(admin, app, blink):
+    await setup(admin, app, capture_sync_notice_seconds=5)
+    async with db.session() as s:
+        await cameras.check_all(s, app.state.registry)
+    assert (await admin.post("/api/cameras/front/capture")).status_code == 202
+    await asyncio.sleep(1)
+    front = by_key((await admin.get("/api/cameras/current")).json())["front"]
+    assert front["capture"]["status"] == "waiting"
+    await asyncio.sleep(5)
+    front = by_key((await admin.get("/api/cameras/current")).json())["front"]
+    assert front["capture"]["status"] == "syncing" and front["capture"]["pending"] is True
+    assert front["capture"]["message"] == "Capture requested — waiting for Blink synchronization."
+    await asyncio.wait_for(cameras._capturing["camera.outside_front"], 30)
+    assert len(blink.calls) == 1
 
 
 async def test_capture_confirmed_by_new_thumbnail(admin, app, blink):
@@ -331,6 +367,7 @@ async def test_capture_all_is_sequential(admin, app, blink):
         order.append(eid)
         assert list(cameras._capturing) == [eid]  # the previous camera's check has finished
         blink.set_attr(eid, thumbnail=thumb(TS1 + 99))
+        blink.images[eid] = jpeg(640, 360, eid.encode())
 
     blink.on_trigger = snapped
     r = await admin.post("/api/cameras/capture-all")

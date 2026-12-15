@@ -53,7 +53,7 @@ export function CamerasPage() {
           )}
           <p className="muted small">
             Images are the last ones Blink sent; Home Assistant's cached state is checked every {data.settings.check_seconds} s without waking the cameras.
-            Capture asks a camera for a new picture (uses battery) and waits up to {data.settings.capture_timeout_seconds} s for it. No live video or recordings.
+            Capture asks a camera for a new picture (uses battery) and watches up to {data.settings.capture_timeout_seconds} s for it; Blink can take minutes, so the regular refresh keeps looking after that. No live video or recordings.
           </p>
           {(data.floorplan || atLeast(me.role, "admin")) && (
             <div className="tile">

@@ -77,16 +77,21 @@ captures, no streaming, no recordings or clip downloads.
 If the image changed but the thumbnail time did not, the screen says **Received** with the time the
 new image arrived instead of claiming a capture time.
 
-**Capture (request and verify, 0.15.2).** RV Central notes the thumbnail time and image hash and
+**Capture (request and verify, 0.15.3).** RV Central notes the thumbnail time and image hash and
 answers at once. A background task sends `blink.trigger_camera` once, with its own timeout
-(`capture_request_timeout_seconds`, 120 s), and meanwhile reads the entity and the image straight from
-Home Assistant every `capture_poll_seconds` (5 s) for up to `capture_timeout_seconds` (120 s). A new
-thumbnail time or different image bytes confirm the capture, even if the request timed out (on
-2026-12-15 Home Assistant took longer than 5 s to answer while the camera did take the picture).
+(`capture_request_timeout_seconds`, 120 s). Meanwhile it reads the camera's state from Home Assistant
+every `capture_metadata_poll_seconds` (10 s) and downloads the image every `capture_image_poll_seconds`
+(15 s), or at once when the thumbnail time changes, for up to `capture_timeout_seconds` (360 s). Only a
+different image (SHA-256) confirms the capture, even if the request timed out; a new thumbnail time
+with the old picture keeps it waiting. Real testing on 2026-12-15 showed Home Assistant can take
+several minutes to receive the new thumbnail from Blink, and HA has no Blink polling setting in its UI.
 States: Requesting capture… → Waiting for new image… (request accepted) or Request timed out —
-checking for new image… → Capture confirmed. / No new image received within the verification period.
-/ Capture request rejected (Home Assistant refused it). The request is never re-sent. One request per
-camera at a time, at most one per `capture_min_interval_seconds` (60 s). **Capture all** asks one
+checking for new image… → after `capture_sync_notice_seconds` (30 s) Capture requested — waiting for
+Blink synchronization. → Capture confirmed. / Waiting for updated snapshot (time ran out; not a
+failure) / Capture request rejected. (Home Assistant refused it). After the window the regular 60 s
+refresh keeps reading the image, and if it changes the capture is marked confirmed then. Neither
+`blink.trigger_camera` nor `homeassistant.update_entity` is ever sent again automatically. One request
+per camera at a time, at most one per `capture_min_interval_seconds` (60 s). **Capture all** asks one
 camera after another. Members and up may capture by default (`capture_role`); `view_role` decides who
 sees the cameras. Every step is logged under `rvcc.cameras` (no tokens).
 
