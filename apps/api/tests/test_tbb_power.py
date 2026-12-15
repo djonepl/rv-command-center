@@ -268,7 +268,8 @@ async def test_without_communication_entity_falls_back_to_report_time(admin, app
     _, d, m = await device(admin)
     assert d["communication"]["source"] == "report_time"
     assert d["status"] == "stale" and m["output_power"]["status"] == "stale"  # reports are an hour old
-    bump(argus, f"{SF}_output_power", 415, seconds=0)
+    # A fresh report on the real clock (NOW is fixed at import, so it can be minutes old on a slow run).
+    set_state(argus, f"{SF}_output_power", 415, last_updated=ago(0), last_reported=ago(0))
     await watch(app)
     _, d, m = await device(admin)
     assert d["status"] == "online" and m["output_power"]["status"] == "ok" and m["pv_voltage"]["status"] == "stale"
