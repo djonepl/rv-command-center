@@ -6,9 +6,9 @@ connected the fast watch below is skipped; the full poll keeps running as a safe
 take over again whenever the WebSocket is down.
 
 Commands: call_service() is the only way anything is sent to Home Assistant. It only passes
-services listed in ALLOWED_SERVICES (lights, switches), and only after the calling module has
-validated the request against its own equipment settings (see the compass module). Everything
-else stays read-only.
+services listed in ALLOWED_SERVICES (lights, switches, and starting a Home Assistant script), and
+only after the calling module has validated the request against its own settings (the compass
+module for lights, the alerts module for admin-made alert actions). Everything else stays read-only.
 
 A second, fast job (every fast_poll_seconds, 5 s by default) reads only the entities that
 consumer modules watch (cache.watch), one GET /api/states/<id> each, so live screens such as
@@ -295,8 +295,11 @@ async def ws_job(ctx: JobContext) -> None:
 # equipment settings; this list is the last guard, so nothing else can be sent by mistake.
 ALLOWED_SERVICES: frozenset[tuple[str, str]] = frozenset({
     ("light", "turn_on"), ("light", "turn_off"), ("switch", "turn_on"), ("switch", "turn_off"),
+    # Starting a script the household wrote in Home Assistant (alert actions). The script decides what happens.
+    ("script", "turn_on"),
 })
-ALLOWED_DATA = {"entity_id", "brightness_pct", "effect"}
+ALLOWED_DATA = {"light": {"entity_id", "brightness_pct", "effect"}, "switch": {"entity_id"},
+                "script": {"entity_id", "variables"}}
 
 
 class NotAllowed(Exception):
@@ -312,7 +315,7 @@ async def call_service(session: AsyncSession, registry, domain: str, service: st
     """
     if (domain, service) not in ALLOWED_SERVICES:
         raise NotAllowed(f"{domain}.{service} is not a service RV Central may call.")
-    extra = set(data) - ALLOWED_DATA
+    extra = set(data) - ALLOWED_DATA.get(domain, {"entity_id"})
     if extra:
         raise NotAllowed(f"Not allowed in a command: {', '.join(sorted(extra))}.")
     ids = data.get("entity_id")
@@ -487,7 +490,7 @@ async def alert_conditions(session: AsyncSession, registry) -> list[AlertConditi
 manifest = ModuleManifest(
     id=MODULE, name="Home Assistant", version="0.11.0",
     description="Reads sensors from Home Assistant (Argus) for other modules, with live updates over WebSocket. "
-                "Sends only allow-listed light and switch commands that another module has validated.",
+                "Sends only allow-listed light, switch and script commands that another module has validated.",
     settings_model=HASettings, router=router, test_connection=test_connection,
     alert_conditions=alert_conditions,
     jobs=[JobSpec(name="poll", interval_seconds=30, run=poll_job, interval_setting="poll_seconds"),

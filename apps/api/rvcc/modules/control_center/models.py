@@ -60,13 +60,15 @@ class ReadingHistory(Base):
 
 
 class Layout(Base):
-    """Per-user dashboard card order and hidden cards."""
+    """Per-user dashboard card order, hidden cards and full-width cards."""
 
     __tablename__ = "cc_layouts"
 
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("core_users.id", ondelete="CASCADE"), primary_key=True)
     order: Mapped[list[str]] = mapped_column(JsonType, default=list)
     hidden: Mapped[list[str]] = mapped_column(JsonType, default=list)
+    # Cards that span the full width of the dashboard. None = the defaults (see the web app).
+    wide: Mapped[list[str] | None] = mapped_column(JsonType, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
 

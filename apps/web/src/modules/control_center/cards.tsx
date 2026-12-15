@@ -5,17 +5,18 @@ import { errorMessage, post } from "../../core/api";
 import { useMe } from "../../core/hooks";
 import { atLeast } from "../../core/types";
 import { DataBadge, worstStatus } from "./DataBadge";
-import { clockIn, compass, countdown, dateShort, elevation, speed, temp, timeIn, wallClock, watts, type Units } from "./format";
+import { ago, clockIn, compass, countdown, dateShort, elevation, speed, temp, timeIn, wallClock, watts, type Units } from "./format";
 import {
-  useAlerts, useChecklistStatus, useLocationNow, useNetwork, usePower, useSensors, useStarlink, useStayStatus, useUnifi, useWeather,
+  useAlerts, useChecklistStatus, useLocationNow, useNetwork, usePower, useSensors, useStayStatus, useUnifi, useWeather,
 } from "./data";
-import type { DataStatus, EquipmentWithReading } from "./types";
+import type { DataStatus, EquipmentWithReading, Presence, WeatherNow } from "./types";
 import { TripMapCard } from "../trips/TripMapCard";
 import { MaintenanceCard } from "../maintenance/MaintenanceCard";
 import { PropaneCard } from "../propane/PropaneCard";
 import { InverterCard, SolarCard } from "../tbb_power/cards";
 import { CompassHealthCard, FloorplanCard, HoldingTanksCard, LightingCard, MotionCard, UtilitiesCard } from "../compass/cards";
 import { useModules } from "../../core/hooks";
+import { StarlinkCard } from "./StarlinkCard";
 
 export interface CardProps {
   units: Units;
@@ -207,22 +208,30 @@ export function LocationCard({ units, kiosk }: CardProps) {
             {d.elevation_m !== undefined && d.elevation_m !== null && (
               <div><span className="muted small">Elevation</span><strong>{elevation(d.elevation_m, units)}</strong></div>
             )}
-            {d.sunset && (
-              <div><span className="muted small">Sunrise · sunset</span><strong className="cc-sun">{wallClock(d.sunrise)} · {wallClock(d.sunset)}</strong></div>
-            )}
           </div>
-          <div className="cc-foot">
-            <span className="muted tiny">
-              {d.latitude?.toFixed(4)}, {d.longitude?.toFixed(4)}
-              {d.accuracy_m ? ` ±${Math.round(d.accuracy_m)} m` : ""}
-              {d.source && SOURCE_LABEL[d.source] ? ` · ${SOURCE_LABEL[d.source]}` : ""}
-            </span>
-            {d.maps_url && <a className="small" href={d.maps_url} target="_blank" rel="noopener noreferrer">{mapName(d.maps_url)} ↗</a>}
-          </div>
+          {(d.sunrise || d.sunset) && (
+            <div className="cc-sunrow">
+              <div><SunIcon up /><span className="muted small">Sunrise</span><strong>{wallClock(d.sunrise)}</strong></div>
+              <div><SunIcon /><span className="muted small">Sunset</span><strong>{wallClock(d.sunset)}</strong></div>
+            </div>
+          )}
+          {d.maps_url && !kiosk && (
+            <a className="small cc-maplink" href={d.maps_url} target="_blank" rel="noopener noreferrer"
+              title={d.source && SOURCE_LABEL[d.source] ? `Position ${SOURCE_LABEL[d.source]}` : undefined}>Open in {mapName(d.maps_url)} ↗</a>
+          )}
         </>
       )}
       {!kiosk && me && atLeast(me.role, "adult") && <PhoneLocationButton />}
     </Card>
+  );
+}
+
+function SunIcon({ up = false }: { up?: boolean }) {
+  return (
+    <svg className="cc-sunicon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+      <path d="M4 18h16M7 18a5 5 0 0 1 10 0M12 6v3M5.6 10.6l1.6 1.6M18.4 10.6l-1.6 1.6" />
+      <path d={up ? "M9.5 4.5 12 2l2.5 2.5" : "M9.5 3.5 12 6l2.5-2.5"} />
+    </svg>
   );
 }
 
@@ -265,10 +274,12 @@ export function WeatherCard({ units }: CardProps) {
   const d = q.data;
   const ok = d && (d.status === "live" || d.status === "demo" || d.status === "stale");
   const dir = compass(d?.wind_direction);
+  const alerts = d?.alerts ?? [];
   return (
     <Card title={d?.place ? `Weather · ${d.place}` : "Weather"} status={d?.status} observedAt={d?.observed_at}>
       {!ok ? <Empty>No weather data.</Empty> : (
         <>
+          <WeatherBanner alerts={alerts} checked={d.alerts_ok !== false} />
           <div className="row">
             <span className="cc-big">{temp(d.temperature_c, units)}</span>
             <span className="grow">
@@ -282,13 +293,6 @@ export function WeatherCard({ units }: CardProps) {
               </span>
             </span>
           </div>
-          {(d.alerts ?? []).map((a) => (
-            <div key={a.id} className={`cc-alert sev-${a.severity}`}>
-              <strong>{a.event}</strong><br /><span className="small">{a.headline}</span>
-              {a.instruction && <><br /><span className="small muted">{a.instruction}</span></>}
-            </div>
-          ))}
-          {d.alerts_ok === false && <p className="muted tiny">weather.gov alerts could not be checked just now; showing the last known.</p>}
           <div className="cc-forecast">
             {(d.forecast ?? []).map((f) => (
               <div key={f.date}>
@@ -300,13 +304,29 @@ export function WeatherCard({ units }: CardProps) {
               </div>
             ))}
           </div>
-          <p className="muted tiny">
-            {d.source === "open_meteo" ? "Weather by Open-Meteo.com. Alerts from weather.gov. " : ""}
-            Supplemental only. Never rely on it as your sole weather warning.
-          </p>
         </>
       )}
     </Card>
+  );
+}
+
+/** Weather warnings first, at the top of the card; "No weather alerts" when there are none. */
+function WeatherBanner({ alerts, checked }: { alerts: NonNullable<WeatherNow["alerts"]>; checked: boolean }) {
+  if (alerts.length === 0)
+    return checked
+      ? <div className="wx-banner wx-clear" role="status"><span aria-hidden="true">✓</span> No weather alerts</div>
+      : <div className="wx-banner wx-unknown" role="status">Weather alerts could not be checked just now</div>;
+  return (
+    <div className="wx-alerts" role="alert">
+      {alerts.map((a) => (
+        <div key={a.id} className={`wx-banner sev-${a.severity}`} title={a.instruction ?? undefined}>
+          <span aria-hidden="true">⚠</span>
+          <div className="grow"><strong>{a.event}</strong>{a.expires && <span className="small"> · until {wallClock(a.expires)}</span>}
+            {a.headline && <div className="small wx-headline">{a.headline}</div>}</div>
+        </div>
+      ))}
+      {!checked && <p className="muted tiny">Showing the last known alerts; they could not be checked just now.</p>}
+    </div>
   );
 }
 
@@ -369,36 +389,6 @@ function SignalBars({ bars }: { bars: number }) {
   );
 }
 
-// ---- Starlink ------------------------------------------------------------------------
-const STARLINK_STATE: Record<string, string> = {
-  CONNECTED: "Connected", SEARCHING: "Searching", BOOTING: "Starting up", STOWED: "Stowed", OBSTRUCTED: "Obstructed",
-  THERMAL_SHUTDOWN: "Too hot", NO_DOWNLINK: "No signal", NO_PINGS: "No connection",
-};
-
-export function StarlinkCard(_: CardProps) {
-  const q = useStarlink();
-  const d = q.data;
-  const ok = d && (d.status === "live" || d.status === "demo" || d.status === "stale");
-  return (
-    <Card title="Starlink" status={d?.status} observedAt={d?.observed_at}>
-      {!ok ? <Empty>No dish data.</Empty> : (
-        <>
-          <div className={`cc-big ${d.connected ? "" : "lvl-warning"}`}>{STARLINK_STATE[d.state ?? ""] ?? d.state ?? "Unknown"}</div>
-          <div className="cc-stats">
-            <div><span className="muted small">Latency</span><strong>{d.latency_ms ?? "—"} ms</strong></div>
-            <div><span className="muted small">Down / up</span><strong>{d.down_mbps ?? "—"} / {d.up_mbps ?? "—"}</strong></div>
-            <div><span className="muted small">Obstructed</span><strong className={(d.obstructed_pct ?? 0) >= 5 ? "lvl-warning" : ""}>{d.obstructed_pct ?? "—"}%</strong></div>
-          </div>
-          {(d.alerts ?? []).length > 0 && (
-            <div className="cc-alert sev-warning small">{(d.alerts ?? []).map((a) => a.replace(/_/g, " ")).join(", ")}</div>
-          )}
-          {d.update_pending && <p className="muted small">Firmware update waiting for a reboot.</p>}
-        </>
-      )}
-    </Card>
-  );
-}
-
 // ---- Wi-Fi ---------------------------------------------------------------------------
 export function WifiCard(_: CardProps) {
   const q = useUnifi();
@@ -421,10 +411,41 @@ export function WifiCard(_: CardProps) {
               </li>
             ))}
           </ul>
+          {(d.presence ?? []).length > 0 && <NearbyList people={d.presence ?? []} />}
           {d.status === "stale" && <p className="muted tiny">The controller is off-site and needs the internet connection.</p>}
         </>
       )}
     </Card>
+  );
+}
+
+const KIND_ICON: Record<string, string> = {
+  phone: "M8 3h8a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zm3 15h2",
+  tablet: "M5 3h14a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zm6 15h2",
+  laptop: "M5 5h14v10H5zM3 18h18",
+  watch: "M8 7h8v10H8zM9 7l1-4h4l1 4M9 17l1 4h4l1-4",
+  other: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z",
+};
+
+/** Family devices that are on the Wi-Fi (or were a few minutes ago) show as Nearby. */
+function NearbyList({ people }: { people: Presence[] }) {
+  const sorted = [...people].sort((a, b) => Number(b.nearby) - Number(a.nearby));
+  return (
+    <div className="nearby">
+      <span className="muted small">Nearby</span>
+      <ul>
+        {sorted.map((p) => (
+          <li key={p.name} className={p.nearby ? "on" : "off"}
+            title={p.nearby ? (p.connected ? `On ${p.ap ?? "Wi-Fi"}` : "Just left the Wi-Fi (sleeping?)") : p.last_seen ? `Last seen ${ago(p.last_seen)}` : "Not seen yet"}>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d={KIND_ICON[p.kind] ?? KIND_ICON.other} />
+            </svg>
+            <span className="grow">{p.name}</span>
+            <span className="small nearby-state">{p.nearby ? "Nearby" : p.last_seen ? ago(p.last_seen) : "Away"}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -468,7 +489,8 @@ export function AlertsCard(_: CardProps) {
   const q = useAlerts();
   const me = useMe().data;
   const qc = useQueryClient();
-  const alerts = q.data ?? [];
+  // New (unseen) alerts first, then the ones already seen.
+  const alerts = [...(q.data ?? [])].sort((a, b) => Number(!!a.acknowledged_at) - Number(!!b.acknowledged_at));
   const ack = async (id: string) => {
     await post(`/api/alerts/${id}/ack`).catch(() => undefined);
     qc.invalidateQueries({ queryKey: ["cc", "alerts"] });
@@ -479,8 +501,9 @@ export function AlertsCard(_: CardProps) {
       {q.isLoading ? <Empty>Loading…</Empty> : alerts.length === 0 ? <div className="cc-mid lvl-ok">All clear</div> : (
         <ul className="cc-alert-list">
           {alerts.slice(0, 5).map((a) => (
-            <li key={a.id} className={`cc-alert sev-${a.severity} ${a.acknowledged_at ? "acked" : ""}`}>
-              <div className="grow"><strong>{a.title}</strong>{a.detail && <><br /><span className="small">{a.detail}</span></>}</div>
+            <li key={a.id} className={`cc-alert sev-${a.severity} ${a.acknowledged_at ? "acked compact" : ""}`}>
+              {/* Seen alerts shrink to one line, so new ones stand out. */}
+              <div className="grow"><strong>{a.title}</strong>{a.detail && !a.acknowledged_at && <><br /><span className="small">{a.detail}</span></>}</div>
               {!a.acknowledged_at && me && atLeast(me.role, "member") && <button onClick={() => ack(a.id)}>Seen</button>}
             </li>
           ))}

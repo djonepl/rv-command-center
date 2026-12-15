@@ -113,16 +113,44 @@ async def test_moving_detection_from_starlink(admin, app):
 async def test_unifi_provider(admin, app, monkeypatch):
     from rvcc.modules import unifi
 
+    connected = [{"mac": "a4:83:e7:00:00:01", "name": "iPad", "ap": "Front AP", "ip": "10.0.0.5", "signal_dbm": -50,
+                  "wired": False}]
+
     async def fake(s):
         assert s.api_key.get_secret_value() == "key-1"
-        return {"devices": [], "clients_total": 4, "clients_wireless": 4, "aps_online": 2, "aps_total": 2, "site": "Default"}
+        return ({"devices": [], "clients_total": 4, "clients_wireless": 4, "aps_online": 2, "aps_total": 2,
+                 "site": "Default"}, list(connected))
 
     monkeypatch.setattr(unifi, "read_controller", fake)
-    await admin.put("/api/modules/unifi/settings", json={"provider": "controller", "url": "https://ctl", "api_key": "key-1"})
+    r = await admin.put("/api/modules/unifi/settings", json={
+        "provider": "controller", "url": "https://ctl", "api_key": "key-1",
+        "presence": [{"name": "Kids iPad", "mac": "A4-83-E7-00-00-01", "kind": "tablet"},
+                     {"name": "Phone", "mac": "a483.e700.0002"}]})
+    assert r.status_code == 200, r.text
     await _run(app, "unifi")
     v = (await admin.get("/api/unifi/current")).json()
     assert v["status"] == "live" and v["clients_total"] == 4
-    assert (await admin.post("/api/modules/unifi/test")).json()["ok"] is True
+    assert [(p["name"], p["nearby"], p["ap"]) for p in v["presence"]] == [("Kids iPad", True, "Front AP"), ("Phone", False, None)]
+    assert "mac" not in v["presence"][0]  # MACs are for admins only
+    assert (await admin.get("/api/unifi/clients")).json()["clients"][0]["mac"] == "a4:83:e7:00:00:01"
+    assert "1 of 2 Nearby devices connected" in (await admin.post("/api/modules/unifi/test")).json()["detail"]
+    bad = await admin.put("/api/modules/unifi/settings", json={"presence": [{"name": "x", "mac": "nope"}]})
+    assert bad.status_code == 422
+
+
+def test_presence_grace():
+    from datetime import UTC, datetime, timedelta
+
+    from rvcc.modules.unifi import PresenceDevice, presence
+
+    dev = [PresenceDevice(name="iPad", mac="a4:83:e7:00:00:01")]
+    t0 = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
+    on = presence(dev, [{"mac": "a4:83:e7:00:00:01", "ap": "Front"}], None, t0, 10)
+    assert on[0]["nearby"] and on[0]["connected"] and on[0]["since"] == t0.isoformat()
+    asleep = presence(dev, [], on, t0 + timedelta(minutes=5), 10)
+    assert asleep[0]["nearby"] and not asleep[0]["connected"] and asleep[0]["since"] == t0.isoformat()
+    gone = presence(dev, [], asleep, t0 + timedelta(minutes=11), 10)
+    assert not gone[0]["nearby"] and gone[0]["last_seen"] == t0.isoformat()
 
 
 async def test_simulated_starlink_and_unifi(admin, app):
@@ -186,3 +214,14 @@ async def test_unifi_password_mode_needs_credentials(admin, app):
     await admin.put("/api/modules/unifi/settings", json={"provider": "controller", "url": "https://ctl:8443", "auth": "password"})
     r = (await admin.post("/api/modules/unifi/test")).json()
     assert r["ok"] is False and "username and password" in r["detail"]
+
+
+async def test_starlink_history_and_usage(admin, app):
+    for _ in range(3):
+        await _run(app, "starlink")
+    h = (await admin.get("/api/starlink/history?hours=24")).json()
+    assert h["points"] and "down_mbps" in h["points"][0] and "latency_ms" in h["points"][0]
+    assert h["summary"]["down"]["avg"] > 0 and h["summary"]["peak_down"] >= h["summary"]["down"]["max"]
+    assert h["usage"]["download"]["day_gb"] > 0
+    v = (await admin.get("/api/starlink/current")).json()
+    assert v["power_w"] and v["azimuth_deg"] is not None

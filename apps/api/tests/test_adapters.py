@@ -114,6 +114,9 @@ def test_starlink_summary():
     assert v["connected"] and v["latency_ms"] == 31.2 and v["down_mbps"] == 152.4 and v["up_mbps"] == 12.0
     assert v["obstructed_pct"] == 1.2 and v["alerts"] == ["thermal_throttle"]
     assert v["obstruction_interval_s"] is None  # NaN is dropped
+    assert v["download_mb"] is None and v["power_w"] is None  # no history on this read
+    h = starlink.summarize({**RAW_DISH, "history": {"mean_power": 52.34, "download_bytes": 2_500_000, "upload_bytes": 0}})
+    assert h["power_w"] == 52.3 and h["download_mb"] == 2.5 and h["upload_mb"] == 0
     assert starlink.location_of(RAW_DISH) == {"latitude": 38.57, "longitude": -109.55, "altitude": 1230.0}
     assert starlink.location_of({**RAW_DISH, "location": {"latitude": None, "longitude": None}}) is None
 

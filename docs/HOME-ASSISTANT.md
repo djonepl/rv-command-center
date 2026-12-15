@@ -1,6 +1,6 @@
 # Home Assistant and propane
 
-Home Assistant (the **Argus** VM on TrueNAS) is the hardware layer: it talks to Bluetooth, Zigbee, Matter and other devices. RV Command Center reads from it and handles the screens, alerts, history and RV logic. Reading uses GET requests. Since 0.11.0 the only thing it can send is a short allow-list of service calls (`light.turn_on`, `light.turn_off`, `switch.turn_on`, `switch.turn_off`), and only after the Compass Connect module has checked the request against its equipment settings. Nothing else can be switched or changed in Home Assistant. See [COMPASS.md](COMPASS.md).
+Home Assistant (the **Argus** VM on TrueNAS) is the hardware layer: it talks to Bluetooth, Zigbee, Matter and other devices. RV Command Center reads from it and handles the screens, alerts, history and RV logic. Reading uses GET requests. Since 0.11.0 the only thing it can send is a short allow-list of service calls (`light.turn_on`, `light.turn_off`, `switch.turn_on`, `switch.turn_off`), and only after the Compass Connect module has checked the request against its equipment settings. Since 0.14.0 admin-made alert actions can also flash or switch a light or switch and start a script (`script.turn_on` with `variables`); see Alerts in [CONTROL-CENTER.md](CONTROL-CENTER.md). Nothing else can be switched or changed in Home Assistant. See [COMPASS.md](COMPASS.md).
 
 ## Set up the connection
 

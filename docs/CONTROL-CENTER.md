@@ -24,7 +24,9 @@ Each integration is a module with a **Provider** setting. It starts on *simulate
 2. In the Starlink app, open **Settings > Advanced > Debug data** and turn on **Allow access on local network** near the bottom. Without it, the dish does not share its GPS position (everything else still works).
 3. Under **Modules > Starlink**, set **Provider** to *dish* and click **Test connection**. It reports the dish state, latency and whether GPS is shared.
 
-The Starlink card shows the state (Connected, Searching, Obstructed…), latency, speed, obstruction percentage and dish alerts. Dish alerts also appear under Alerts.
+The Starlink card shows the state (Connected, Searching, Obstructed…), download, upload and latency now, and a chart of the traffic through the dish over the last hour, 24 hours or 7 days, with the average and peak download, average latency, data used today (and in the last 7 days), obstruction percentage, the dish's power draw and dish alerts. **More dish details** shows uptime, ping drop, where the dish points, whether the signal is above the noise floor, GPS, hardware and firmware. Dish alerts also appear under Alerts.
+
+The speeds are the traffic actually flowing through the dish (what the dish reports), not a speed test. Data used and power draw come from the dish's own 15-minute history and are counted from the first read after a restart. Charts keep 7 days.
 
 ### Internet and failover: GL.iNet GL-X3000 (module "Network / internet")
 
@@ -46,7 +48,9 @@ If a value looks wrong, click **Show raw device data** in the module settings an
 2. Under **Modules > Wi-Fi (UniFi)**, set **Provider** to *controller*, enter the **controller address** (for example `https://unifi.example.com:8443`), pick **Sign in with**, fill in the key or the username and password, and the **site** name (usually `default`). Leave certificate checking off for a self-signed controller.
 3. Click **Test connection**.
 
-The Wi-Fi card shows how many devices are connected and each access point's state and clients. An access point that goes offline raises an alert. Your controller is off-site, so it is only reachable while the RV has internet; during an outage the card shows **Stale** with the last values.
+The Wi-Fi card shows how many devices are connected and each access point's state and clients. An access point that goes offline raises an alert.
+
+**Nearby devices.** Under the Wi-Fi settings, **Nearby devices** lists family phones and tablets by name and MAC address. Add them by MAC address, or open **Pick from devices on the Wi-Fi now** and tap **Add**. While a device is connected it shows as **Nearby** on the Wi-Fi card; after it leaves, it stays Nearby for the **Keep a device Nearby** minutes (phones drop off Wi-Fi while asleep), then shows when it was last seen. On iPhone and iPad, open the RV network in **Settings > Wi-Fi**, tap ⓘ and set **Private Wi-Fi Address** to **Off** (Android: **Privacy > Use device MAC**), or the address changes and the device is not recognised. MAC addresses are only shown to admins. Because the controller is off-site, Nearby needs the internet connection too. Your controller is off-site, so it is only reachable while the RV has internet; during an outage the card shows **Stale** with the last values.
 
 ### Location
 
@@ -95,7 +99,7 @@ gpsd only serves the LAN side of the router. The guides this is based on are on 
 
 Under **Modules > Weather**, set **Provider** to *open_meteo* and click **Test connection**. Weather comes from [Open-Meteo](https://open-meteo.com/) (free, no account or key) for the RV's current position from the Location module, refreshed every 10 minutes: temperature, feels-like, humidity, wind direction, gusts, today's high and low, and the next three days.
 
-- **US severe weather alerts** come from the National Weather Service ([weather.gov](https://www.weather.gov/documentation/services-web-api)) for the same position, and appear on the Weather card and as Control Center alerts (Extreme and Severe are critical, Moderate a warning). Outside the US there are none. If weather.gov can't be reached, the last known alerts stay instead of silently disappearing.
+- **US severe weather alerts** come from the National Weather Service ([weather.gov](https://www.weather.gov/documentation/services-web-api)) for the same position, and appear in a banner at the top of the Weather card ("No weather alerts" when there are none) and as Control Center alerts (Extreme and Severe are critical, Moderate a warning). Outside the US there are none. If weather.gov can't be reached, the last known alerts stay instead of silently disappearing.
 - Without a position yet, it uses **Latitude/Longitude when there is no GPS position**.
 - Offline, the last forecast stays on the card with its age, and the module health shows why.
 
@@ -157,11 +161,21 @@ Please keep within the [OpenStreetMap tile usage policy](https://operations.osmf
 
 Alerts are raised automatically from equipment thresholds, weather warnings, overdue maintenance (see [MAINTENANCE.md](MAINTENANCE.md)), propane levels and sensors, and a lost Home Assistant connection (see [HOME-ASSISTANT.md](HOME-ASSISTANT.md)), and clear themselves when the condition goes away. Tap **Seen** to acknowledge one; if it gets worse (warning to critical) it needs acknowledging again. **Control Center > Alerts** keeps the history.
 
+While there are alerts nobody has seen, a small **N new** button sits at the top of every screen and the wall display (red for critical, amber for a warning). Tapping it opens the Alerts page and marks them all seen, and it fades away. A new or worse alert brings it back. The Alerts page has **Active**, **History** and, for admins, **Custom alerts & actions**.
+
+**Post an alert** (adults and admins): a note for everyone, such as "Propane delivery at 3 PM". It stays until someone taps **Clear**.
+
+**Custom alerts & actions** (admins):
+
+- **A sensor or switch…** raises your own alert while a Home Assistant entity is above or below a number, is or is not a state (`on`, `open`…), or is unavailable, optionally only after it has stayed that way for some minutes. It clears by itself when the condition goes away. An unavailable reading never counts as above or below.
+- **Any other alert is raised** runs actions whenever any alert at a chosen level or worse is raised (optionally only from some modules). It doesn't raise anything itself.
+- **Actions** run when the alert is raised: **Flash a light** (on and off a few times, then back the way it was), **Turn on** (with a brightness for lights) or **Turn off** a light or switch, or **Run a Home Assistant script**. The script gets `title`, `detail`, `severity`, `key` and `module` as variables, so it can announce the alert on a speaker or send a phone notification. Actions don't repeat within the cool-down time (10 minutes by default), and **Test actions** runs them now. The Home Assistant user needs permission to run the script.
+
 Weather alerts are supplemental. Never rely on them as your only severe weather warning.
 
 ## Your dashboard
 
-**Customize** (next to Wall display) lets each person hide cards and change their order. Layouts are saved per account, so the wall tablet's account can have its own.
+**Customize** (next to Wall display, and on the wall display itself for adults and admins) lets each person hide cards, change their order and make a card **Full width** (the floorplan is full width by default). Hiding a card only takes it off that dashboard: the module keeps running and its page stays in the menu. Layouts are saved per account, so the wall tablet's account has its own. A full-width card waits until the row above it has a card in each column, so it doesn't leave an empty row.
 
 ## Wall tablet (kiosk)
 

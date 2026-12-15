@@ -3,7 +3,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../core/api";
 import { useRealtime } from "../../core/realtime";
 import type {
-  Alert, CCSettings, EquipmentWithReading, Layout, LocationNow, NetworkNow, StarlinkNow, Stay, UnifiNow, WeatherNow,
+  Alert, AlertRule, CCSettings, EquipmentWithReading, Layout, LocationNow, NetworkNow, StarlinkHistory, StarlinkNow, Stay,
+  UnifiNow, WeatherNow,
 } from "./types";
 
 // Every Control Center query lives under ["cc", ...] so live events can refresh them together.
@@ -37,6 +38,15 @@ export const useNetwork = (enabled = true) =>
 
 export const useStarlink = (enabled = true) =>
   useQuery<StarlinkNow>({ queryKey: ["cc", "starlink"], queryFn: () => api("/api/starlink/current"), refetchInterval: POLL, enabled });
+
+export const useStarlinkHistory = (hours: number, enabled = true) =>
+  useQuery<StarlinkHistory>({
+    queryKey: ["cc", "starlink", "history", hours], queryFn: () => api(`/api/starlink/history?hours=${hours}`),
+    refetchInterval: POLL, enabled,
+  });
+
+export const useAlertRules = (enabled = true) =>
+  useQuery<AlertRule[]>({ queryKey: ["cc", "alert-rules"], queryFn: () => api("/api/alerts/rules"), enabled });
 
 export const useUnifi = (enabled = true) =>
   useQuery<UnifiNow>({ queryKey: ["cc", "unifi"], queryFn: () => api("/api/unifi/current"), refetchInterval: POLL, enabled });

@@ -33,7 +33,10 @@ export async function api<T>(path: string, init: RequestInit & { json?: unknown 
   if (res.status === 204) return undefined as T;
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const detail = typeof body.detail === "object" && body.detail !== null ? body.detail : { message: String(body.detail ?? res.statusText) };
+    // FastAPI validation errors are a list; show their messages ("Value error, Choose the entity…").
+    const detail = Array.isArray(body.detail)
+      ? { code: "invalid", message: body.detail.map((d: { msg?: string }) => String(d.msg ?? "").replace(/^Value error, /, "")).join(" ") }
+      : typeof body.detail === "object" && body.detail !== null ? body.detail : { message: String(body.detail ?? res.statusText) };
     throw new ApiError(res.status, String(detail.code ?? res.status), detail);
   }
   return body as T;

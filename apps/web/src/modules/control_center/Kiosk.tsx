@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useSystemInfo } from "../../core/hooks";
+import { useMe, useSystemInfo } from "../../core/hooks";
+import { atLeast } from "../../core/types";
+import { AlertBell } from "./AlertBell";
 import { useRealtime } from "../../core/realtime";
 import { CardGrid } from "./Dashboard";
 import { useCCSettings, useControlCenterLiveSync, useLocationNow } from "./data";
@@ -47,6 +49,7 @@ export function Kiosk() {
   const info = useSystemInfo().data;
   const loc = useLocationNow().data;
   const { connection } = useRealtime();
+  const me = useMe().data;
   const [wokenAt, setWokenAt] = useState(0);
 
   const night = settings ? inWindow(now.getHours(), settings.night_dim_start, settings.night_dim_end) : false;
@@ -74,6 +77,10 @@ export function Kiosk() {
         <span className="grow" />
         {info?.demo_mode && <span className="badge demo">Demo data</span>}
         <span className={`badge conn-${connection}`}>● {connection === "online" ? "Live" : connection === "offline" ? "Server unreachable" : "Connecting"}</span>
+        <AlertBell kiosk />
+        {me && atLeast(me.role, "adult") && (
+          <button className="kiosk-menu" onClick={() => navigate("/control-center?customize=1")}>Customize</button>
+        )}
         <button className="kiosk-menu" onClick={() => navigate("/control-center")}>Menu</button>
       </header>
       {connection === "offline" && <div className="banner">Showing the last data received. It will update when the server is back.</div>}
