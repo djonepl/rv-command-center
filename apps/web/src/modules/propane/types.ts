@@ -21,6 +21,8 @@ export interface TankNow {
   battery_status: Level | null;
   quality_status: Level | null;
   status: Level;
+  /** Where the percent shows on the RV floorplan (shared with Compass Connect), in %. */
+  floorplan?: { x: number; y: number } | null;
 }
 
 export interface Combined {

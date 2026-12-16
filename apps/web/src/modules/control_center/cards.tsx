@@ -78,6 +78,8 @@ export function PowerCard(_: CardProps) {
   const batteries = items.filter((i) => i.kind === "battery");
   const flows = items.filter((i) => i.kind === "power");
   const others = items.filter((i) => i.kind === "voltage" || i.kind === "status");
+  // Nothing configured on the Equipment page: hide the card rather than show "not set up".
+  if (q.data && items.length === 0) return null;
   return (
     <Card title="Power" status={items.length ? status : undefined}>
       {q.isLoading ? <Empty>Loading…</Empty> : items.length === 0 ? <SetupHint what="power equipment" /> : (
@@ -114,6 +116,8 @@ export function TanksCard(_: CardProps) {
   // With the Propane module on, propane comes from Home Assistant on its own card, not here.
   const propaneOn = useModules().data?.find((m) => m.id === "propane")?.enabled ?? false;
   const tanks = (q.data?.tanks ?? []).filter((t) => !(propaneOn && t.config.tank_type === "propane"));
+  // Only equipment tanks belong here (Compass and Propane have their own cards): hide it when there are none.
+  if (q.data && tanks.length === 0) return null;
   return (
     <Card title="Tanks" status={tanks.length ? worstStatus(tanks.map((t) => t.reading.status)) : undefined}>
       {q.isLoading ? <Empty>Loading…</Empty> : tanks.length === 0 ? <SetupHint what="tanks" /> : (
@@ -143,6 +147,7 @@ export function ClimateCard({ units }: CardProps) {
   const climate = q.data?.climate ?? [];
   const safety = (q.data?.safety ?? []).filter((s) => s.kind !== "status");
   const all = [...climate, ...safety];
+  if (q.data && all.length === 0) return null;
   return (
     <Card title="Climate & sensors" status={all.length ? worstStatus(all.map((t) => t.reading.status)) : undefined}>
       {q.isLoading ? <Empty>Loading…</Empty> : all.length === 0 ? <SetupHint what="sensors" /> : (

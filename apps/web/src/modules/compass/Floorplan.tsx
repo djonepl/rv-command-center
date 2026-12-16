@@ -5,6 +5,8 @@ import { useModules } from "../../core/hooks";
 import { CameraIcon, CameraPopover } from "../cameras/CameraMap";
 import { useCameras } from "../cameras/data";
 import { useOutlets } from "../outlets/data";
+import { usePropane } from "../propane/data";
+import type { TankNow } from "../propane/types";
 import { OutletLayer } from "../outlets/OutletMap";
 import { Bulb, Dimmer } from "./LightControl";
 import { isLight, shownState, useCommand } from "./data";
@@ -21,6 +23,15 @@ function Marker({ d }: { d: DeviceNow }) {
   const on = d.is_on;
   return <span className={`fp-chip ${on ? "fp-chip-on" : ""}`}>{d.name}: {on == null ? "?" : on ? "on" : "off"}</span>;
 }
+
+/** A propane tank's percent on the plan (Propane module). Last known values are shown dimmed, never as 0. */
+function PropaneChip({ t }: { t: TankNow }) {
+  const sev = t.availability !== "ok" ? "fp-stale" : t.level_status === "critical" ? "fp-critical" : t.level_status === "warning" ? "fp-warning" : "";
+  const label = t.percent == null ? "?" : `${Math.round(t.percent)}%`;
+  return <span className={`fp-chip fp-chip-lp ${sev}`} title={`${t.name}: ${label}${t.availability !== "ok" ? " (last known)" : ""}`}>{label}</span>;
+}
+
+const LP = "lp:"; // edit-mode keys of propane tanks, so they never clash with Compass device keys
 
 function LightIcon({ d, onOpen, onError }: { d: DeviceNow; onOpen: () => void; onError: (m: string) => void }) {
   const cmd = useCommand(onError);
@@ -104,12 +115,19 @@ export function Floorplan({ data, admin = false, compact = false, onError }: {
   // Smart outlets placed on the same plan: tap for the outlet's controls and details.
   const outletsOn = !!useModules().data?.find((m) => m.id === "outlets")?.enabled;
   const outlets = useOutlets(outletsOn);
+  // Propane tanks (Propane module) can show their percent on the plan too.
+  const propaneOn = !!useModules().data?.find((m) => m.id === "propane")?.enabled;
+  const propane = usePropane(propaneOn);
+  const lpTanks = propaneOn ? propane.data?.tanks ?? [] : [];
   if (!plan) {
     return <p className="muted small">No floorplan yet. {admin ? "Upload one under Modules › Compass Connect › Floorplan." : "An admin can upload one."}</p>;
   }
   const posOf = (d: DeviceNow): Pos | null => (d.key in draft ? draft[d.key] : d.floorplan);
   const placed = data.devices.filter((d) => posOf(d));
   const unplaced = data.devices.filter((d) => !posOf(d) && (isLight(d) || ["holding_tank", "water_pump", "tank_heater"].includes(d.kind)));
+  const lpPos = (t: TankNow): Pos | null => (LP + t.key in draft ? draft[LP + t.key] : t.floorplan ?? null);
+  const lpPlaced = lpTanks.filter((t) => lpPos(t));
+  const lpUnplaced = lpTanks.filter((t) => !lpPos(t));
   const at = (e: { clientX: number; clientY: number }): Pos | null => {
     const r = box.current?.getBoundingClientRect();
     if (!r) return null;
@@ -121,8 +139,11 @@ export function Floorplan({ data, admin = false, compact = false, onError }: {
   const save = async () => {
     setSaving(true);
     try {
-      await put("/api/compass/positions", { positions: draft });
-      await qc.invalidateQueries({ queryKey: ["compass"] });
+      const own = Object.fromEntries(Object.entries(draft).filter(([k]) => !k.startsWith(LP)));
+      const lp = Object.fromEntries(Object.entries(draft).filter(([k]) => k.startsWith(LP)).map(([k, v]) => [k.slice(LP.length), v]));
+      if (Object.keys(own).length) await put("/api/compass/positions", { positions: own });
+      if (Object.keys(lp).length) await put("/api/propane/positions", { positions: lp });
+      await Promise.all([qc.invalidateQueries({ queryKey: ["compass"] }), qc.invalidateQueries({ queryKey: ["propane"] })]);
       setDraft({});
       setEdit(false);
     } catch (err) {
@@ -157,6 +178,16 @@ export function Floorplan({ data, admin = false, compact = false, onError }: {
             </div>
           );
         })}
+        {lpPlaced.map((t) => {
+          const p = lpPos(t)!;
+          const k = LP + t.key;
+          return (
+            <div key={k} className="fp-item" style={{ left: `${p.x}%`, top: `${p.y}%` }}
+              onPointerDown={(e) => { if (edit) { e.preventDefault(); e.stopPropagation(); setDrag(k); (e.target as Element).setPointerCapture?.(e.pointerId); } }}>
+              {edit ? <span className="fp-edit-icon" title={`${t.name}: drag to move`}><PropaneChip t={t} /><span className="fp-label">{t.name}</span></span> : <PropaneChip t={t} />}
+            </div>
+          );
+        })}
         {!edit && (cams.data?.cameras ?? []).filter((c) => c.floorplan).map((c) => (
           <div key={`cam-${c.key}`} className="fp-item" style={{ left: `${c.floorplan!.x}%`, top: `${c.floorplan!.y}%` }}>
             <CameraIcon c={c} onClick={() => { setOpen(null); setCamOpen(c.key); }} />
@@ -176,6 +207,8 @@ export function Floorplan({ data, admin = false, compact = false, onError }: {
               <p className="small muted">Drag an icon to move it. To add one, pick it below and then tap its spot on the plan.</p>
               <div className="chips">
                 {unplaced.map((d) => <button key={d.key} type="button" className={placing === d.key ? "active" : ""} onClick={() => setPlacing(placing === d.key ? null : d.key)}>{d.name}</button>)}
+                {lpUnplaced.map((t) => <button key={LP + t.key} type="button" className={placing === LP + t.key ? "active" : ""} onClick={() => setPlacing(placing === LP + t.key ? null : LP + t.key)}>Propane: {t.name}</button>)}
+                {lpPlaced.map((t) => <button key={`rm-${LP}${t.key}`} type="button" className="fp-remove" onClick={() => setDraft({ ...draft, [LP + t.key]: null })}>Remove {t.name}</button>)}
                 {placed.map((d) => <button key={`rm-${d.key}`} type="button" className="fp-remove" onClick={() => setDraft({ ...draft, [d.key]: null })}>Remove {d.name}</button>)}
               </div>
               <div className="row">

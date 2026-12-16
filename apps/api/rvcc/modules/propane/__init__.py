@@ -42,6 +42,11 @@ MODULE = "propane"
 MEASURES = ("percent", "height", "temperature", "battery", "quality")
 
 
+class FloorplanPosition(BaseModel):
+    x: float = Field(ge=0, le=100, title="Across the floorplan (%)")
+    y: float = Field(ge=0, le=100, title="Down the floorplan (%)")
+
+
 class TankConfig(BaseModel):
     key: str = Field(min_length=1, max_length=24, pattern=r"^[a-z0-9_-]+$", title="Short id")
     location: str = Field(min_length=1, max_length=12, title="Location label (e.g. DRV)")
@@ -53,6 +58,8 @@ class TankConfig(BaseModel):
     battery_entity: str | None = Field(None, max_length=255, title="Battery entity")
     quality_entity: str | None = Field(None, max_length=255, title="Reading quality entity")
     enabled: bool = True
+    # Where the tank's percent shows on the RV floorplan (shared with Compass Connect), in %.
+    floorplan: FloorplanPosition | None = Field(None, title="Floorplan position")
 
     @field_validator("percent_entity", "height_entity", "temperature_entity", "battery_entity", "quality_entity")
     @classmethod
@@ -162,8 +169,10 @@ async def snapshot(session: AsyncSession, s: PropaneSettings, at: datetime | Non
         ti = calc.TankInput(t.key, t.location, t.name, t.capacity_lb,
                             **{m: _measure(values.get(t.entity(m) or "")) for m in MEASURES},
                             last_known={"percent": lk.percent, "lb": lk.lb, "at": lk.at} if lk else None)
-        views.append(calc.tank_view(ti, s.thresholds(), at, full_height_in=s.full_height_in,
-                                    height_fallback=s.height_fallback))
+        view = calc.tank_view(ti, s.thresholds(), at, full_height_in=s.full_height_in,
+                              height_fallback=s.height_fallback)
+        view["floorplan"] = t.floorplan.model_dump() if t.floorplan else None
+        views.append(view)
     return {"tanks": views, "combined": calc.combined_view(views), "at": at}
 
 
@@ -405,6 +414,26 @@ async def current(request: Request, tz: str = "UTC", _: User = Depends(current_u
                      "days_remaining": calc.days_remaining(c["remaining_lb"], est, c["complete"])},
         "homeassistant_enabled": reg.is_enabled(HA),
     }
+
+
+class Positions(BaseModel):
+    positions: dict[str, FloorplanPosition | None]
+
+
+@router.put("/positions")
+async def set_positions(body: Positions, request: Request, user: User = Depends(require_role(Role.admin)),
+                        db: AsyncSession = Depends(get_db)) -> dict:
+    """Place (or remove, with null) tank percentages on the RV floorplan. Positions are percentages."""
+    reg = _registry(request)
+    s = settings_from(reg)
+    known = {t.key for t in s.tanks}
+    unknown = [k for k in body.positions if k not in known]
+    if unknown:
+        raise HTTPException(404, detail={"code": "not_found", "message": f"No tank {', '.join(unknown)}."})
+    tanks = [t.model_copy(update={"floorplan": body.positions[t.key]}) if t.key in body.positions else t for t in s.tanks]
+    await reg.update_settings(db, MODULE, {"tanks": [t.model_dump(mode="json") for t in tanks]}, user.id)
+    await hub.broadcast(Event(id=uuid.uuid4(), type="telemetry.updated", payload={"module": MODULE}, created_at=ha_cache.now()))
+    return {"positions": {t.key: t.floorplan.model_dump() for t in tanks if t.floorplan}}
 
 
 @router.get("/history")

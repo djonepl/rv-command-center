@@ -4,6 +4,15 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-16
+
+### Added
+- **Propane on the floorplan**: each propane tank (Propane module) can show its fill percent on the RV floorplan, like the holding tanks. Place them in Compass Connect's floorplan with **Place icons** (they are listed as "Propane: …"). Low and critical levels are coloured, and a last-known reading is shown dashed and dimmed, never as 0. Positions are stored with each tank in the Propane settings (`PUT /api/propane/positions`, admin).
+
+### Changed
+- **Easier-to-read floorplan values**: tank percentages are now white bold text on a dark pill with a light border and shadow, sized from the plan's width so they grow with the picture on the wall display. Light, camera and outlet icons get a dark halo so they stand out on a bright image.
+- **Empty equipment cards are hidden**: the Tanks, Power and Climate & sensors cards (from the "RV sensors" and "Power" modules, fed by Control Center › Equipment) no longer show "No … set up yet" on the dashboard when nothing is configured; they come back once equipment is added.
+
 ## [0.21.0] - 2026-12-16
 
 ### Added

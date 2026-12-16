@@ -260,6 +260,25 @@ async def test_propane_current_from_home_assistant(admin, app, argus):
     assert cur["estimate"]["forecast_ok"] is False and cur["estimate"]["days_remaining"] is None
 
 
+async def test_propane_floorplan_positions(admin, app, argus):
+    await connect(admin)
+    await poll(app)
+    drv, psg = (await admin.get("/api/propane/current")).json()["tanks"]
+    assert drv["floorplan"] is None and psg["floorplan"] is None
+    r = await admin.put("/api/propane/positions", json={"positions": {"drv": {"x": 74.5, "y": 14}}})
+    assert r.status_code == 200, r.text
+    drv, psg = (await admin.get("/api/propane/current")).json()["tanks"]
+    assert drv["floorplan"] == {"x": 74.5, "y": 14.0} and psg["floorplan"] is None
+    # Entities and the rest of the tank stay as they were.
+    s = (await admin.get("/api/modules/propane/settings")).json()["values"]
+    tank = next(t for t in s["tanks"] if t["key"] == "drv")
+    assert tank["percent_entity"] == "sensor.drv_side_tank_percentage"
+    assert (await admin.put("/api/propane/positions", json={"positions": {"nope": None}})).status_code == 404
+    assert (await admin.put("/api/propane/positions", json={"positions": {"drv": {"x": 120, "y": 0}}})).status_code == 422
+    r = await admin.put("/api/propane/positions", json={"positions": {"drv": None}})
+    assert r.json() == {"positions": {}}
+
+
 async def test_percentage_falls_back_to_liquid_height(admin, app, argus):
     argus.states = argus_states(with_helpers=False)
     await connect(admin)
