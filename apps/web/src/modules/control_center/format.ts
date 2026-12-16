@@ -11,6 +11,12 @@ export function temp(c: number | null | undefined, units: Units, digits = 0): st
   return units === "imperial" ? `${cToF(c).toFixed(digits)}°F` : `${c.toFixed(digits)}°C`;
 }
 
+/** A temperature without its unit ("61°"), for tight spots such as forecast days. */
+export function deg(c: number | null | undefined, units: Units): string {
+  if (c === null || c === undefined) return "—";
+  return `${Math.round(units === "imperial" ? cToF(c) : c)}°`;
+}
+
 export function speed(kph: number | null | undefined, units: Units): string {
   if (kph === null || kph === undefined) return "—";
   return units === "imperial" ? `${Math.round(kph / 1.609)} mph` : `${Math.round(kph)} km/h`;

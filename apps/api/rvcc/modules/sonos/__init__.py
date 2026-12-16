@@ -50,10 +50,17 @@ RoleName = Literal["viewer", "member", "adult", "admin"]
 Action = Literal["play_pause", "next", "previous", "volume", "mute", "shuffle", "repeat", "seek"]
 
 
+class FloorplanPosition(BaseModel):
+    x: float = Field(ge=0, le=100, title="Across the floorplan (%)")
+    y: float = Field(ge=0, le=100, title="Down the floorplan (%)")
+
+
 class SpeakerConfig(BaseModel):
     entity_id: str = Field(..., title="Media player", description="A Sonos speaker in Home Assistant (media_player.*).")
     name: str = Field(..., min_length=1, max_length=60, title="Name")
     enabled: bool = Field(True, title="Show on the card")
+    # Where the speaker shows on the RV floorplan (Compass Connect's image), in %. Placed with "Place icons".
+    floorplan: FloorplanPosition | None = Field(None, title="Floorplan position")
 
     @field_validator("entity_id")
     @classmethod
@@ -152,6 +159,7 @@ def player_view(sp: SpeakerConfig, r: HAEntity | None, names: dict[str, str], ow
         "group_leader": members[0] if members else None,
         "supports": logic.supports(a.get("supported_features")) if available and can_control else logic.supports(0),
         "last_updated": r.last_updated if r is not None else None,
+        "floorplan": sp.floorplan.model_dump() if sp.floorplan else None,
     }
 
 
@@ -310,6 +318,29 @@ async def command(entity_id: str, body: CommandIn, request: Request, user: User 
         return await send(db, request.app.state.registry, user, entity_id, body.action, body.value)
     except CommandError as exc:
         raise _http(exc) from exc
+
+
+class Positions(BaseModel):
+    positions: dict[str, FloorplanPosition | None]
+
+
+@router.put("/positions")
+async def set_positions(body: Positions, request: Request, user: User = Depends(current_user),
+                        db: AsyncSession = Depends(get_db)) -> dict:
+    """Place (or remove, with null) speakers on the RV floorplan, keyed by media player. Admins only."""
+    if not role_at_least(user.role, Role.admin):
+        raise HTTPException(403, detail={"code": "forbidden", "required_role": "admin"})
+    reg = request.app.state.registry
+    s = settings_from(reg)
+    known = {sp.entity_id for sp in s.speakers}
+    unknown = [k for k in body.positions if k not in known]
+    if unknown:
+        raise HTTPException(404, detail={"code": "not_found", "message": f"No speaker {', '.join(unknown)}."})
+    speakers = [sp.model_copy(update={"floorplan": body.positions[sp.entity_id]}) if sp.entity_id in body.positions else sp
+                for sp in s.speakers]
+    await reg.update_settings(db, MODULE, {"speakers": [sp.model_dump(mode="json") for sp in speakers]}, user.id)
+    await _broadcast()
+    return {"positions": {sp.entity_id: sp.floorplan.model_dump() for sp in speakers if sp.floorplan}}
 
 
 @router.get("/players/{entity_id}/artwork")

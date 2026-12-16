@@ -10,7 +10,7 @@ Home Assistant module; RV Command Center never talks to Sonos or Spotify directl
 2. Optional: **Who can use the playback controls** (default member) and **Who can see Now Playing** (viewer).
 3. Optional: **Spotify account owner** — a name shown next to Spotify. This is a reserved field: RV Command
    Center does not identify accounts (Spotify ids in `media_content_id` change between playback sessions).
-4. Customize the dashboard to place the card (Normal, Half or Full width all work; it also fits phones).
+4. Customize the dashboard to place the card (Normal, Wide or Full width all work; it also fits phones).
 
 ## How it works
 - States and attributes (`media_title`, `media_artist`, `media_album_name`, `media_playlist`, `media_duration`,
@@ -27,6 +27,10 @@ Home Assistant module; RV Command Center never talks to Sonos or Spotify directl
 - Artwork: the server fetches `entity_picture` through Home Assistant's `/api/media_player_proxy/<player>` with
   its token in the header and serves it at `/api/sonos/players/<player>/artwork?v=<version>`. The version changes
   when the artwork does. Neither token is sent to the browser.
+
+## On the floorplan
+
+Each listed speaker can be placed on the RV floorplan (Compass Connect): open the Compass page's floorplan, tap **Place icons**, pick "Speaker: Kitchen" and tap its spot. While a speaker plays, its icon turns teal, pulses and shows small moving equalizer bars; paused, idle or unavailable speakers stay grey (dashed when unavailable). Tapping the icon shows what it plays and, for people with the control role, a Play/Pause button. Positions are stored with each speaker in the Sonos settings (`PUT /api/sonos/positions`, admin), as percentages, so they survive a replaced floorplan image.
 
 ## What it never does
 Play media, group or ungroup speakers, change the source or turn players off. Spoken announcements (Announcements

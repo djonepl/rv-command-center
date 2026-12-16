@@ -94,7 +94,7 @@ def from_open_meteo(data: dict) -> dict:
     }
 
 
-async def forecast(lat: float, lon: float, *, base_url: str = OPEN_METEO_URL, days: int = 4, timeout: float = 10.0,
+async def forecast(lat: float, lon: float, *, base_url: str = OPEN_METEO_URL, days: int = 6, timeout: float = 10.0,
                    transport: httpx.AsyncBaseTransport | None = None) -> dict:
     data = await _get(base_url.rstrip("/") + "/v1/forecast", {
         "latitude": f"{lat:.4f}", "longitude": f"{lon:.4f}", "timezone": "auto", "forecast_days": days,

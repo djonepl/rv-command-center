@@ -5,7 +5,7 @@ import { errorMessage, post } from "../../core/api";
 import { useMe } from "../../core/hooks";
 import { atLeast } from "../../core/types";
 import { DataBadge, worstStatus } from "./DataBadge";
-import { ago, clockIn, compass, countdown, dateShort, distance, elevation, speed, temp, timeIn, wallClock, watts, type Units } from "./format";
+import { ago, clockIn, compass, countdown, dateShort, deg, distance, elevation, speed, temp, timeIn, wallClock, watts, type Units } from "./format";
 import {
   useAlerts, useChecklistStatus, useLocationNow, useNetwork, usePower, useSensors, useStayStatus, useUnifi, useWeather,
 } from "./data";
@@ -22,6 +22,7 @@ import { CamerasCard } from "../cameras/CamerasCard";
 import { OutletsCard } from "../outlets/OutletsCard";
 import { NowPlayingCard } from "../sonos/NowPlayingCard";
 import { LastSpoken } from "../announcements/SpokenLog";
+import { WeatherIcon, WxGlyph } from "./WeatherIcon";
 
 export interface CardProps {
   units: Units;
@@ -279,41 +280,48 @@ export function PhoneLocationButton() {
 }
 
 // ---- Weather -------------------------------------------------------------------------
-export function WeatherCard({ units }: CardProps) {
+export function WeatherCard({ units, kiosk }: CardProps) {
   const q = useWeather();
   const d = q.data;
   const ok = d && (d.status === "live" || d.status === "demo" || d.status === "stale");
   const dir = compass(d?.wind_direction);
   const alerts = d?.alerts ?? [];
+  const night = d?.is_day === false;
   return (
-    <Card title={d?.place ? `Weather · ${d.place}` : "Weather"} status={d?.status} observedAt={d?.observed_at}>
+    <Card title={d?.place ? `Weather · ${d.place}` : "Weather"} status={d?.status} observedAt={d?.observed_at} className="wx-card">
       {!ok ? <Empty>No weather data.</Empty> : (
         <>
-          <WeatherBanner alerts={alerts} checked={d.alerts_ok !== false} />
-          <div className="row">
-            <span className="cc-big">{temp(d.temperature_c, units)}</span>
-            <span className="grow">
-              {d.condition}
-              {d.today && <span className="muted small"> · {temp(d.today.high_c, units)} / {temp(d.today.low_c, units)}</span>}
-              <br />
-              <span className="muted small">
-                Wind {dir ? `${dir} ` : ""}{speed(d.wind_kph, units)}, gusts {speed(d.gust_kph, units)}
-                {d.feels_like_c !== undefined && d.feels_like_c !== null && ` · feels like ${temp(d.feels_like_c, units)}`}
-                {d.humidity_pct !== undefined && ` · ${d.humidity_pct}% humidity`}
-              </span>
-            </span>
+          {(alerts.length > 0 || d.alerts_ok === false) && <WeatherBanner alerts={alerts} checked={d.alerts_ok !== false} />}
+          <div className="wx-now">
+            <WeatherIcon condition={d.condition} night={night} size={kiosk ? 76 : 64} />
+            <div className="wx-temp">
+              <span className="cc-big">{temp(d.temperature_c, units)}</span>
+              {d.today && <span className="muted small nowrap">H {deg(d.today.high_c, units)} · L {deg(d.today.low_c, units)}</span>}
+            </div>
+            <div className="wx-cond">
+              <strong>{d.condition}</strong>
+              {d.feels_like_c != null && <span className="muted small">Feels like {temp(d.feels_like_c, units, 0)}</span>}
+            </div>
           </div>
-          <div className="cc-forecast">
-            {(d.forecast ?? []).map((f) => (
-              <div key={f.date}>
-                <span className="muted small">{dateShort(f.date).split(",")[0]}</span>
-                <strong>{temp(f.high_c, units)}</strong>
-                <span className="muted small">{temp(f.low_c, units)}</span>
-                {f.condition && <span className="muted small">{f.condition}</span>}
-                {f.precip_pct > 0 && <span className="muted small">{f.precip_pct}% rain</span>}
-              </div>
-            ))}
+          <div className="wx-facts small">
+            <span title={`Wind${dir ? ` from the ${dir}` : ""}, gusts ${speed(d.gust_kph, units)}`}><WxGlyph kind="wind" /> {dir ? `${dir} ` : ""}{speed(d.wind_kph, units)}{d.gust_kph != null && d.gust_kph > (d.wind_kph ?? 0) ? <span className="muted"> · gusts {speed(d.gust_kph, units)}</span> : null}</span>
+            {d.humidity_pct !== undefined && <span title="Humidity"><WxGlyph kind="drop" /> {d.humidity_pct}%</span>}
+            {d.today && d.today.precip_pct > 0 && <span title="Chance of rain today"><WxGlyph kind="umbrella" /> {d.today.precip_pct}%</span>}
           </div>
+          {(d.forecast ?? []).length > 0 && (
+            <div className="wx-days">
+              {(d.forecast ?? []).map((f) => (
+                <div key={f.date} className="wx-day" title={`${dateShort(f.date)}: ${f.condition ?? "—"}${f.precip_pct > 0 ? `, ${f.precip_pct}% rain` : ""}`}>
+                  <span className="wx-dow">{dateShort(f.date).split(",")[0]}</span>
+                  <WeatherIcon condition={f.condition} size={kiosk ? 40 : 34} />
+                  <strong>{deg(f.high_c, units)}</strong>
+                  <span className="muted">{deg(f.low_c, units)}</span>
+                  <span className={`wx-rain ${f.precip_pct > 0 ? "" : "none"}`}>{f.precip_pct > 0 ? `${f.precip_pct}%` : "\u00a0"}</span>
+                </div>
+              ))}
+            </div>
+          )}
+          {alerts.length === 0 && d.alerts_ok !== false && <p className="wx-ok small">✓ No weather alerts</p>}
         </>
       )}
     </Card>

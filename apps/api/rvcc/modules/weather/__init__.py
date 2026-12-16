@@ -27,7 +27,7 @@ from rvcc.modules.control_center import telemetry
 from rvcc.modules.control_center.providers import NotConfigured, polling_job
 
 ENTITY = "weather.current"
-CONDITIONS = ["Clear", "Partly cloudy", "Cloudy", "Light rain", "Windy"]
+CONDITIONS = ["Clear", "Partly cloudy", "Cloudy", "Light rain", "Windy", "Mostly clear", "Thunderstorm"]
 
 
 LOCATION = "location.fix"
@@ -102,7 +102,7 @@ async def poll(ctx: JobContext, db: AsyncSession) -> list[telemetry.Reading]:
     temp = 16 + 8 * math.sin((hour - 9) / 24 * 2 * math.pi) + random.uniform(-0.3, 0.3)
     wind = max(0, 12 + random.uniform(-4, 4))
     forecast = []
-    for d in range(1, 4):
+    for d in range(0, 6):
         day = (now + timedelta(days=d)).date().isoformat()
         hi = 20 + random.uniform(-4, 4)
         forecast.append({"date": day, "high_c": round(hi, 1), "low_c": round(hi - 10, 1),
@@ -115,7 +115,7 @@ async def poll(ctx: JobContext, db: AsyncSession) -> list[telemetry.Reading]:
     return [telemetry.Reading(ENTITY, {
         "place": place, "temperature_c": round(temp, 1), "humidity_pct": round(45 + random.uniform(-5, 5)),
         "condition": CONDITIONS[now.hour // 5 % len(CONDITIONS)], "wind_kph": round(wind, 1),
-        "gust_kph": round(wind * 1.6, 1), "forecast": forecast, "alerts": alerts,
+        "gust_kph": round(wind * 1.6, 1), "today": forecast[0], "forecast": forecast[1:], "alerts": alerts,
     }, freshness_seconds=max(1800, s.poll_seconds * 3))]
 
 
