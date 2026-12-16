@@ -15,8 +15,9 @@ class Settings(BaseSettings):
     # "auto": mark the session cookie Secure whenever the browser used HTTPS
     # (also behind a reverse proxy that sends X-Forwarded-Proto). true/false force it.
     cookie_secure: Literal["auto"] | bool = "auto"
-    # Demo mode labels all simulated data and allows the demo seed.
-    demo_mode: bool = True
+    # Demo mode runs the simulators (fake readings) and allows demo data. Off in production;
+    # the test suite and local development turn it on.
+    demo_mode: bool = False
     # How often the event dispatcher checks the outbox when not woken explicitly.
     outbox_poll_seconds: float = 2.0
     log_level: str = "INFO"

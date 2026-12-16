@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from rvcc.core import audit
 from rvcc.core.contract import CardSpec, ModuleManifest, NavEntry
-from rvcc.core.deps import current_user, require_role
+from rvcc.core.deps import current_user, require_demo_mode, require_role
 from rvcc.core.events import emit
 from rvcc.core.models import Role, User
 from rvcc.db import get_db
@@ -191,7 +191,8 @@ async def delete_stay(stay_id: uuid.UUID, user: User = Adult, db: AsyncSession =
 
 
 @router.post("/demo", response_model=list[StayOut], status_code=201)
-async def add_demo_stays(user: User = Depends(require_role(Role.admin)), db: AsyncSession = Depends(get_db)):
+async def add_demo_stays(user: User = Depends(require_role(Role.admin)), db: AsyncSession = Depends(get_db),
+                         _demo: None = Depends(require_demo_mode)):
     """Two sample stays: one running now and one next week. Clearly named as demos."""
     today = date.today()
     samples = [

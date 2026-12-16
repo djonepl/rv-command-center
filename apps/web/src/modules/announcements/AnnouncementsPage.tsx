@@ -6,6 +6,7 @@ import {
   KIND_LABEL, STATUS_LABEL, destinationSummary, statusClass, useAnnounce, useAnnouncementHistory, useAnnouncementsLiveSync,
   useAnnouncementsStatus, useClearQueue, useTestDestination,
 } from "./data";
+import { SpokenLog } from "./SpokenLog";
 
 const when = (iso: string) => new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" });
 
@@ -83,8 +84,11 @@ export function AnnouncementsPage() {
             </div>
           )}
 
+          <h3 className="module-group-title">SPOKEN ON THE SPEAKERS</h3>
+          <SpokenLog limit={50} />
+
           <div className="tile">
-            <h3>HISTORY</h3>
+            <h3>EVERY DELIVERY (ALSO SKIPPED, CANCELLED AND FAILED)</h3>
             <div className="row small">
               <select aria-label="Speaker" value={hDest} onChange={(e) => setHDest(e.target.value)}>
                 <option value="">All speakers</option>

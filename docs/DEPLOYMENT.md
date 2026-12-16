@@ -22,7 +22,7 @@ Nothing is exposed to the internet. Use a VPN for remote access.
 | `POSTGRES_PASSWORD` | (required) | A long random string, for example from `openssl rand -hex 24`. Keep it safe, because backups need it. |
 | `RVCC_HTTP_PORT` | `8088` | The one port published on the server. Pick any free port. |
 | `RVCC_COOKIE_SECURE` | `auto` | `auto` marks sign-in cookies Secure whenever the browser used HTTPS. Leave it on `auto`. |
-| `RVCC_DEMO_MODE` | `true` | Shows a **Demo** badge and allows demo users. |
+| `RVCC_DEMO_MODE` | `false` | `true` runs the simulators (fake readings, a **Demo** badge) and allows demo data and demo users. Keep it `false` with real equipment: modules without a real provider then show "Not set up" instead of fake values. |
 | `TZ` | `UTC` | Server time zone, used for logs. |
 
 ## Option A: Portainer stack (recommended with Portainer)
@@ -140,7 +140,7 @@ With a command-line install, `make backup` and `make restore FILE=...` do the sa
 
 ## Demo mode
 
-To add four placeholder users (password `demo-pass-1`), run `docker exec rvcc-api-1 python -m rvcc.cli seed-demo`. Set `RVCC_DEMO_MODE=false` once you use real equipment data.
+To add four placeholder users (password `demo-pass-1`), run `docker exec rvcc-api-1 python -m rvcc.cli seed-demo`. This needs `RVCC_DEMO_MODE=true`.
 
 ## Standalone HTTPS (no other reverse proxy)
 

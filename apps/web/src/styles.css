@@ -783,3 +783,8 @@ a.tk-col:hover { background: var(--panel-2); }
 .an-dest { border-top: 1px solid var(--border); padding: 8px 0; align-items: center; }
 .an-dest:first-of-type { border-top: 0; }
 .an-page .row { flex-wrap: wrap; gap: 8px; }
+.last-spoken { display: flex; gap: 8px; align-items: center; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border); }
+.last-spoken a { color: inherit; text-decoration: none; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.spoken-log .al-sev { background: transparent !important; font-size: 18px; }
+.module-tools { flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.module-group-title { margin: 18px 0 6px; font-size: 12px; letter-spacing: .08em; color: var(--muted); }

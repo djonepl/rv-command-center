@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { SpokenLog, useAnnouncementsOn } from "../announcements/SpokenLog";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, errorMessage, post, put } from "../../core/api";
 import { useMe, useModules } from "../../core/hooks";
@@ -7,21 +9,25 @@ import { useAlertRules, useAlerts } from "./data";
 import { ago } from "./format";
 import type { Alert, AlertAction, AlertRule, AlertRuleInput, Severity } from "./types";
 
-type Tab = "active" | "history" | "rules";
+type Tab = "active" | "history" | "spoken" | "rules";
 
 export function AlertsPage() {
   const me = useMe().data;
-  const [tab, setTab] = useState<Tab>("active");
+  const [params] = useSearchParams();
+  const [tab, setTab] = useState<Tab>((params.get("tab") as Tab) || "active");
   const admin = !!me && atLeast(me.role, "admin");
+  const spoken = useAnnouncementsOn();
   return (
     <section>
       <div className="row al-tabs" role="tablist">
         <button role="tab" className={`chip ${tab === "active" ? "on" : ""}`} aria-selected={tab === "active"} onClick={() => setTab("active")}>Active</button>
         <button role="tab" className={`chip ${tab === "history" ? "on" : ""}`} aria-selected={tab === "history"} onClick={() => setTab("history")}>History</button>
+        {spoken && <button role="tab" className={`chip ${tab === "spoken" ? "on" : ""}`} aria-selected={tab === "spoken"} onClick={() => setTab("spoken")}>Spoken on speakers</button>}
         {admin && <button role="tab" className={`chip ${tab === "rules" ? "on" : ""}`} aria-selected={tab === "rules"} onClick={() => setTab("rules")}>Custom alerts &amp; actions</button>}
       </div>
       {tab === "active" && <ActiveAlerts />}
       {tab === "history" && <AlertHistory />}
+      {tab === "spoken" && spoken && <SpokenLog />}
       {tab === "rules" && admin && <RulesPanel />}
     </section>
   );

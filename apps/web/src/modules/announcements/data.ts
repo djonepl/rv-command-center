@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, errorMessage, post } from "../../core/api";
 import { useRealtime } from "../../core/realtime";
-import type { AnnouncementsStatus, Delivery, DeliveryStatus, DestinationConfig } from "./types";
+import type { AnnouncementsStatus, Delivery, DeliveryStatus, DestinationConfig, SpokenLog } from "./types";
 
 export const useAnnouncementsStatus = (enabled = true) =>
   useQuery<AnnouncementsStatus>({
@@ -17,6 +17,24 @@ export const useAnnouncementHistory = (destination: string, status: string) =>
     queryFn: () => api(`/api/announcements/history?limit=200${destination ? `&destination=${encodeURIComponent(destination)}` : ""}${status ? `&status=${status}` : ""}`),
     refetchInterval: 60_000,
   });
+
+/** The speaker log: everything that was played, newest first. Readable by everyone signed in. */
+export const useSpokenLog = (limit = 50, enabled = true) =>
+  useQuery<SpokenLog>({
+    queryKey: ["announcements", "spoken", limit],
+    queryFn: () => api(`/api/announcements/spoken?limit=${limit}`),
+    refetchInterval: 60_000, enabled,
+  });
+
+export function useRepeatAnnouncement(onDone: (msg: string) => void) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => post<Result>(`/api/announcements/deliveries/${encodeURIComponent(id)}/repeat`),
+    onSuccess: (r) => onDone(resultText(r.deliveries)),
+    onError: (err) => onDone(errorMessage(err)),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["announcements"] }),
+  });
+}
 
 /** Refresh the page when an announcement is queued, played or dropped, or an alert changes. */
 export function useAnnouncementsLiveSync() {

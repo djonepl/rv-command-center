@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, errorMessage, post, put } from "../../core/api";
+import { useSystemInfo } from "../../core/hooks";
 import { DataBadge } from "./DataBadge";
 import { useCCSettings, useEquipment } from "./data";
 import { tempIn, tempOut, type Units } from "./format";
@@ -44,6 +45,7 @@ export function EquipmentPage() {
   const live = useEquipment();
   const units = useCCSettings().data?.units ?? "imperial";
   const qc = useQueryClient();
+  const demoMode = useSystemInfo().data?.demo_mode ?? false;
   const [editing, setEditing] = useState<Draft | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
@@ -72,7 +74,7 @@ export function EquipmentPage() {
     <>
       <div className="row cc-toolbar">
         <p className="muted grow">Everything the Control Center shows comes from this list. Add only what your RV has.</p>
-        {items.length === 0 && <button onClick={() => run(() => post("/api/control-center/equipment/demo"))}>Add demo equipment</button>}
+        {items.length === 0 && demoMode && <button onClick={() => run(() => post("/api/control-center/equipment/demo"))}>Add demo equipment</button>}
         <button className="primary" onClick={() => setEditing({ ...blank })}>Add equipment</button>
       </div>
       {error && <p className="error">{error}</p>}

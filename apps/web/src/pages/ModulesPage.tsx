@@ -55,7 +55,10 @@ export function ModulesPage() {
   });
 
   const name = (id: string) => modules.data?.find((m) => m.id === id)?.name ?? id;
-  const sorted = [...(modules.data ?? [])].sort((a, b) => Number(b.is_app) - Number(a.is_app) || a.name.localeCompare(b.name));
+  const [order, setOrder] = useState<Order>(() => (localStorage.getItem(ORDER_KEY) === "az" ? "az" : "group"));
+  const [filter, setFilter] = useState("");
+  const pickOrder = (o: Order) => { setOrder(o); localStorage.setItem(ORDER_KEY, o); };
+  const groups = groupModules(modules.data ?? [], order, filter);
 
   return (
     <section>
@@ -73,8 +76,19 @@ export function ModulesPage() {
           </div>
         </div>
       )}
+      <div className="row module-tools">
+        <input className="grow" type="search" placeholder="Find a module" aria-label="Find a module" value={filter} onChange={(e) => setFilter(e.target.value)} />
+        <div className="row" role="group" aria-label="Order">
+          <button type="button" className={`chip ${order === "group" ? "on" : ""}`} aria-pressed={order === "group"} onClick={() => pickOrder("group")}>By group</button>
+          <button type="button" className={`chip ${order === "az" ? "on" : ""}`} aria-pressed={order === "az"} onClick={() => pickOrder("az")}>A–Z</button>
+        </div>
+      </div>
+      {groups.length === 0 && <p className="muted">No module matches “{filter}”.</p>}
+      {groups.map(([group, list]) => (
+      <div key={group || "all"}>
+      {group && <h3 className="module-group-title">{group.toUpperCase()}</h3>}
       <div className="tile list">
-        {sorted.map((m) => (
+        {list.map((m) => (
           <div key={m.id} id={`module-${m.id}`} className="list-item">
             <div className="row">
               <div className="grow">
@@ -102,8 +116,29 @@ export function ModulesPage() {
           </div>
         ))}
       </div>
+      </div>
+      ))}
     </section>
   );
+}
+
+type Order = "group" | "az";
+const ORDER_KEY = "rvcc.modules.order";
+
+/** Modules A–Z, either in one list or in groups (Apps first, Other last, the rest A–Z). */
+export function groupModules(all: ModuleInfo[], order: Order, filter = ""): [string, ModuleInfo[]][] {
+  const f = filter.trim().toLowerCase();
+  const list = all.filter((m) => !f || m.name.toLowerCase().includes(f) || m.description.toLowerCase().includes(f))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  if (list.length === 0) return [];
+  if (order === "az") return [["", list]];
+  const by = new Map<string, ModuleInfo[]>();
+  for (const m of list) {
+    const g = m.category || "Other";
+    by.set(g, [...(by.get(g) ?? []), m]);
+  }
+  const rank = (g: string) => (g === "Apps" ? 0 : g === "Other" ? 2 : 1);
+  return [...by.entries()].sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b));
 }
 
 interface SettingsPayload {

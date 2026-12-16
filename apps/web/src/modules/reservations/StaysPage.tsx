@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, errorMessage, post, put } from "../../core/api";
-import { useMe } from "../../core/hooks";
+import { useMe, useSystemInfo } from "../../core/hooks";
 import { atLeast } from "../../core/types";
 import { useControlCenterLiveSync, useStays } from "../control_center/data";
 import { countdown, dateShort, timeIn } from "../control_center/format";
@@ -26,6 +26,7 @@ const blank = (): Draft => ({
 export function StaysPage() {
   useControlCenterLiveSync();
   const me = useMe().data!;
+  const demoMode = useSystemInfo().data?.demo_mode ?? false;
   const [showPast, setShowPast] = useState(false);
   const stays = useStays(showPast);
   const qc = useQueryClient();
@@ -51,7 +52,7 @@ export function StaysPage() {
     <section>
       <PageHeader title="Stays">
         <label className="check"><input type="checkbox" role="switch" checked={showPast} onChange={(e) => setShowPast(e.target.checked)} /> Show past</label>
-        {canEdit && list.length === 0 && atLeast(me.role, "admin") && <button onClick={() => run(() => post("/api/reservations/demo"))}>Add demo stays</button>}
+        {canEdit && demoMode && list.length === 0 && atLeast(me.role, "admin") && <button onClick={() => run(() => post("/api/reservations/demo"))}>Add demo stays</button>}
         {canEdit && <button className="primary" onClick={() => setEditing(blank())}>Add stay</button>}
       </PageHeader>
       {error && <p className="error">{error}</p>}

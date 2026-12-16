@@ -56,7 +56,7 @@ class Thresholds:
     battery_low_pct: float = 20
     battery_critical_pct: float = 10
     quality_poor_pct: float = 50
-    stale_minutes: float = 10
+    stale_minutes: float = 120
 
 
 def level_status(pct: float | None, t: Thresholds) -> str:

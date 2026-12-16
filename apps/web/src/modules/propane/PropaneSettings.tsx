@@ -79,6 +79,15 @@ export function PropaneSettings() {
         <input type="checkbox" checked={Boolean(draft.alerts)} onChange={(e) => setDraft({ ...draft, alerts: e.target.checked })} />
         <span>Raise alerts</span>
       </label>
+      <label className="field">
+        <span>When a sensor stops reporting</span>
+        <select value={String(draft.sensor_alert_level ?? "info")} onChange={(e) => setDraft({ ...draft, sensor_alert_level: e.target.value })}>
+          <option value="info">Info: show it in Alerts, don't announce it</option>
+          <option value="warning">Warning: an alert (announced on speakers that take warnings)</option>
+          <option value="off">Nothing: only the tank card shows it as stale</option>
+        </select>
+        <small className="muted">Mopeka sensors report rarely while the level holds steady, so "Stale after" should be generous (default 120 minutes).</small>
+      </label>
 
       <h3>TANKS ({draft.tanks.length})</h3>
       {draft.tanks.map((t, i) => (

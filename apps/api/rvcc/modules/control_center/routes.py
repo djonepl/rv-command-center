@@ -6,7 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from rvcc.core import audit
-from rvcc.core.deps import current_user, require_role
+from rvcc.core.deps import current_user, require_demo_mode, require_role
 from rvcc.core.events import emit
 from rvcc.core.models import Role, User
 from rvcc.db import get_db
@@ -126,7 +126,8 @@ async def reorder_equipment(ids: list[str], _: User = Admin, db: AsyncSession = 
 
 
 @router.post("/equipment/demo", response_model=list[EquipmentOut], status_code=201)
-async def add_demo_equipment(user: User = Admin, db: AsyncSession = Depends(get_db)):
+async def add_demo_equipment(user: User = Admin, db: AsyncSession = Depends(get_db),
+                             _demo: None = Depends(require_demo_mode)):
     """Add a sample set of equipment so the simulator has something to show. Edit or delete freely."""
     from .demo import DEMO_EQUIPMENT
 

@@ -6,6 +6,7 @@ from collections.abc import Awaitable, Callable
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from rvcc.config import get_settings
 from rvcc.core.contract import JobContext, JobSpec
 from rvcc.core.models import ModuleState
 from rvcc.db import db as database
@@ -29,6 +30,14 @@ async def _set_health(session: AsyncSession, module_id: str, health: str, detail
         await session.commit()
 
 
+SIMULATOR_OFF = "Not set up yet: choose a real provider in this module's settings (the simulator only runs in demo mode)."
+
+
+def _simulated(ctx: JobContext) -> bool:
+    """True when the module's provider is the simulator (every polling module defaults to it)."""
+    return ctx.settings.get("provider", telemetry.SIMULATED) == telemetry.SIMULATED
+
+
 def polling_job(module_id: str, poll: PollFn, default_seconds: float = 15) -> JobSpec:
     async def run(ctx: JobContext) -> None:
         async with database.session() as session:
@@ -37,6 +46,11 @@ def polling_job(module_id: str, poll: PollFn, default_seconds: float = 15) -> Jo
                     # Jobs get settings without secrets; providers need passwords and keys.
                     full = await ctx.registry.full_settings(session, module_id)
                     ctx = JobContext(module_id=ctx.module_id, settings={**ctx.settings, **full}, registry=ctx.registry)
+                if not get_settings().demo_mode and _simulated(ctx):
+                    # No fake values outside demo mode: the cards say "Not set up" instead.
+                    await telemetry.clear_simulated(session, module_id)
+                    await _set_health(session, module_id, "unknown", SIMULATOR_OFF)
+                    return
                 readings = await poll(ctx, session)
                 await telemetry.write(session, module_id, readings)
                 await _set_health(session, module_id, "ok", f"{len(readings)} readings · {ctx.settings.get('provider', 'simulated')}")
