@@ -9,7 +9,7 @@ import { UtilityTile } from "./Utilities";
 import { LightTile } from "./LightControl";
 import { TankRow } from "./Tanks";
 import { isMotion, MotionList } from "./Motion";
-import { isLight, isTank, shownState, useCompass, useGroupCommand } from "./data";
+import { inControls, isTank, shownState, useCompass, useGroupCommand } from "./data";
 
 function Head({ title, to, badge }: { title: string; to: string; badge?: React.ReactNode }) {
   return (
@@ -25,13 +25,13 @@ export function LightingCard({ kiosk }: CardProps) {
   const q = useCompass();
   const [msg, setMsg] = useState<string | null>(null);
   const group = useGroupCommand(setMsg);
-  const lights = (q.data?.devices ?? []).filter((d) => isLight(d) && d.dashboard);
+  const lights = (q.data?.devices ?? []).filter((d) => inControls(d) && d.dashboard);
   const anyOn = lights.some((d) => shownState(d).on);
   return (
     <section className="tile cc-card cp-card">
       <Head title="Lighting" to="/lighting" badge={q.data && q.data.health.status !== "healthy" ? <HealthBadge data={q.data} /> : undefined} />
       {!q.data ? <p className="muted cc-empty">{q.isError ? "Lighting unavailable." : "Loading…"}</p>
-        : lights.length === 0 ? <p className="muted cc-empty">No lights shown. An admin can choose them under Modules › Compass Connect.</p> : (
+        : lights.length === 0 ? <p className="muted cc-empty">No lights shown. An admin can choose them under Settings › Lighting.</p> : (
           <>
             <div className={`light-grid ${kiosk ? "light-grid-kiosk" : ""}`}>
               {lights.map((d) => <LightTile key={d.key} d={d} compact onError={setMsg} />)}

@@ -104,6 +104,9 @@ def device_view(d: Any, c: Cached, *, last_brightness: int | None = None) -> dic
         "entity_id": d.entity_id, "found": c.found, "available": c.available,
         "state": c.state, "unit": c.unit, "last_changed": c.last_changed, "reported_at": c.reported_at,
         "controls": list(kind.controls), "raw_diagnostics": raw_diagnostics(c),
+        # Lighting registry: where the light comes from and where it shows up.
+        "source": d.source, "manufacturer": d.manufacturer, "model": d.model, "integration": d.integration,
+        "show_floorplan": d.show_floorplan, "show_controls": d.show_controls, "include_in_all": d.include_in_all,
     }
     if kind.domain in ("light", "switch", "binary_sensor"):
         view["is_on"] = on_off(c)
@@ -187,3 +190,29 @@ def gateway_health(entities: dict[str, str | None], cached: dict[str, Cached], h
         status, detail = "healthy", None
     return {"status": status, "label": HEALTH_LABEL[status], "detail": detail, "values": values,
             "data_healthy_attributes": attrs, "in_motion_lockout": values["in_motion_lockout"]["value"]}
+
+
+def device_info(firmware: Cached | None, firmware_entity: str | None, power_on: Cached | None,
+                power_on_entity: str | None) -> dict:
+    """Read-only device details for settings: firmware (an update.* entity) and the relay's power-on
+    behaviour (a select.* entity). Shown only; RV Central never installs updates or changes the option."""
+    out: dict[str, Any] = {}
+    if firmware_entity:
+        f = firmware or MISSING
+        a = f.attributes
+        out["firmware"] = {
+            "entity_id": firmware_entity, "found": f.found, "available": f.available,
+            "installed_version": a.get("installed_version") if f.available else None,
+            "latest_version": a.get("latest_version") if f.available else None,
+            "update_available": (f.state or "").lower() == "on" if f.available else None,
+            "title": a.get("title") if f.available else None,
+        }
+    if power_on_entity:
+        p = power_on or MISSING
+        opts = p.attributes.get("options")
+        out["power_on"] = {
+            "entity_id": power_on_entity, "found": p.found, "available": p.available,
+            "option": p.state if p.available else None,
+            "options": [str(o) for o in opts] if isinstance(opts, list) else [],
+        }
+    return out

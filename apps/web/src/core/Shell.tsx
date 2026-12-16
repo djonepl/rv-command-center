@@ -8,6 +8,7 @@ import { atLeast, type ModuleInfo, type User } from "./types";
 import { modulePages } from "../modules";
 import { Kiosk, useKioskReturn } from "../modules/control_center/Kiosk";
 import { AlertBell } from "../modules/control_center/AlertBell";
+import { LightingRegistryPage } from "../modules/compass/LightingRegistry";
 import { ModulesPage } from "../pages/ModulesPage";
 import { UsersPage } from "../pages/UsersPage";
 import { AccountPage, AuditPage } from "../pages/AccountPages";
@@ -23,6 +24,8 @@ function navFor(user: User, modules: ModuleInfo[]): NavItem[] {
   const settings: NavItem[] = atLeast(user.role, "admin")
     ? [
         { id: "modules", label: "Modules", path: "/settings/modules", icon: "modules", section: "settings" },
+        ...(modules.some((m) => m.id === "compass" && m.enabled)
+          ? [{ id: "lighting-settings", label: "Lighting", path: "/settings/lighting", icon: "bulb", section: "settings" as const }] : []),
         { id: "users", label: "Users", path: "/settings/users", icon: "users", section: "settings" },
         { id: "audit", label: "Audit", path: "/settings/audit", icon: "audit", section: "settings" },
       ]
@@ -171,6 +174,7 @@ export function Shell({ user, theme, setTheme }: { user: User; theme: Theme; set
               {atLeast(user.role, "admin") && (
                 <>
                   <Route path="/settings/modules" element={<ModulesPage />} />
+                  <Route path="/settings/lighting" element={list.find((m) => m.id === "compass")?.enabled ? <LightingRegistryPage /> : <DisabledNotice module={list.find((m) => m.id === "compass")} />} />
                   <Route path="/settings/users" element={<UsersPage />} />
                   <Route path="/settings/audit" element={<AuditPage />} />
                 </>

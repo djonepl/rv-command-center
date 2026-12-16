@@ -167,6 +167,7 @@ export function CompassSettings() {
       <datalist id="cp-entities">{(entities.data?.items ?? []).filter((e) => e.entity_id.includes("compass") || e.entity_id.includes("onecontrol")).map((e) => <option key={e.entity_id} value={e.entity_id}>{e.name}</option>)}</datalist>
       <datalist id="cp-rooms">{[...new Set(draft.devices.map((d) => d.room).filter(Boolean))].map((r) => <option key={r} value={r} />)}</datalist>
       <p className="muted small">Readings and commands go through Home Assistant (OneControl integration). The controller advertises equipment that may not be installed: mark it here. These settings only change RV Central, never the Lippert controller. Slides, awnings, leveling and the generator are always monitoring only.</p>
+      <p className="small">Lights from any Home Assistant integration (SONOFF, Matter, Zigbee…) are added and mapped under <a href="/settings/lighting">Settings › Lighting</a>. They share the lighting settings below.</p>
       <h3>SUBMODULES</h3>
       <div className="pt-form-grid">
         {Object.entries(info.submodules).map(([k, label]) => (

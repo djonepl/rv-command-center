@@ -64,6 +64,9 @@ export function shownState(d: DeviceNow): { on: boolean | null; brightness: numb
 }
 
 export const isLight = (d: DeviceNow) => d.submodule === "lighting";
+/** Lights shown in the lighting controls (cards, Lighting page) and on the floorplan: registry flags. */
+export const inControls = (d: DeviceNow) => isLight(d) && d.show_controls !== false;
+export const onPlan = (d: DeviceNow) => !isLight(d) || d.show_floorplan !== false;
 export const isTank = (d: DeviceNow) => d.kind === "holding_tank";
 
 /** Lights grouped by room, rooms in the order of their first light. */

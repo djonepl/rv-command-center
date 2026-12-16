@@ -173,11 +173,14 @@ async def test_connectivity_alerts(admin):
             await telemetry.write(s, module, [telemetry.Reading(entity, value, source="real")], broadcast=False)
 
     await put("network.status", {"active_wan": "Cellular", "failover_active": True, "wans": [{}]}, "network")
-    await put("starlink.status", {"alerts": ["thermal_throttle"]}, "starlink")
+    await put("starlink.status", {"alerts": ["thermal_throttle", "install_pending"]}, "starlink")
     await put("unifi.status", {"devices": [{"id": "d2", "name": "Rear AP", "is_ap": True, "state": "offline"}]}, "unifi")
     await admin.post("/api/alerts/evaluate")
     titles = sorted(a["title"] for a in (await admin.get("/api/alerts")).json())
-    assert titles == ["Starlink: thermal throttle", "Using backup internet: Cellular", "Wi-Fi access point offline: Rear AP"]
+    assert titles == ["Starlink: firmware ready for update", "Starlink: thermal throttle", "Using backup internet: Cellular",
+                      "Wi-Fi access point offline: Rear AP"]
+    fw = next(a for a in (await admin.get("/api/alerts")).json() if a["title"] == "Starlink: firmware ready for update")
+    assert fw["severity"] == "info"  # a routine dish notice, not a problem
 
 
 async def test_gpsd_location_with_phone_fallback(admin, app, monkeypatch):

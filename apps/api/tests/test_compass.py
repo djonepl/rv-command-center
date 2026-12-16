@@ -146,8 +146,11 @@ def test_defaults_map_every_entity_from_the_spec():
     s = compass.CompassSettings()
     keys = {d.key: d for d in s.devices}
     assert len([d for d in s.devices if d.kind == "dimmable_light"]) == 4
-    assert len([d for d in s.devices if d.kind == "switched_light"]) == 4
+    assert len([d for d in s.devices if d.kind == "switched_light" and d.source == "compass"]) == 4
     assert len([d for d in s.devices if d.kind == "holding_tank"]) == 5
+    # 0.24.0: the master bathroom's SONOFF relay, a switch entity treated as a light (not Compass hardware).
+    mb = keys["master_bathroom_light"]
+    assert (mb.kind, mb.source, mb.entity_id) == ("switched_light", "ha", "switch.master_bathroom_master_bathroom_light")
     assert keys["slide_ceiling_light"].enabled is False and keys["slide_ceiling_light"].installed == "unverified"
     assert not s.submodule_on("generator") and s.submodule_on("lighting")
     assert all(d.capacity_gal is None for d in s.devices)  # never invented

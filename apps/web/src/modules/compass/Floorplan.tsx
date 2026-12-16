@@ -12,7 +12,7 @@ import type { SonosPlayer } from "../sonos/types";
 import { SpeakerIcon, SpeakerPopover } from "../sonos/SpeakerMap";
 import { OutletLayer } from "../outlets/OutletMap";
 import { Bulb, Dimmer } from "./LightControl";
-import { isLight, shownState, useCommand } from "./data";
+import { isLight, onPlan, shownState, useCommand } from "./data";
 import type { CompassNow, DeviceNow } from "./types";
 
 type Pos = { x: number; y: number };
@@ -132,8 +132,8 @@ export function Floorplan({ data, admin = false, compact = false, onError }: {
     return <p className="muted small">No floorplan yet. {admin ? "Upload one under Modules › Compass Connect › Floorplan." : "An admin can upload one."}</p>;
   }
   const posOf = (d: DeviceNow): Pos | null => (d.key in draft ? draft[d.key] : d.floorplan);
-  const placed = data.devices.filter((d) => posOf(d));
-  const unplaced = data.devices.filter((d) => !posOf(d) && (isLight(d) || ["holding_tank", "water_pump", "tank_heater"].includes(d.kind)));
+  const placed = data.devices.filter((d) => posOf(d) && onPlan(d));
+  const unplaced = data.devices.filter((d) => !posOf(d) && onPlan(d) && (isLight(d) || ["holding_tank", "water_pump", "tank_heater"].includes(d.kind)));
   const lpPos = (t: TankNow): Pos | null => (LP + t.key in draft ? draft[LP + t.key] : t.floorplan ?? null);
   const lpPlaced = lpTanks.filter((t) => lpPos(t));
   const lpUnplaced = lpTanks.filter((t) => !lpPos(t));
