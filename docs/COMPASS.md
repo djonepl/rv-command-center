@@ -22,6 +22,33 @@ Turn the module on under **Modules › Compass Connect**. It needs the Home Assi
   leveler, connection and admin **advanced diagnostics**, a **Slides & leveling** dashboard card and an
   **RV status** panel on the travel checklist (0.13.0, below).
 
+## Lighting registry (0.24.0)
+
+All RV lighting is one system, whatever the hardware. Compass lights and lights from any other Home
+Assistant integration (the first: a SONOFF MINI-D relay over Matter in the master bathroom) are all
+lighting devices in these settings, stored in the RV server's database. They share the Lighting page, the
+dashboard card, the floorplan, room power buttons, scenes and All lights off.
+
+Manage them under **Settings › Lighting** (admins):
+
+- **Add a light from Home Assistant**: `light.*` entities are suggested; `switch.*` entities are offered as
+  possible lights and need a confirmation (other switches run pumps, heaters and equipment). Entities already
+  used in Compass or Smart Outlets are marked and left out, so nothing is set up twice.
+- Per light: entity, display name, room, manufacturer, model, integration, on/off or dimmable (dimmable needs a
+  `light.*` entity), icon, floorplan position (or **Place icons** on the Lighting page), shown in lighting
+  controls, on the dashboard card, on the floorplan, in All lights, enabled, display order.
+- **Hardware**: *Compass* lights wait for a healthy Compass gateway before a command is sent; *other Home
+  Assistant* lights don't.
+- **Device details**: optional firmware (`update.*`) and power-on behaviour (`select.*`) entities, shown
+  read-only. RV Central never installs firmware or changes relay settings.
+
+The service is chosen from the entity id: `switch.turn_on/off` for `switch.*`, `light.turn_on/off` (with
+`brightness_pct` when dimmable) for `light.*`. Changes apply at once; no rebuild or restart.
+
+API (admin): `GET /api/compass/lighting/registry`, `GET /api/compass/lighting/discover`,
+`POST /api/compass/lighting/lights`, `PATCH /api/compass/lighting/lights/{key}`,
+`DELETE /api/compass/lighting/lights/{key}`.
+
 ## Floorplan
 
 Upload the floorplan image under **Modules › Compass Connect › Floorplan**. The image is stored in

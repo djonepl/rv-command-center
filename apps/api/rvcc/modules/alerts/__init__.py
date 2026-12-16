@@ -94,6 +94,14 @@ def weather_conditions(v: telemetry.ReadingView) -> list[Condition]:
     return out
 
 
+# Dish flags that are routine notices, not problems: shown as info with a plain explanation.
+STARLINK_INFO_ALERTS: dict[str, tuple[str, str]] = {
+    "install_pending": ("Starlink: firmware ready for update",
+                        "The dish has downloaded a firmware update and will install it on its own, usually while idle "
+                        "(often overnight). Installing reboots the dish briefly. This clears once the update is in."),
+}
+
+
 def connectivity_conditions(views: dict[str, telemetry.ReadingView]) -> list[Condition]:
     """Internet failover, Starlink dish alerts and Wi-Fi access points that dropped off."""
     out: list[Condition] = []
@@ -107,6 +115,10 @@ def connectivity_conditions(views: dict[str, telemetry.ReadingView]) -> list[Con
     sl = views.get("starlink.status")
     if sl and sl.status in ("live", "demo") and isinstance(sl.value, dict):
         for a in sl.value.get("alerts") or []:
+            if a in STARLINK_INFO_ALERTS:
+                title, detail = STARLINK_INFO_ALERTS[a]
+                out.append(Condition(f"starlink:{a}", "info", title, detail, "starlink", "starlink.status"))
+                continue
             out.append(Condition(f"starlink:{a}", "warning", f"Starlink: {a.replace('_', ' ')}", "", "starlink", "starlink.status"))
     wifi = views.get("unifi.status")
     if wifi and wifi.status in ("live", "demo") and isinstance(wifi.value, dict):

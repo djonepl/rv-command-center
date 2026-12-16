@@ -43,14 +43,22 @@ class Kind:
     default_control_role: str = "none"
     # Hide while Home Assistant reports the entity unavailable (sensors that often have no data).
     hide_when_unavailable: bool = False
+    # Other entity domains accepted besides `domain`. An on/off light can be a light.* or a switch.*
+    # entity (a relay such as a SONOFF MINI-D shows up in Home Assistant as a switch, often an "outlet").
+    also_domains: tuple[str, ...] = ()
+
+    @property
+    def domains(self) -> tuple[str, ...]:
+        return (self.domain, *self.also_domains)
 
     def public(self) -> dict:
-        return asdict(self) | {"submodule_label": SUBMODULES[self.submodule]}
+        return asdict(self) | {"submodule_label": SUBMODULES[self.submodule], "domains": list(self.domains)}
 
 
 KINDS: dict[str, Kind] = {k.key: k for k in (
     Kind("dimmable_light", "Dimmable light", "lighting", "light", ("on", "off", "brightness"), "bulb", "member"),
-    Kind("switched_light", "On/off light", "lighting", "switch", ("on", "off"), "bulb", "member"),
+    Kind("switched_light", "On/off light", "lighting", "switch", ("on", "off"), "bulb", "member",
+         also_domains=("light",)),
     Kind("holding_tank", "Holding tank", "tanks", "sensor", (), "tank"),
     Kind("water_pump", "Water pump", "water", "switch", ("on", "off"), "pump", "adult"),
     Kind("tank_heater", "Tank heater", "water", "switch", ("on", "off"), "heater", "adult"),
@@ -65,6 +73,16 @@ KINDS: dict[str, Kind] = {k.key: k for k in (
 )}
 
 LIGHT_KINDS = {k for k, v in KINDS.items() if v.submodule == "lighting"}
+
+# Where a light's hardware is reached. "compass": through the Lippert controller and the OneControl gateway,
+# so commands wait for a healthy gateway. "ha": any other Home Assistant device (SONOFF/Matter relays, Zigbee
+# bulbs...), which does not depend on the Compass gateway.
+LIGHT_SOURCES = {"compass": "Compass Connect (Lippert)", "ha": "Other Home Assistant device"}
+
+
+def entity_domain(entity_id: str) -> str:
+    """The Home Assistant domain of an entity id: what decides the service to call (switch.turn_on, light.turn_on)."""
+    return entity_id.split(".", 1)[0]
 
 TANK_TYPES = ("fresh", "grey", "black")
 
@@ -94,11 +112,27 @@ DEFAULT_GATEWAY = {
 HEALTH_ATTRIBUTES = ("transport", "raw_gateway_connected", "raw_gateway_authenticated", "last_event_age_seconds")
 
 
+# The first light outside Compass (2026-12-16): a SONOFF MINI-D dry-contact relay behind the master bathroom's
+# wall switch, in Home Assistant through Matter over Wi-Fi. Home Assistant calls it an outlet; RV Central
+# treats it as a light. Its relay settings (power-on behaviour) are shown read-only and never changed here.
+# Placed in the master bathroom next to the master bedroom (not the bunkhouse bathroom); x/y are % of the plan.
+MASTER_BATHROOM_LIGHT = {
+    "key": "master_bathroom_light", "kind": "switched_light",
+    "entity": "switch.master_bathroom_master_bathroom_light", "name": "Master Bathroom Light",
+    "room": "Master Bathroom", "source": "ha", "manufacturer": "SONOFF", "model": "MINI-D", "integration": "Matter",
+    "icon": "bulb", "floorplan": {"x": 65.0, "y": 34.0},
+    "firmware_entity": "update.master_bathroom_master_bathroom_light_firmware",
+    "power_on_entity": "select.master_bathroom_master_bathroom_light_power_on_behavior",
+}
+
+
 def default_devices() -> list[dict]:
     """The equipment found on the 2027 Influence 3904BH (ha-onecontrol 1.0.62), as plain dicts."""
     d: list[dict] = []
 
     def add(key, kind, entity, name, room="", **extra):
+        if kind in LIGHT_KINDS and "source" not in extra:
+            extra |= {"source": "compass", "manufacturer": "Lippert", "integration": "OneControl"}
         d.append({"key": key, "kind": kind, "entity_id": entity, "name": name, "room": room,
                   "order": (len(d) + 1) * 10, **extra})
 
@@ -112,6 +146,7 @@ def default_devices() -> list[dict]:
     # Not known to correspond to a real light yet: hidden until its physical function is identified.
     add("slide_ceiling_light", "switched_light", "switch.gd_compass_slide_ceiling_light", "Slide Ceiling Light",
         "Living", installed="unverified", enabled=False, dashboard=False)
+    add(**MASTER_BATHROOM_LIGHT)
     # Which numbered grey/black tank is which bathroom or kitchen is not known yet. No capacities:
     # individual capacities are unverified and must not be guessed.
     add("fresh", "holding_tank", "sensor.gd_compass_fresh_tank_level", "Fresh Water", tank_type="fresh")

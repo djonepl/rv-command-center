@@ -4,6 +4,26 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-16
+
+### Added
+- **One lighting system for every light**: lights from any Home Assistant integration (SONOFF relays over Matter, Zigbee bulbs, …) sit next to the Compass lights on the Lighting page, the dashboard card, the floorplan, room power buttons, scenes and **All lights off**, with the same tiles and icons. Adding a light needs no code change, rebuild or restart.
+- **Master Bathroom Light**: the SONOFF MINI-D dry-contact relay behind the master bathroom wall switch (`switch.master_bathroom_master_bathroom_light`, Matter). Home Assistant calls it an outlet; RV Central treats it as an on/off light (bulb icon, no brightness slider). It follows the wall switch and Home Assistant, shows Unavailable when disconnected (commands are blocked then), and is placed on the floorplan in the master bathroom next to the master bedroom (drag it with **Place icons** if needed). It does not wait for the Compass gateway.
+- **Settings › Lighting** (admins): the lighting registry. Every light has its entity, display name, room, manufacturer, model, integration, on/off or dimmable, icon, floorplan position, and switches for floorplan, lighting controls, dashboard card, All lights and enabled, plus display order. **Add a light from Home Assistant** lists discovered `light.*` entities as suggestions and `switch.*` entities only as possible lights: a switch becomes a light only after you confirm it (other switches run pumps, heaters and equipment). Entities already set up (in Compass or Smart Outlets) are marked so nothing is mapped twice. Edit or remove mappings at any time; removing also takes the light out of its scenes. API: `GET /api/compass/lighting/registry`, `GET /api/compass/lighting/discover`, `POST /api/compass/lighting/lights`, `PATCH`/`DELETE /api/compass/lighting/lights/{key}`.
+- **Device details**: a light can show its firmware (`update.*`) and power-on behaviour (`select.*`) in settings, read-only. RV Central never installs firmware or changes relay configuration.
+
+### Changed
+- Commands use the service of the entity's own domain: `switch.turn_on/off` for `switch.*`, `light.turn_on/off` (with `brightness_pct` when dimmable) for `light.*`, whatever the light looks like in RV Central. An on/off light may now be a `light.*` or `switch.*` entity.
+- **Room cards** on the Lighting page have a round power button aligned with the room name (amber while any light in the room is on) instead of the "Room on/off" text button.
+
+- **Starlink "install pending"** is now an info notice titled "Starlink: firmware ready for update", with a line explaining that the dish installs it on its own (usually overnight, with a short reboot). Other dish alerts stay warnings.
+
+### Fixed
+- **Sonos popover on the floorplan**: the album art no longer covers the speaker name.
+
+### Upgrade notes
+- Migration 0018 marks the existing Compass lights as Compass hardware and adds the Master Bathroom Light. Names, rooms, positions, dimming and scenes are unchanged.
+
 ## [0.23.0] - 2026-12-16
 
 ### Changed

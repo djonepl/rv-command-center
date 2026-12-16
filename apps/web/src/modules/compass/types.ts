@@ -57,6 +57,43 @@ export interface DeviceNow {
   // water pump, tank heater
   on_seconds_24h?: number | null;
   on_since?: string | null;
+  // lighting registry (0.24.0): any Home Assistant light next to the Compass lights
+  source?: "compass" | "ha";
+  manufacturer?: string;
+  model?: string;
+  integration?: string;
+  show_floorplan?: boolean;
+  show_controls?: boolean;
+  include_in_all?: boolean;
+  device_info?: DeviceInfo;
+}
+
+export interface DeviceInfo {
+  firmware?: { entity_id: string; found: boolean; available: boolean; installed_version: string | null; latest_version: string | null; update_available: boolean | null; title: string | null };
+  power_on?: { entity_id: string; found: boolean; available: boolean; option: string | null; options: string[] };
+}
+
+export interface RegistryLight extends DeviceNow { dimmable: boolean; domain: string; also_used_by: string | null }
+export interface LightingRegistry {
+  lights: RegistryLight[];
+  sources: Record<string, string>;
+  lighting_enabled: boolean;
+  floorplan: { width: number; height: number; version: number } | null;
+}
+export interface LightCandidate {
+  entity_id: string;
+  name: string | null;
+  domain: "light" | "switch";
+  state: string | null;
+  device_class: string | null;
+  available: boolean;
+  dimmable_possible: boolean;
+  suggestion: "light" | "possible_light" | "switch";
+  needs_confirmation: boolean;
+  used_by: string | null;
+  firmware_entity: string | null;
+  power_on_entity: string | null;
+  gd_compass: boolean;
 }
 
 export interface SceneAction { device: string; on: boolean; brightness_pct: number | null }

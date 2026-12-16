@@ -45,8 +45,8 @@ from . import history as hist
 from . import state as st
 from . import events as ev
 from .models import CompassEvent, CompassFloorplan
-from .kinds import (DEFAULT_GATEWAY, GATEWAY, KINDS, ROLES, SUBMODULES, SUBMODULES_OFF_BY_DEFAULT, TANK_TYPES,
-                    default_devices)
+from .kinds import (DEFAULT_GATEWAY, GATEWAY, KINDS, LIGHT_SOURCES, ROLES, SUBMODULES, SUBMODULES_OFF_BY_DEFAULT,
+                    TANK_TYPES, default_devices, entity_domain)
 
 log = logging.getLogger("rvcc.compass")
 
@@ -90,6 +90,19 @@ class DeviceConfig(BaseModel):
     approaching_pct: float | None = Field(None, ge=0, le=100, title="Approaching full at or above (%)")
     full_pct: float | None = Field(None, ge=0, le=100, title="Full at or above (%)")
     keep_days: int = Field(90, ge=1, le=3650, title="Keep history (days)")
+    # Lighting registry (0.24.0): lights from any Home Assistant integration next to the Compass lights.
+    source: Literal["compass", "ha"] = Field("compass", title="Hardware",
+                                             description="compass = through the Lippert controller (commands need a "
+                                                         "healthy gateway); ha = any other Home Assistant device.")
+    manufacturer: str = Field("", max_length=40, title="Manufacturer")
+    model: str = Field("", max_length=40, title="Model")
+    integration: str = Field("", max_length=40, title="Integration", description="For example OneControl, Matter, Zigbee.")
+    show_floorplan: bool = Field(True, title="Show on the floorplan")
+    show_controls: bool = Field(True, title="Show in lighting controls")
+    include_in_all: bool = Field(True, title="Include in All lights commands")
+    # Read-only device details shown in settings (never changed by RV Central).
+    firmware_entity: str | None = Field(None, max_length=255, title="Firmware entity (update.…)")
+    power_on_entity: str | None = Field(None, max_length=255, title="Power-on behaviour entity (select.…)")
 
     @field_validator("entity_id")
     @classmethod
@@ -99,13 +112,23 @@ class DeviceConfig(BaseModel):
             raise ValueError(f"{v!r} is not a Home Assistant entity id.")
         return v
 
+    @field_validator("firmware_entity", "power_on_entity")
+    @classmethod
+    def _extra_entity(cls, v: str | None, info) -> str | None:
+        v = (v or "").strip() or None
+        need = "update" if info.field_name == "firmware_entity" else "select"
+        if v is not None and (not v.startswith(need + ".") or " " in v):
+            raise ValueError(f"{v!r} is not a {need}.… entity.")
+        return v
+
     @model_validator(mode="after")
     def _check(self):
         kind = KINDS.get(self.kind)
         if kind is None:
             raise ValueError(f"Unknown equipment kind {self.kind!r}. Known: {', '.join(KINDS)}.")
-        if not self.entity_id.startswith(kind.domain + "."):
-            raise ValueError(f"{self.name}: a {kind.label.lower()} needs a {kind.domain}.… entity.")
+        if entity_domain(self.entity_id) not in kind.domains:
+            raise ValueError(f"{self.name}: a {kind.label.lower()} needs a "
+                             f"{' or '.join(x + '.…' for x in kind.domains)} entity.")
         if self.control_role not in (None, "none") and not kind.controls:
             raise ValueError(f"{self.name}: {kind.label.lower()} is monitoring only and cannot be controlled.")
         if self.kind == "holding_tank":
@@ -173,6 +196,14 @@ class CompassSettings(BaseModel):
         keys = [d.key for d in self.devices]
         if len(keys) != len(set(keys)):
             raise ValueError("Each device needs its own short id.")
+        # One Home Assistant entity is one light: never listed twice in the lighting registry.
+        seen_lights: dict[str, str] = {}
+        for d in self.devices:
+            if KINDS[d.kind].submodule != "lighting":
+                continue
+            if d.entity_id in seen_lights:
+                raise ValueError(f"{d.entity_id} is already the light {seen_lights[d.entity_id]}.")
+            seen_lights[d.entity_id] = d.name
         devices = {d.key: d for d in self.devices}
         scene_keys = [sc.key for sc in self.scenes]
         if len(scene_keys) != len(set(scene_keys)):
@@ -199,7 +230,8 @@ class CompassSettings(BaseModel):
         return next((d for d in self.devices if d.key == key), None)
 
     def entity_ids(self) -> list[str]:
-        ids = [d.entity_id for d in self.devices if d.enabled and self.submodule_on(KINDS[d.kind].submodule)]
+        on = [d for d in self.devices if d.enabled and self.submodule_on(KINDS[d.kind].submodule)]
+        ids = [d.entity_id for d in on] + [e for d in on for e in (d.firmware_entity, d.power_on_entity) if e]
         ids += [e for e in self.gateway.values() if e]  # health decides whether commands are allowed
         return sorted(set(ids))
 
@@ -316,7 +348,8 @@ def blocked_reason(s: CompassSettings, d: DeviceConfig, view: dict, role: str, h
         return "not_permitted", f"Your role cannot control {d.name}."
     if health["status"] == "ha_unavailable":
         return "ha_unavailable", "Home Assistant is unavailable."
-    if s.require_healthy_gateway and health["status"] not in ("healthy", "not_configured"):
+    # Only Compass hardware goes through the Lippert gateway: other Home Assistant lights don't wait for it.
+    if d.source == "compass" and s.require_healthy_gateway and health["status"] not in ("healthy", "not_configured"):
         return "gateway_unhealthy", f"Compass gateway: {health['label'].lower()}."
     if not view["available"]:
         return "unavailable", f"{d.name} is unavailable in Home Assistant."
@@ -328,13 +361,19 @@ async def snapshot(session: AsyncSession, registry, role: str, *, include_hidden
     s = s or settings_from(registry)
     at = ha_cache.now()
     conn = await connection_info(session, registry)
-    ids = sorted({d.entity_id for d in s.devices} | {e for e in s.gateway.values() if e})
+    extra = {e for d in s.devices for e in (d.firmware_entity, d.power_on_entity) if e}
+    ids = sorted({d.entity_id for d in s.devices} | {e for e in s.gateway.values() if e} | extra)
     cached = await _cached(session, ids)
     health = st.gateway_health(s.gateway, cached, conn["state"])
     devices = []
     for d in sorted(s.devices, key=lambda x: (x.order, x.name)):
         c = cached.get(d.entity_id, st.MISSING)
         view = st.device_view(d, c, last_brightness=_last_brightness.get(d.entity_id))
+        if d.firmware_entity or d.power_on_entity:
+            view["device_info"] = st.device_info(cached.get(d.firmware_entity or "", st.MISSING) if d.firmware_entity else None,
+                                                 d.firmware_entity,
+                                                 cached.get(d.power_on_entity or "", st.MISSING) if d.power_on_entity else None,
+                                                 d.power_on_entity)
         if view.get("brightness_pct") is not None:
             _last_brightness[d.entity_id] = view["brightness_pct"]
         view["visible"] = visible(s, d, role, view)
@@ -379,9 +418,10 @@ def _service_for(d: DeviceConfig, cmd: Command, effects: list[str] | None = None
     kind = KINDS[d.kind]
     if cmd.action not in kind.controls:
         raise HTTPException(409, detail={"code": "not_supported", "message": f"{kind.label} cannot be turned {cmd.action}."})
+    domain = entity_domain(d.entity_id)  # switch.* -> switch.turn_on, light.* -> light.turn_on, whatever the kind
     data: dict = {"entity_id": d.entity_id}
     if cmd.brightness_pct is not None:
-        if cmd.action != "on" or "brightness" not in kind.controls:
+        if cmd.action != "on" or "brightness" not in kind.controls or domain != "light":
             raise HTTPException(409, detail={"code": "not_supported", "message": f"{d.name} is not dimmable."})
         data["brightness_pct"] = cmd.brightness_pct
     if cmd.effect is not None:
@@ -391,7 +431,7 @@ def _service_for(d: DeviceConfig, cmd: Command, effects: list[str] | None = None
             raise HTTPException(409, detail={"code": "not_supported",
                                              "message": f"{d.name} does not offer the effect {cmd.effect!r}."})
         data["effect"] = cmd.effect
-    return kind.domain, "turn_on" if cmd.action == "on" else "turn_off", data
+    return domain, "turn_on" if cmd.action == "on" else "turn_off", data
 
 
 def _http_error(exc: Exception) -> HTTPException:
@@ -449,7 +489,8 @@ async def _send_batch(db: AsyncSession, reg, user: User, s: CompassSettings, ite
     """
     groups: dict[tuple[str, str, int | None], list[DeviceConfig]] = {}
     for d, action, pct in items:
-        groups.setdefault((KINDS[d.kind].domain, action, pct), []).append(d)
+        groups.setdefault((entity_domain(d.entity_id), action, pct if entity_domain(d.entity_id) == "light" else None),
+                          []).append(d)
         _pending[d.key] = {"action": action, "brightness_pct": pct, "sent_at": ha_cache.now(), "status": "sent",
                            "error": None}
     audit.record(db, "compass.command", actor_id=user.id, target=target,
@@ -485,6 +526,9 @@ async def group_command(db: AsyncSession, reg, user: User, action: Literal["on",
     for v in snap["devices"]:
         if v["submodule"] != "lighting" or (room is not None and v["room"].lower() != room.lower()):
             continue
+        d = s.device(v["key"])
+        if d is not None and room is None and not d.include_in_all:
+            continue  # left out of All lights on/off in the lighting registry
         if (action == "off" and v.get("is_on") is False) or (action == "on" and v.get("is_on") is True):
             continue
         d = s.device(v["key"])
@@ -921,6 +965,250 @@ async def diagnostics(request: Request, _: User = Depends(require_role(Role.admi
                     "not amps or watts."}
 
 
+# ---- lighting registry -----------------------------------------------------------------------------
+# Every light, Compass or any other Home Assistant device, is a lighting device in these settings (stored in
+# the database with the module's settings, so adding one needs no restart). These endpoints are the admin
+# screen's way in: they validate, keep entities unique and keep scenes consistent.
+LIGHT_FIELDS = ("name", "room", "icon", "manufacturer", "model", "integration", "source", "show_floorplan",
+                "show_controls", "include_in_all", "enabled", "order", "floorplan", "firmware_entity",
+                "power_on_entity", "dashboard")
+# Words that make a switch look like a light in discovery. Only a hint: a switch is never classified as a
+# light without the admin's confirmation (other switches run pumps, heaters and equipment).
+_LIGHTISH = ("light", "lamp", "sconce", "lantern", "led", "bulb", "porch", "vanity")
+
+
+class LightIn(BaseModel):
+    entity_id: str = Field(min_length=3, max_length=255)
+    name: str = Field(min_length=1, max_length=60)
+    room: str = Field("", max_length=40)
+    dimmable: bool = False
+    icon: str = Field("bulb", max_length=32)
+    manufacturer: str = Field("", max_length=40)
+    model: str = Field("", max_length=40)
+    integration: str = Field("", max_length=40)
+    source: Literal["compass", "ha"] = "ha"
+    show_floorplan: bool = True
+    show_controls: bool = True
+    include_in_all: bool = True
+    dashboard: bool = True
+    enabled: bool = True
+    order: int | None = Field(None, ge=0, le=100000)
+    floorplan: FloorplanPosition | None = None
+    firmware_entity: str | None = None
+    power_on_entity: str | None = None
+    key: str | None = Field(None, min_length=1, max_length=32, pattern=r"^[a-z0-9_-]+$")
+    # A switch.* entity is only made a light when the admin says it really is one.
+    confirm_switch_is_light: bool = False
+
+
+class LightPatch(BaseModel):
+    entity_id: str | None = Field(None, min_length=3, max_length=255)
+    name: str | None = Field(None, min_length=1, max_length=60)
+    room: str | None = Field(None, max_length=40)
+    dimmable: bool | None = None
+    icon: str | None = Field(None, max_length=32)
+    manufacturer: str | None = Field(None, max_length=40)
+    model: str | None = Field(None, max_length=40)
+    integration: str | None = Field(None, max_length=40)
+    source: Literal["compass", "ha"] | None = None
+    show_floorplan: bool | None = None
+    show_controls: bool | None = None
+    include_in_all: bool | None = None
+    dashboard: bool | None = None
+    enabled: bool | None = None
+    order: int | None = Field(None, ge=0, le=100000)
+    floorplan: FloorplanPosition | None = None
+    clear_floorplan: bool = False
+    firmware_entity: str | None = None
+    power_on_entity: str | None = None
+    confirm_switch_is_light: bool = False
+
+
+def _vmsg(exc: ValueError) -> str:
+    errors = getattr(exc, "errors", None)
+    if callable(errors) and errors():
+        return str(errors()[0].get("msg", exc)).removeprefix("Value error, ")[:300]
+    return str(exc)[:300]
+
+
+def _bad(code: str, message: str, status: int = 422) -> HTTPException:
+    return HTTPException(status, detail={"code": code, "message": message})
+
+
+def _light_kind(entity_id: str, dimmable: bool, confirmed: bool, was_switch_light: bool = False) -> str:
+    domain = entity_domain(entity_id)
+    if domain not in ("light", "switch"):
+        raise _bad("bad_domain", "A light must be a light.… or switch.… entity in Home Assistant.")
+    if domain == "switch" and not (confirmed or was_switch_light):
+        raise _bad("confirm_required", f"{entity_id} is a switch. Switches also run pumps, heaters and equipment: "
+                                       "confirm that this one controls a light.")
+    if dimmable and domain != "light":
+        raise _bad("not_dimmable", "Only light.… entities can be dimmed. A switch is on/off.")
+    return "dimmable_light" if dimmable else "switched_light"
+
+
+def _new_key(s: CompassSettings, name: str) -> str:
+    base = "".join(ch if ch.isalnum() else "_" for ch in name.lower()).strip("_")[:28] or "light"
+    while "__" in base:
+        base = base.replace("__", "_")
+    key, n = base, 2
+    while s.device(key) is not None:
+        key, n = f"{base[:28]}_{n}", n + 1
+    return key
+
+
+def _other_uses(s: CompassSettings, reg, entity_id: str, skip_key: str | None = None) -> str | None:
+    """Where else this entity is already set up (another Compass device or the Smart Outlets module)."""
+    for d in s.devices:
+        if d.entity_id == entity_id and d.key != skip_key:
+            return f"Compass: {d.name}"
+    if reg is not None and reg.is_enabled("outlets"):
+        for dev in reg.settings_for("outlets").get("devices", []) or []:
+            for o in (dev.get("outlets") or []) if isinstance(dev, dict) else []:
+                if isinstance(o, dict) and o.get("entity_id") == entity_id:
+                    return f"Smart Outlets: {o.get('name') or entity_id}"
+    return None
+
+
+async def _save_devices(db: AsyncSession, reg, user: User, devices: list[DeviceConfig], scenes: list[Scene] | None,
+                        action: str, key: str) -> None:
+    values: dict = {"devices": [d.model_dump(mode="json") for d in devices]}
+    if scenes is not None:
+        values["scenes"] = [sc.model_dump(mode="json") for sc in scenes]
+    try:
+        CompassSettings.model_validate({**settings_from(reg).model_dump(mode="json"), **values})
+    except ValueError as exc:
+        raise _bad("invalid", _vmsg(exc)) from exc
+    audit.record(db, f"compass.light_{action}", actor_id=user.id, target=key)
+    await reg.update_settings(db, MODULE, values, user.id)
+    await _broadcast(ha_cache.now())
+
+
+@router.get("/lighting/registry")
+async def lighting_registry(request: Request, _: User = Depends(require_role(Role.admin)),
+                            db: AsyncSession = Depends(get_db)) -> dict:
+    """Every light in the registry (Compass and other Home Assistant devices) with its settings, live state and
+    read-only device details (firmware, power-on behaviour)."""
+    reg = request.app.state.registry
+    snap = await snapshot(db, reg, "admin", include_hidden=True)
+    s = settings_from(reg)
+    lights = [v | {"dimmable": v["kind"] == "dimmable_light", "domain": entity_domain(v["entity_id"]),
+                   "also_used_by": _other_uses(s, reg, v["entity_id"], v["key"])}
+              for v in snap["devices"] if v["submodule"] == "lighting"]
+    return {"lights": lights, "sources": LIGHT_SOURCES, "lighting_enabled": s.submodule_on("lighting"),
+            "floorplan": snap["floorplan"]}
+
+
+@router.get("/lighting/discover")
+async def lighting_discover(request: Request, _: User = Depends(require_role(Role.admin)),
+                            db: AsyncSession = Depends(get_db)) -> dict:
+    """Home Assistant light.* and switch.* entities that could be lights. Nothing is added by this: light.*
+    entities are suggested, switch.* ones need the admin's confirmation before they become lights."""
+    reg = request.app.state.registry
+    s = settings_from(reg)
+    rows = (await db.execute(select(HAEntity).where(HAEntity.domain.in_(["light", "switch"]), HAEntity.present.is_(True))
+                             .order_by(HAEntity.entity_id))).scalars().all()
+    known = {r.entity_id for r in (await db.execute(select(HAEntity.entity_id).where(
+        HAEntity.domain.in_(["update", "select"]), HAEntity.present.is_(True)))).all()}
+    out = []
+    for r in rows:
+        obj = r.entity_id.split(".", 1)[1]
+        text_ = f"{r.entity_id} {r.friendly_name or ''}".lower()
+        lightish = r.domain == "light" or any(w in text_ for w in _LIGHTISH)
+        firmware = f"update.{obj}_firmware"
+        power_on = f"select.{obj}_power_on_behavior"
+        attrs = r.attributes or {}
+        out.append({
+            "entity_id": r.entity_id, "name": r.friendly_name, "domain": r.domain, "state": r.state,
+            "device_class": r.device_class, "available": (r.state or "").lower() not in ha_cache.UNAVAILABLE,
+            "dimmable_possible": r.domain == "light" and any(m != "onoff" for m in attrs.get("supported_color_modes") or []),
+            "suggestion": "light" if r.domain == "light" else "possible_light" if lightish else "switch",
+            "needs_confirmation": r.domain == "switch",
+            "used_by": _other_uses(s, reg, r.entity_id),
+            "firmware_entity": firmware if firmware in known else None,
+            "power_on_entity": power_on if power_on in known else None,
+            "gd_compass": "gd_compass_" in r.entity_id,
+        })
+    return {"entities": out}
+
+
+@router.post("/lighting/lights", status_code=201)
+async def lighting_add(body: LightIn, request: Request, user: User = Depends(require_role(Role.admin)),
+                       db: AsyncSession = Depends(get_db)) -> dict:
+    """Add a light from Home Assistant. Takes effect at once (no restart); never changes the device itself."""
+    reg = request.app.state.registry
+    s = settings_from(reg)
+    eid = body.entity_id.strip()
+    kind = _light_kind(eid, body.dimmable, body.confirm_switch_is_light)
+    used = _other_uses(s, reg, eid)
+    if used and used.startswith("Compass"):
+        raise _bad("duplicate", f"{eid} is already set up ({used}).", 409)
+    key = body.key or _new_key(s, body.name)
+    if s.device(key) is not None:
+        raise _bad("duplicate_key", f"The short id {key!r} is taken.", 409)
+    lights = [d for d in s.devices if KINDS[d.kind].submodule == "lighting"]
+    order = body.order if body.order is not None else max([d.order for d in lights] or [0]) + 10
+    try:
+        d = DeviceConfig(key=key, kind=kind, entity_id=eid, order=order,
+                         **{f: getattr(body, f) for f in LIGHT_FIELDS if f != "order"})
+    except ValueError as exc:
+        raise _bad("invalid", _vmsg(exc)) from exc
+    await _save_devices(db, reg, user, [*s.devices, d], None, "added", key)
+    return {"key": key, "also_used_by": used}
+
+
+@router.patch("/lighting/lights/{key}")
+async def lighting_edit(key: str, body: LightPatch, request: Request, user: User = Depends(require_role(Role.admin)),
+                        db: AsyncSession = Depends(get_db)) -> dict:
+    """Change a light's mapping: name, room, entity, on/off or dimmable, where it shows up, its position."""
+    reg = request.app.state.registry
+    s = settings_from(reg)
+    d = s.device(key)
+    if d is None or KINDS[d.kind].submodule != "lighting":
+        raise _bad("not_found", f"No light {key!r}.", 404)
+    changes = body.model_dump(exclude_unset=True)
+    eid = (changes.pop("entity_id", None) or d.entity_id).strip()
+    dimmable = changes.pop("dimmable", d.kind == "dimmable_light")
+    confirmed = changes.pop("confirm_switch_is_light", False)
+    clear_fp = changes.pop("clear_floorplan", False)
+    was_switch_light = eid == d.entity_id and entity_domain(d.entity_id) == "switch"
+    kind = _light_kind(eid, dimmable, confirmed, was_switch_light)
+    if eid != d.entity_id:
+        used = _other_uses(s, reg, eid, key)
+        if used and used.startswith("Compass"):
+            raise _bad("duplicate", f"{eid} is already set up ({used}).", 409)
+    update = {"entity_id": eid, "kind": kind, **{k: v for k, v in changes.items() if k in LIGHT_FIELDS}}
+    if "floorplan" in update and update["floorplan"] is not None:
+        update["floorplan"] = FloorplanPosition(**update["floorplan"])
+    if clear_fp:
+        update["floorplan"] = None
+    try:
+        new = DeviceConfig.model_validate({**d.model_dump(), **update})
+    except ValueError as exc:
+        raise _bad("invalid", _vmsg(exc)) from exc
+    scenes = s.scenes
+    if kind != "dimmable_light":  # an on/off light keeps its scene entries, without brightness
+        scenes = [sc.model_copy(update={"actions": [a.model_copy(update={"brightness_pct": None}) if a.device == key else a
+                                                    for a in sc.actions]}) for sc in s.scenes]
+    await _save_devices(db, reg, user, [new if x.key == key else x for x in s.devices], scenes, "changed", key)
+    return {"key": key}
+
+
+@router.delete("/lighting/lights/{key}")
+async def lighting_remove(key: str, request: Request, user: User = Depends(require_role(Role.admin)),
+                          db: AsyncSession = Depends(get_db)) -> dict:
+    """Remove a light from RV Central (and from any scene). The device and Home Assistant are not touched."""
+    reg = request.app.state.registry
+    s = settings_from(reg)
+    d = s.device(key)
+    if d is None or KINDS[d.kind].submodule != "lighting":
+        raise _bad("not_found", f"No light {key!r}.", 404)
+    scenes = [sc.model_copy(update={"actions": [a for a in sc.actions if a.device != key]}) for sc in s.scenes]
+    await _save_devices(db, reg, user, [x for x in s.devices if x.key != key], scenes, "removed", key)
+    _pending.pop(key, None)
+    return {"removed": key}
+
+
 # ---- read-only status for the travel checklist -------------------------------------------------------
 @router.get("/checklist-status")
 async def checklist_status(request: Request, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict:
@@ -950,7 +1238,7 @@ async def checklist_status(request: Request, user: User = Depends(current_user),
 
 
 manifest = ModuleManifest(
-    id=MODULE, name="Compass Connect", version="0.13.0",
+    id=MODULE, name="Compass Connect", version="0.14.0",
     description="Grand Design Compass Connect (Lippert OneControl) through Home Assistant: lights with dimming, "
                 "scenes and a floorplan, holding tanks with history, alerts and dump/refill tracking, water pump and tank heater, "
                 "slide/awning/leveler status, gateway health and raw diagnostics. Commands only for lights, water pump and tank heater; "
