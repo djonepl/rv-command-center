@@ -7,6 +7,9 @@ import { useCameras } from "../cameras/data";
 import { useOutlets } from "../outlets/data";
 import { usePropane } from "../propane/data";
 import type { TankNow } from "../propane/types";
+import { useSonos } from "../sonos/data";
+import type { SonosPlayer } from "../sonos/types";
+import { SpeakerIcon, SpeakerPopover } from "../sonos/SpeakerMap";
 import { OutletLayer } from "../outlets/OutletMap";
 import { Bulb, Dimmer } from "./LightControl";
 import { isLight, shownState, useCommand } from "./data";
@@ -32,6 +35,7 @@ function PropaneChip({ t }: { t: TankNow }) {
 }
 
 const LP = "lp:"; // edit-mode keys of propane tanks, so they never clash with Compass device keys
+const SN = "sn:"; // edit-mode keys of Sonos speakers
 
 function LightIcon({ d, onOpen, onError }: { d: DeviceNow; onOpen: () => void; onError: (m: string) => void }) {
   const cmd = useCommand(onError);
@@ -119,6 +123,11 @@ export function Floorplan({ data, admin = false, compact = false, onError }: {
   const propaneOn = !!useModules().data?.find((m) => m.id === "propane")?.enabled;
   const propane = usePropane(propaneOn);
   const lpTanks = propaneOn ? propane.data?.tanks ?? [] : [];
+  // Sonos speakers (Sonos module): placed like the rest, glowing while they play.
+  const sonosOn = !!useModules().data?.find((m) => m.id === "sonos")?.enabled;
+  const sonos = useSonos(sonosOn);
+  const speakers = sonosOn ? sonos.data?.players ?? [] : [];
+  const [spkOpen, setSpkOpen] = useState<string | null>(null);
   if (!plan) {
     return <p className="muted small">No floorplan yet. {admin ? "Upload one under Modules › Compass Connect › Floorplan." : "An admin can upload one."}</p>;
   }
@@ -128,6 +137,9 @@ export function Floorplan({ data, admin = false, compact = false, onError }: {
   const lpPos = (t: TankNow): Pos | null => (LP + t.key in draft ? draft[LP + t.key] : t.floorplan ?? null);
   const lpPlaced = lpTanks.filter((t) => lpPos(t));
   const lpUnplaced = lpTanks.filter((t) => !lpPos(t));
+  const snPos = (p: SonosPlayer): Pos | null => (SN + p.entity_id in draft ? draft[SN + p.entity_id] : p.floorplan ?? null);
+  const snPlaced = speakers.filter((p) => snPos(p));
+  const snUnplaced = speakers.filter((p) => !snPos(p));
   const at = (e: { clientX: number; clientY: number }): Pos | null => {
     const r = box.current?.getBoundingClientRect();
     if (!r) return null;
@@ -139,11 +151,14 @@ export function Floorplan({ data, admin = false, compact = false, onError }: {
   const save = async () => {
     setSaving(true);
     try {
-      const own = Object.fromEntries(Object.entries(draft).filter(([k]) => !k.startsWith(LP)));
-      const lp = Object.fromEntries(Object.entries(draft).filter(([k]) => k.startsWith(LP)).map(([k, v]) => [k.slice(LP.length), v]));
+      const own = Object.fromEntries(Object.entries(draft).filter(([k]) => !k.startsWith(LP) && !k.startsWith(SN)));
+      const pick = (prefix: string) => Object.fromEntries(Object.entries(draft).filter(([k]) => k.startsWith(prefix)).map(([k, v]) => [k.slice(prefix.length), v]));
+      const lp = pick(LP);
+      const sn = pick(SN);
       if (Object.keys(own).length) await put("/api/compass/positions", { positions: own });
       if (Object.keys(lp).length) await put("/api/propane/positions", { positions: lp });
-      await Promise.all([qc.invalidateQueries({ queryKey: ["compass"] }), qc.invalidateQueries({ queryKey: ["propane"] })]);
+      if (Object.keys(sn).length) await put("/api/sonos/positions", { positions: sn });
+      await Promise.all(["compass", "propane", "sonos"].map((k) => qc.invalidateQueries({ queryKey: [k] })));
       setDraft({});
       setEdit(false);
     } catch (err) {
@@ -188,6 +203,21 @@ export function Floorplan({ data, admin = false, compact = false, onError }: {
             </div>
           );
         })}
+        {snPlaced.map((sp) => {
+          const p = snPos(sp)!;
+          const k = SN + sp.entity_id;
+          return (
+            <div key={k} className="fp-item" style={{ left: `${p.x}%`, top: `${p.y}%` }}
+              onPointerDown={(e) => { if (edit) { e.preventDefault(); e.stopPropagation(); setDrag(k); (e.target as Element).setPointerCapture?.(e.pointerId); } }}>
+              {edit ? <span className="fp-edit-icon" title={`${sp.name}: drag to move`}><SpeakerIcon p={sp} editing /><span className="fp-label">{sp.name}</span></span>
+                : <SpeakerIcon p={sp} onClick={() => { setOpen(null); setCamOpen(null); setSpkOpen(sp.entity_id); }} />}
+            </div>
+          );
+        })}
+        {(() => {
+          const sp = spkOpen && !edit ? speakers.find((x) => x.entity_id === spkOpen) : undefined;
+          return sp?.floorplan ? <SpeakerPopover p={sp} pos={sp.floorplan} canControl={!!sonos.data?.can_control} onClose={() => setSpkOpen(null)} onError={onError} /> : null;
+        })()}
         {!edit && (cams.data?.cameras ?? []).filter((c) => c.floorplan).map((c) => (
           <div key={`cam-${c.key}`} className="fp-item" style={{ left: `${c.floorplan!.x}%`, top: `${c.floorplan!.y}%` }}>
             <CameraIcon c={c} onClick={() => { setOpen(null); setCamOpen(c.key); }} />
@@ -208,6 +238,8 @@ export function Floorplan({ data, admin = false, compact = false, onError }: {
               <div className="chips">
                 {unplaced.map((d) => <button key={d.key} type="button" className={placing === d.key ? "active" : ""} onClick={() => setPlacing(placing === d.key ? null : d.key)}>{d.name}</button>)}
                 {lpUnplaced.map((t) => <button key={LP + t.key} type="button" className={placing === LP + t.key ? "active" : ""} onClick={() => setPlacing(placing === LP + t.key ? null : LP + t.key)}>Propane: {t.name}</button>)}
+                {snUnplaced.map((p) => <button key={SN + p.entity_id} type="button" className={placing === SN + p.entity_id ? "active" : ""} onClick={() => setPlacing(placing === SN + p.entity_id ? null : SN + p.entity_id)}>Speaker: {p.name}</button>)}
+                {snPlaced.map((p) => <button key={`rm-${SN}${p.entity_id}`} type="button" className="fp-remove" onClick={() => setDraft({ ...draft, [SN + p.entity_id]: null })}>Remove {p.name} speaker</button>)}
                 {lpPlaced.map((t) => <button key={`rm-${LP}${t.key}`} type="button" className="fp-remove" onClick={() => setDraft({ ...draft, [LP + t.key]: null })}>Remove {t.name}</button>)}
                 {placed.map((d) => <button key={`rm-${d.key}`} type="button" className="fp-remove" onClick={() => setDraft({ ...draft, [d.key]: null })}>Remove {d.name}</button>)}
               </div>

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { errorMessage, put } from "../../core/api";
@@ -6,6 +6,7 @@ import { useModules } from "../../core/hooks";
 import { CARDS } from "./cards";
 import { useCCSettings, useLayout } from "./data";
 import type { Layout } from "./types";
+import { columnsFor, pack, type Span } from "./pack";
 
 
 export interface CardEntry { id: string; title: string; default_order: number }
@@ -39,140 +40,92 @@ export function sortCards(cards: CardEntry[], layout: Layout): CardEntry[] {
 export const DEFAULT_WIDE = ["compass.floorplan"];
 
 export const wideCards = (layout: Layout | undefined): string[] => layout?.wide ?? DEFAULT_WIDE;
+/** "Wide" cards (two columns). Stored as `half` since 0.20, when they meant half the row. */
 export const halfCards = (layout: Layout | undefined): string[] => (layout?.half ?? []).filter((id) => !wideCards(layout).includes(id));
 
 export type CardSize = "normal" | "half" | "full";
 
+const GAP = 14;
+const KIOSK_GAP = 10;
+
 /**
- * Cards in columns with no gaps (masonry). Cards keep the user's order across the rows: each card
- * goes to the column that is currently shortest, measured from the rendered heights. A full-width
- * card ends the columns above it and takes a row of its own; the cards after it start new columns.
- * Half-width cards next to each other in the order share rows two by two.
+ * The dashboard: cards packed on a grid of equal columns in the user's order (see pack.ts). Normal
+ * cards take one column, Wide cards two, Full cards the whole row. Cards stretch to meet their
+ * neighbours, so the board has no ragged holes. On a phone (one column) cards simply stack.
  */
 export function CardGrid({ kiosk = false }: { kiosk?: boolean }) {
   const cards = useDashboardCards();
   const layout = useLayout().data;
+  const units = useCCSettings().data?.units ?? "imperial";
   const wide = new Set(wideCards(layout));
   const half = new Set(halfCards(layout));
-  const units = useCCSettings().data?.units ?? "imperial";
+  const gap = kiosk ? KIOSK_GAP : GAP;
   const board = useRef<HTMLDivElement>(null);
-  const minWidth = kiosk ? 280 : 320;
-  const cols = useColumns(board, minWidth, kiosk);
-  if (cards.length === 0) return <p className="muted">No dashboard cards. Turn on Control Center modules under Modules.</p>;
-  const segments = splitRows(cards.map((c) => c.id), wide, cols, half).map((seg) => ({
-    kind: seg.kind,
-    items: seg.ids.map((id) => {
-      const C = CARDS[id];
-      return { id, node: <C units={units} kiosk={kiosk} /> };
-    }),
-  }));
-  return (
-    <div className="cc-board" ref={board}>
-      {segments.map((seg) => seg.kind === "wide" ? (
-        <div key={seg.items[0].id} className={`cc-wide slot-${seg.items[0].id.replace(/\./g, "-")}`}>{seg.items[0].node}</div>
-      ) : seg.kind === "half" ? (
-        <div key={seg.items[0].id} className={`cc-half${cols < 2 ? " one" : ""}`}>
-          {seg.items.map((it) => <div key={it.id} className={`cc-slot slot-${it.id.replace(/\./g, "-")}`}>{it.node}</div>)}
-        </div>
-      ) : (
-        <Masonry key={seg.items[0].id} kiosk={kiosk} minWidth={minWidth} items={seg.items} />
-      ))}
-    </div>
-  );
-}
-
-const GAP = 14;
-
-function columnsFor(width: number, minWidth: number, kiosk: boolean): number {
-  return Math.max(1, Math.min(kiosk && window.innerWidth >= 1000 ? 4 : 6, Math.floor((width + GAP) / (minWidth + GAP))));
-}
-
-function useColumns(ref: React.RefObject<HTMLDivElement | null>, minWidth: number, kiosk: boolean): number {
-  const [cols, setCols] = useState(3);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const fit = () => setCols(columnsFor(el.clientWidth, minWidth, kiosk));
-    const ro = new ResizeObserver(fit);
-    ro.observe(el);
-    fit();
-    return () => ro.disconnect();
-  }, [ref, minWidth, kiosk]);
-  return cols;
-}
-
-export type Segment = { kind: "cols" | "wide" | "half"; ids: string[] };
-
-/**
- * Splits the card order into runs of column cards, full-width cards and half-width cards, exactly
- * in the user's order: a full-width card ends the run above it, so two full-width cards in a row
- * stay together. Half-width cards next to each other in the order form one run (two per row).
- */
-export function splitRows(ids: string[], wide: Set<string>, _cols: number, half: Set<string> = new Set()): Segment[] {
-  const out: Segment[] = [];
-  for (const id of ids) {
-    const kind: Segment["kind"] = wide.has(id) ? "wide" : half.has(id) ? "half" : "cols";
-    const last = out[out.length - 1];
-    if (kind !== "wide" && last?.kind === kind) last.ids.push(id);
-    else out.push({ kind, ids: [id] });
-  }
-  return out;
-}
-
-function Masonry({ items, minWidth, kiosk }: { items: { id: string; node: ReactNode }[]; minWidth: number; kiosk: boolean }) {
-  const box = useRef<HTMLDivElement>(null);
-  const [cols, setCols] = useState(3);
+  const [width, setWidth] = useState(0);
   const [heights, setHeights] = useState<Record<string, number>>({});
   const slots = useRef(new Map<string, HTMLDivElement>());
-  const observer = useRef<ResizeObserver | null>(null);
+
+  const minWidth = kiosk ? 290 : 300;
+  const cols = width ? columnsFor(width, minWidth, gap, 4) : 1;
+  const ids = cards.map((c) => c.id).join(",");
 
   useLayoutEffect(() => {
-    const el = box.current;
+    const el = board.current;
     if (!el || typeof ResizeObserver === "undefined") return;
-    const fit = () => setCols(columnsFor(el.clientWidth, minWidth, kiosk));
+    let frame = 0;
+    // Natural heights: drop the stretch for one synchronous reflow, read, put it back (nothing is painted between).
     const measure = () => {
-      fit();
+      frame = 0;
+      setWidth(el.clientWidth);
+      el.classList.add("cc-measuring");
       const next: Record<string, number> = {};
-      slots.current.forEach((n, id) => { next[id] = Math.round(n.getBoundingClientRect().height); });
-      setHeights((prev) => (Object.keys(next).length !== Object.keys(prev).length || Object.keys(next).some((k) => prev[k] !== next[k]) ? next : prev));
+      slots.current.forEach((n, id) => {
+        const card = n.firstElementChild as HTMLElement | null;
+        next[id] = card ? Math.ceil(card.getBoundingClientRect().height) : 0;
+      });
+      el.classList.remove("cc-measuring");
+      setHeights((prev) => (Object.keys(next).length === Object.keys(prev).length && Object.keys(next).every((k) => prev[k] === next[k]) ? prev : next));
     };
-    const ro = new ResizeObserver(measure);
-    observer.current = ro;
+    const soon = () => { if (!frame) frame = requestAnimationFrame(measure); };
+    const ro = new ResizeObserver(soon);
     ro.observe(el);
-    slots.current.forEach((n) => ro.observe(n));
+    slots.current.forEach((n) => { ro.observe(n); if (n.firstElementChild) ro.observe(n.firstElementChild); });
+    // Content that shrinks inside a stretched card does not resize it, so watch the content itself too.
+    const mo = new MutationObserver(soon);
+    mo.observe(el, { childList: true, subtree: true, characterData: true });
+    el.addEventListener("load", soon, true); // images
     measure();
-    return () => { ro.disconnect(); observer.current = null; };
-  }, [minWidth, kiosk]);
+    return () => { ro.disconnect(); mo.disconnect(); el.removeEventListener("load", soon, true); cancelAnimationFrame(frame); };
+  }, [ids, kiosk]);
 
-  const slotRef = (id: string) => (n: HTMLDivElement | null) => {
-    const old = slots.current.get(id);
-    if (old && old !== n) observer.current?.unobserve(old);
-    if (n) {
-      slots.current.set(id, n);
-      observer.current?.observe(n);
-    } else slots.current.delete(id);
-  };
+  if (cards.length === 0) return <p className="muted">No dashboard cards. Turn on Control Center modules under Modules.</p>;
 
-  // Shortest-column placement in order; unknown heights count as an average card.
-  const columns: { id: string; node: ReactNode }[][] = Array.from({ length: cols }, () => []);
-  const total = Array(cols).fill(0);
-  for (const it of items) {
-    const i = total.indexOf(Math.min(...total));
-    columns[i].push(it);
-    total[i] += (heights[it.id] ?? 300) + GAP;
-  }
+  const spanOf = (id: string): Span => (wide.has(id) ? "full" : half.has(id) ? 2 : 1);
+  const packed = cols > 1 ? pack(cards.map((c) => ({ id: c.id, span: spanOf(c.id), height: heights[c.id] ?? 280 })), cols, gap) : null;
+  const where = new Map(packed?.items.map((p) => [p.id, p]) ?? []);
+  const unit = cols > 1 ? (width - gap * (cols - 1)) / cols : 0;
+
   return (
-    <div ref={box} className={kiosk ? "cc-grid kiosk-grid" : "cc-grid"} style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
-      {columns.map((col, i) => (
-        <div key={i} className="cc-col">
-          {col.map((it) => (
-            <div key={it.id} className={`cc-slot slot-${it.id.replace(/\./g, "-")}`}
-              ref={slotRef(it.id)}>
-              {it.node}
-            </div>
-          ))}
-        </div>
-      ))}
+    <div ref={board} className={`cc-board ${kiosk ? "cc-board-kiosk" : ""} ${packed ? "cc-packed" : "cc-stack"}`}
+      style={packed ? { height: packed.height } : { gap }}>
+      {cards.map((c) => {
+        const p = where.get(c.id);
+        let style: React.CSSProperties | undefined;
+        if (packed) {
+          if (p) {
+            // Columns of a spread band are wider than the board's: compute from the band's own column count.
+            const u = p.cols === cols ? unit : (width - gap * (p.cols - 1)) / p.cols;
+            style = { left: p.col * (u + gap), width: p.span * u + (p.span - 1) * gap, top: p.top, height: p.height };
+          } else style = { left: 0, top: 0, width: unit, visibility: "hidden" }; // nothing to show, or not measured yet
+        }
+        const C = CARDS[c.id];
+        return (
+          <div key={c.id} style={style} className={`cc-slot slot-${c.id.replace(/\./g, "-")}`}
+            ref={(n) => { if (n) slots.current.set(c.id, n); else slots.current.delete(c.id); }}>
+            <C units={units} kiosk={kiosk} />
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -229,7 +182,7 @@ function Customize({ onDone }: { onDone: () => void }) {
       <p className="muted">
         Untick a card to hide it from this dashboard (the module keeps running, and its page stays in the menu).
         Your layout is saved to your account, so each person, and the wall display's account, can arrange it differently.
-        Width: Normal is one column, Half shares a row with the next Half card, Full takes the whole row. Cards follow this order exactly.
+        Width: Normal is one column, Wide is two columns, Full takes the whole row. Cards are packed in this order and stretch to meet their neighbours, so there are no gaps.
       </p>
       {order.filter((id) => byId[id]).map((id, i) => (
         <div key={id} className={`list-item row cz-row ${hidden.has(id) ? "cz-hidden" : ""}`}>
@@ -242,8 +195,8 @@ function Customize({ onDone }: { onDone: () => void }) {
             {(["normal", "half", "full"] as const).map((k) => (
               <button key={k} type="button" disabled={hidden.has(id)} aria-pressed={(size[id] ?? "normal") === k}
                 className={(size[id] ?? "normal") === k ? "on" : ""}
-                title={k === "normal" ? "One column, like most cards" : k === "half" ? "Half the row: two half-width cards in a row share it" : "Stretch across the whole row"}
-                onClick={() => setSize({ ...size, [id]: k })}>{k === "normal" ? "Normal" : k === "half" ? "Half" : "Full"}</button>
+                title={k === "normal" ? "One column, like most cards" : k === "half" ? "Two columns side by side" : "Stretch across the whole row"}
+                onClick={() => setSize({ ...size, [id]: k })}>{k === "normal" ? "Normal" : k === "half" ? "Wide" : "Full"}</button>
             ))}
           </div>
           <button aria-label={`Move ${byId[id].title} up`} disabled={i === 0} onClick={() => move(i, -1)}>↑</button>

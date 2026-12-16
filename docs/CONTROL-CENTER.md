@@ -175,7 +175,9 @@ Weather alerts are supplemental. Never rely on them as your only severe weather 
 
 ## Your dashboard
 
-**Customize** (next to Wall display, and on the wall display itself for adults and admins) lets each person hide cards, change their order and make a card **Full width** (the floorplan is full width by default). Hiding a card only takes it off that dashboard: the module keeps running and its page stays in the menu. Layouts are saved per account, so the wall tablet's account has its own. A full-width card waits until the row above it has a card in each column, so it doesn't leave an empty row.
+**Customize** (next to Wall display, and on the wall display itself for adults and admins) lets each person hide cards, change their order and pick each card's width: **Normal** (one column), **Wide** (two columns) or **Full** (the whole row; the floorplan is full width by default). Hiding a card only takes it off that dashboard: the module keeps running and its page stays in the menu. Layouts are saved per account, so the wall tablet's account has its own.
+
+The board is a grid of equal columns: up to four on a big screen or the tablet in landscape, two in portrait, one on a phone. Cards are packed in your order, each into the lowest free spot, and stretch down to meet the card below or the end of their row, so neighbouring cards always line up without ragged gaps. A full-width card starts a new row; a row with fewer cards than columns spreads them across the whole width (two cards on a four-column board become two halves). Cards with nothing to show (an equipment card with no equipment) take no space.
 
 ## Wall tablet (kiosk)
 

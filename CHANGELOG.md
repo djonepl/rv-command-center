@@ -4,6 +4,17 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-16
+
+### Changed
+- **Dashboard and wall display layout**: cards now sit on a grid of equal columns (up to four on big screens and the tablet in landscape, two in portrait, one on phones) and are packed in your Customize order, each in the lowest free spot. Cards stretch down to meet their neighbours, so rows line up without the ragged holes the old masonry columns and Half rows left (for example Now Playing beside Starlink, Propane beside Holding tanks). A row with fewer cards than columns spreads them across the width, and empty cards take no space. The dashboard now uses up to 1680 px of a wide screen.
+- **Card widths** in Customize are Normal (one column), **Wide** (two columns, replaces Half; saved Half cards become Wide) and Full.
+- **Weather card**: drawn weather icons (sun, moon at night, clouds, rain, drizzle, snow, fog, thunder, wind) for current conditions and each forecast day, high/low, feels-like, wind with gusts, humidity and today's rain chance as small icon facts, and a five-day strip (was three). "No weather alerts" is a small line; real alerts still show as banners at the top.
+- **Propane card**: one compact row per tank (small cylinder, location, fill bar, pounds and percent) and the total in one line with days left. Sensor battery, temperature and reading quality only appear when something needs attention; the full detail stays on the Propane page.
+
+### Added
+- **Sonos speakers on the floorplan**: place each speaker with Compass **Place icons** ("Speaker: …"). A playing speaker glows teal with pulsing rings and moving equalizer bars; tap it for the track and Play/Pause. Positions are saved with each speaker (`PUT /api/sonos/positions`, admin).
+
 ## [0.22.0] - 2026-12-16
 
 ### Added

@@ -247,3 +247,25 @@ async def test_state_changes_reach_screens(admin, app, fake, monkeypatch):
     assert not sent
     await sonos._on_ha_update(None, {KITCHEN}, app.state.registry)
     assert sent
+
+
+async def test_speakers_can_be_placed_on_the_floorplan(admin, app, fake, make_client):
+    await ready(admin, app)
+    assert all(p["floorplan"] is None for p in (await current(admin))["players"])
+    r = await admin.put("/api/sonos/positions", json={"positions": {KITCHEN: {"x": 27.5, "y": 62}}})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"positions": {KITCHEN: {"x": 27.5, "y": 62.0}}}
+    players = {p["entity_id"]: p for p in (await current(admin))["players"]}
+    assert players[KITCHEN]["floorplan"] == {"x": 27.5, "y": 62.0} and players[OUTSIDE]["floorplan"] is None
+    # Saving the speaker list from settings keeps the position.
+    s = (await admin.get("/api/modules/sonos/settings")).json()["values"]
+    assert (await admin.put("/api/modules/sonos/settings", json={"speakers": s["speakers"]})).status_code == 200
+    assert {p["entity_id"]: p for p in (await current(admin))["players"]}[KITCHEN]["floorplan"] == {"x": 27.5, "y": 62.0}
+    # Remove, unknown speakers, out-of-range positions and non-admins are refused or handled.
+    assert (await admin.put("/api/sonos/positions", json={"positions": {KITCHEN: None}})).json() == {"positions": {}}
+    assert (await admin.put("/api/sonos/positions", json={"positions": {"media_player.living_room_tv": {"x": 1, "y": 1}}})).status_code == 404
+    assert (await admin.put("/api/sonos/positions", json={"positions": {KITCHEN: {"x": 120, "y": 1}}})).status_code == 422
+    r = await admin.post("/api/users", json={"username": "mem", "display_name": "Mem", "password": "family-pass-1", "role": "member"})
+    assert r.status_code == 201, r.text
+    member = await make_client("mem", "family-pass-1")
+    assert (await member.put("/api/sonos/positions", json={"positions": {KITCHEN: {"x": 1, "y": 1}}})).status_code == 403

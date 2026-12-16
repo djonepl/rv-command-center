@@ -195,7 +195,7 @@ async def test_location_weather_network_simulators(admin):
     loc = (await admin.get("/api/location/current")).json()
     assert loc["status"] == "demo" and loc["latitude"] is not None
     wx = (await admin.get("/api/weather/current")).json()
-    assert wx["status"] == "demo" and len(wx["forecast"]) == 3
+    assert wx["status"] == "demo" and len(wx["forecast"]) == 5 and wx["today"]
     net = (await admin.get("/api/network/current")).json()
     assert net["status"] == "demo" and net["active_wan"] == "Satellite"
 

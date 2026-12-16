@@ -33,6 +33,8 @@ export interface SonosPlayer {
   group_leader: string | null;
   supports: PlayerSupports;
   last_updated: string | null;
+  /** Where the speaker shows on the RV floorplan, in %. Null = not placed. */
+  floorplan?: { x: number; y: number } | null;
 }
 
 export interface SonosNow {
@@ -43,4 +45,4 @@ export interface SonosNow {
   server_time: string;
 }
 
-export interface SpeakerConfig { entity_id: string; name: string; enabled: boolean }
+export interface SpeakerConfig { entity_id: string; name: string; enabled: boolean; floorplan?: { x: number; y: number } | null }

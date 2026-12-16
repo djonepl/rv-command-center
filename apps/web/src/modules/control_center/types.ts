@@ -89,6 +89,7 @@ export interface WeatherNow extends Envelope {
   wind_kph?: number;
   gust_kph?: number;
   wind_direction?: number | null;
+  is_day?: boolean;
   sunrise?: string | null;
   sunset?: string | null;
   today?: ForecastDay | null;
