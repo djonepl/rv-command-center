@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { AnnouncementsPage } from "./announcements/AnnouncementsPage";
 import { ChecklistHome } from "./checklist/ChecklistHome";
 import { ControlCenterHome } from "./control_center/ControlCenterHome";
 import { LightingPage } from "./compass/LightingPage";
@@ -31,5 +32,6 @@ export const modulePages: Record<string, { path: string; element: ReactNode }[]>
   shopping: [{ path: "/shopping", element: <ShoppingPage /> }],
   cameras: [{ path: "/cameras", element: <CamerasPage /> }],
   outlets: [{ path: "/outlets", element: <OutletsPage /> }],
+  announcements: [{ path: "/announcements", element: <AnnouncementsPage /> }],
   tbb_power: [{ path: "/tbb-power", element: <TbbPowerPage /> }, { path: "/solar", element: <TbbPowerPage /> }],
 };

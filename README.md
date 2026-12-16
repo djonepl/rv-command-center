@@ -44,6 +44,7 @@ Open `http://<server-ip>:8088`. The first visit asks you to create the admin acc
 - [docs/COMPASS.md](docs/COMPASS.md): Grand Design Compass Connect lights, holding tanks and gateway health through Home Assistant
 - [docs/SHOPPING-AND-CAMERAS.md](docs/SHOPPING-AND-CAMERAS.md): Buy Me a Pie shopping lists and Blink security cameras through Home Assistant
 - [docs/SMART-OUTLETS.md](docs/SMART-OUTLETS.md): smart plugs of any make (Wyze Outdoor Plug first) through Home Assistant: control, energy, Wi-Fi, schedules, checklist
+- [docs/ANNOUNCEMENTS.md](docs/ANNOUNCEMENTS.md): spoken alerts on Home Assistant speakers (Piper TTS, Sonos announce): filters, quiet hours, repeats, manual and test announcements, history
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the system fits together
 - [docs/MODULES.md](docs/MODULES.md): the module contract and how to add a module
 - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md): installing, updating, backups, HTTPS

@@ -1,0 +1,96 @@
+import { useEffect } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api, errorMessage, post } from "../../core/api";
+import { useRealtime } from "../../core/realtime";
+import type { AnnouncementsStatus, Delivery, DeliveryStatus, DestinationConfig } from "./types";
+
+export const useAnnouncementsStatus = (enabled = true) =>
+  useQuery<AnnouncementsStatus>({
+    queryKey: ["announcements", "status"], queryFn: () => api("/api/announcements/status"), enabled,
+    // While something waits or a speaker is busy, follow closely; otherwise the server pushes changes.
+    refetchInterval: (q) => (q.state.data && (q.state.data.queue.length || q.state.data.destinations.some((d) => d.busy)) ? 3_000 : 60_000),
+  });
+
+export const useAnnouncementHistory = (destination: string, status: string) =>
+  useQuery<{ items: Delivery[] }>({
+    queryKey: ["announcements", "history", destination, status],
+    queryFn: () => api(`/api/announcements/history?limit=200${destination ? `&destination=${encodeURIComponent(destination)}` : ""}${status ? `&status=${status}` : ""}`),
+    refetchInterval: 60_000,
+  });
+
+/** Refresh the page when an announcement is queued, played or dropped, or an alert changes. */
+export function useAnnouncementsLiveSync() {
+  const { subscribe } = useRealtime();
+  const qc = useQueryClient();
+  useEffect(() => subscribe((e) => {
+    if (e.type === "announcements.updated" || e.type.startsWith("alert.")) qc.invalidateQueries({ queryKey: ["announcements"] });
+  }), [subscribe, qc]);
+}
+
+type Result = { deliveries: Delivery[]; note: string };
+
+export function useAnnounce(onDone: (msg: string) => void) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { message: string; destinations: string[] }) => post<Result>("/api/announcements/announce", body),
+    onSuccess: (r) => onDone(resultText(r.deliveries)),
+    onError: (err) => onDone(errorMessage(err)),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["announcements"] }),
+  });
+}
+
+export function useTestDestination(onDone: (msg: string) => void) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ key, message }: { key: string; message?: string }) =>
+      post<Result>(`/api/announcements/destinations/${encodeURIComponent(key)}/test`, message ? { message } : undefined),
+    onSuccess: (r) => onDone(resultText(r.deliveries)),
+    onError: (err) => onDone(errorMessage(err)),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["announcements"] }),
+  });
+}
+
+export function useClearQueue(onDone: (msg: string) => void) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => post<{ cancelled: number }>("/api/announcements/queue/clear"),
+    onSuccess: (r) => onDone(r.cancelled ? `Cleared ${r.cancelled} waiting announcement${r.cancelled === 1 ? "" : "s"}.` : "Nothing was waiting."),
+    onError: (err) => onDone(errorMessage(err)),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["announcements"] }),
+  });
+}
+
+export const STATUS_LABEL: Record<DeliveryStatus, string> = {
+  queued: "Waiting", sending: "Sending", accepted: "Accepted by Home Assistant", failed: "Failed",
+  cancelled: "Cancelled", expired: "Dropped", skipped: "Skipped",
+};
+
+export const KIND_LABEL: Record<string, string> = { alert: "Alert", repeat: "Reminder", recovery: "Cleared", manual: "Manual", test: "Test" };
+
+/** One line per destination for a manual or test announcement. "Accepted" never claims it was heard. */
+export function resultText(ds: Delivery[]): string {
+  return ds.map((d) => `${d.destination_name}: ${d.status === "queued" ? "waiting for the speaker" : STATUS_LABEL[d.status].toLowerCase()}`
+    + (d.status === "failed" && d.detail ? ` (${d.detail})` : "")).join(" · ");
+}
+
+export const statusClass = (s: DeliveryStatus) =>
+  s === "accepted" ? "good" : s === "failed" ? "error" : s === "queued" || s === "sending" ? "notice" : "muted";
+
+export function newDestination(taken: string[], player = ""): DestinationConfig {
+  let key = "speaker";
+  for (let i = 2; taken.includes(key); i++) key = `speaker_${i}`;
+  return {
+    key, name: "New speaker", type: "ha_media_player", enabled: true, media_player: player, tts_entity: "tts.piper", language: null,
+    media_content_type: "music", volume: 40, severities: ["warning", "critical"], modules: [], quiet_hours: false,
+    quiet_start: "22:00", quiet_end: "07:00", quiet_allow: "critical", cooldown_minutes: 10, announce_recovery: false,
+    repeat_critical: false, repeat_minutes: 5, repeat_max: 3, message_template: null,
+  };
+}
+
+export function destinationSummary(d: { severities: string[]; modules: string[]; quiet_hours: string | null; volume: number | null }): string {
+  const parts = [d.severities.length ? d.severities.join(", ") : "no alerts"];
+  parts.push(d.modules.length ? `from ${d.modules.join(", ")}` : "from every module");
+  parts.push(d.volume === null ? "current volume" : `volume ${d.volume}%`);
+  if (d.quiet_hours) parts.push(`quiet ${d.quiet_hours}`);
+  return parts.join(" · ");
+}

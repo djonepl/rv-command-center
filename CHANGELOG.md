@@ -4,6 +4,17 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-16
+
+### Added
+- **Announcements** (menu: Announcements, adults): spoken alerts on Home Assistant speakers, using local Piper TTS (`tts.piper`) and Sonos announce mode on `media_player.kitchen_kitchen` (music ducks and resumes). A separate module that listens to the Alerts module's existing `alert.raised`, `alert.cleared` and `alert.acknowledged` events; alerts, rules, thresholds and their checks are unchanged. Off after installation. See docs/ANNOUNCEMENTS.md.
+- Any number of speakers, each with its own media player and TTS entity (picked from the Home Assistant entity cache), volume, severity and module filters, quiet hours (across midnight, critical-only or silent), cool-down, optional "resolved" message when an alert clears, optional reminders for critical alerts nobody has acknowledged, and its own message. Message templates per severity with `{title}`, `{detail}`, `{module}`, `{entity}`... and full URL-encoding of the text.
+- A priority queue (tests, critical, reminders, warnings, manual, info, recoveries) plays one announcement at a time per speaker. Escalations are announced again; repeats of the same alert are not (handled events and announced severity are stored, migration 0016). Nothing plays after its alert cleared or was acknowledged, alerts active before the module was turned on are never announced, and old events after a restart are ignored.
+- Manual announcements ("Dinner is ready", role setting, default adult), a Test button per speaker (admin), and a delivery history with results. "Accepted by Home Assistant" means Home Assistant accepted the playback request, not that it was heard.
+
+### Changed
+- Home Assistant module 0.14.0: `media_player.play_media` added to the allowed services, with its values checked: one media player, only a `media-source://tts/...` message URL, `announce: true`, and `extra` limited to a volume of 0–100. No other media can be played and `tts.speak` / `volume_set` stay refused.
+
 ## [0.16.0] - 2026-12-15
 
 ### Added
