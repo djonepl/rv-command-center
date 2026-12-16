@@ -20,6 +20,7 @@ import { StarlinkCard } from "./StarlinkCard";
 import { ShoppingCard } from "../shopping/ShoppingCard";
 import { CamerasCard } from "../cameras/CamerasCard";
 import { OutletsCard } from "../outlets/OutletsCard";
+import { NowPlayingCard } from "../sonos/NowPlayingCard";
 import { LastSpoken } from "../announcements/SpokenLog";
 
 export interface CardProps {
@@ -576,4 +577,5 @@ export const CARDS: Record<string, (p: CardProps) => ReactNode> = {
   "shopping.card": ShoppingCard,
   "cameras.summary": CamerasCard,
   "outlets.card": OutletsCard,
+  "sonos.now_playing": NowPlayingCard,
 };

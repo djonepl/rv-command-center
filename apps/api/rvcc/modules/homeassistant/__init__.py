@@ -7,8 +7,8 @@ take over again whenever the WebSocket is down.
 
 Commands: call_service() / call_service_response() are the only way anything is sent to Home
 Assistant. They only pass services listed in SERVICES (lights, switches, starting a Home Assistant
-script, shopping-list todo items, asking a Blink camera for a snapshot, and playing a spoken
-announcement on a media player), and only after the
+script, shopping-list todo items, asking a Blink camera for a snapshot, playing a spoken
+announcement on a media player, and the Sonos card's playback controls), and only after the
 calling module has validated the request against its own settings (compass for lights, alerts for
 admin-made alert actions, shopping for its lists, cameras for its cameras). Everything else stays
 read-only. camera_image() reads a camera's image through Home Assistant's camera proxy.
@@ -32,6 +32,7 @@ import logging
 import re
 import time
 from datetime import timedelta
+from functools import partial
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, SecretStr, field_validator
@@ -40,7 +41,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from rvcc.adapters import AdapterError
 from rvcc.adapters.homeassistant import HAClient, parse_history
-from rvcc.core.contract import AlertCondition, JobContext, JobSpec, ModuleManifest, TestResult
+from rvcc.core.contract import (
+    AlertCondition,
+    JobContext,
+    JobSpec,
+    ModuleManifest,
+    TestResult,
+)
 from rvcc.core.deps import current_user, require_role
 from rvcc.core.models import ModuleState, Role, User
 from rvcc.db import db as database
@@ -323,6 +330,16 @@ SERVICES: dict[tuple[str, str], tuple[frozenset[str], str | None]] = {
     # and extra may only carry a volume of 0-100. No other media can be played.
     ("media_player", "play_media"): (frozenset({"entity_id", "media_content_id", "media_content_type", "announce",
                                                 "extra"}), "media_player"),
+    # Sonos Now Playing card: playback controls on one listed speaker (values checked in _check_player_control).
+    # Never play_media (other than announcements above), join/unjoin, source selection or turning players off.
+    ("media_player", "media_play_pause"): (frozenset({"entity_id"}), "media_player"),
+    ("media_player", "media_next_track"): (frozenset({"entity_id"}), "media_player"),
+    ("media_player", "media_previous_track"): (frozenset({"entity_id"}), "media_player"),
+    ("media_player", "volume_set"): (frozenset({"entity_id", "volume_level"}), "media_player"),
+    ("media_player", "volume_mute"): (frozenset({"entity_id", "is_volume_muted"}), "media_player"),
+    ("media_player", "shuffle_set"): (frozenset({"entity_id", "shuffle"}), "media_player"),
+    ("media_player", "repeat_set"): (frozenset({"entity_id", "repeat"}), "media_player"),
+    ("media_player", "media_seek"): (frozenset({"entity_id", "seek_position"}), "media_player"),
 }
 ALLOWED_SERVICES: frozenset[tuple[str, str]] = frozenset(SERVICES)
 
@@ -354,8 +371,39 @@ def _check_play_media(data: dict) -> None:
             raise NotAllowed("media_player.play_media: volume must be a whole number from 0 to 100.")
 
 
+# The value each playback control must carry.
+_CONTROL_VALUE = {"volume_set": "volume_level", "volume_mute": "is_volume_muted", "shuffle_set": "shuffle",
+                  "repeat_set": "repeat", "media_seek": "seek_position"}
+
+
+def _check_player_control(data: dict, service: str = "") -> None:
+    """Playback controls: exactly one player, and each value present, of the right type and in range."""
+    if not isinstance(data.get("entity_id"), str):
+        raise NotAllowed("Playback controls take exactly one media player.")
+    need = _CONTROL_VALUE.get(service)
+    if need and need not in data:
+        raise NotAllowed(f"media_player.{service} needs {need}.")
+
+    def number(key: str, lo: float, hi: float) -> None:
+        v = data.get(key)
+        if isinstance(v, bool) or not isinstance(v, int | float) or not lo <= v <= hi:
+            raise NotAllowed(f"{key} must be a number from {lo:g} to {hi:g}.")
+
+    for key in ("is_volume_muted", "shuffle"):
+        if key in data and not isinstance(data[key], bool):
+            raise NotAllowed(f"{key} must be true or false.")
+    if "volume_level" in data:
+        number("volume_level", 0, 1)
+    if "seek_position" in data:
+        number("seek_position", 0, 86400)
+    if "repeat" in data and data["repeat"] not in ("off", "all", "one"):
+        raise NotAllowed("repeat must be off, all or one.")
+
+
 # Services whose values are checked too, not only their field names.
-VALUE_CHECKS = {("media_player", "play_media"): _check_play_media}
+VALUE_CHECKS = {("media_player", "play_media"): _check_play_media,
+                **{("media_player", s): partial(_check_player_control, service=s) for s in (
+                    "media_play_pause", "media_next_track", "media_previous_track", *_CONTROL_VALUE)}}
 
 
 def _check_service(domain: str, service: str, data: dict) -> None:
@@ -475,6 +523,21 @@ async def camera_image(session: AsyncSession, registry, entity_id: str) -> tuple
         raise NotAllowed(f"{entity_id} is not a camera.")
     async with await _client(session, registry) as client:
         return await client.image(f"/api/camera_proxy/{entity_id}")
+
+
+async def media_image(session: AsyncSession, registry, entity_id: str, path: str, *,
+                      max_bytes: int = 4 * 1024 * 1024) -> tuple[str, bytes]:
+    """A media player's artwork from Home Assistant's media player proxy: (content type, bytes).
+
+    Only /api/media_player_proxy/<that player>. The long-lived token goes in the request header; the image is
+    served to browsers by RV Central, so neither that token nor the one in entity_picture reaches them.
+    """
+    base = f"/api/media_player_proxy/{entity_id}"
+    if (not re.fullmatch(r"media_player\.[a-z0-9_]+", entity_id) or not (path == base or path.startswith(base + "?"))
+            or any(c in path for c in "#\\ ") or ".." in path):
+        raise NotAllowed(f"{path} is not artwork of {entity_id}.")
+    async with await _client(session, registry) as client:
+        return await client.image(path, max_bytes=max_bytes)
 
 
 async def test_connection(settings: dict) -> TestResult:
