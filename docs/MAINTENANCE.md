@@ -1,6 +1,6 @@
 # Maintenance
 
-Keep track of what each vehicle needs and when. Open **Maintenance** in the menu.
+Keep track of what each vehicle needs and when, plus general reminders around the RV such as the water softener, water filters or cleaning the ceiling vent fans. Open **Maintenance** in the menu.
 
 ## Vehicles
 
@@ -27,6 +27,21 @@ When you add an item, fill in **Last done** (the date, and the odometer or hours
 
 Each item is **Due soon** within the reminder lead and **Overdue** once past. The default leads are 14 days, 500 miles (or km) and 10 hours; change them under **Modules > Maintenance**, or per item under "Remind earlier or later". Tick **Paused** to stop reminders for an item without deleting it.
 
+## General reminders (not tied to a vehicle)
+
+Tap **Add reminder** at the top of the page for anything that isn't a vehicle:
+
+| Reminder | Every |
+| --- | --- |
+| Water softener salt / regenerate | 4 weeks |
+| Replace water filters | 3 months |
+| Clean ceiling exhaust vent fans | 3 months |
+| Sanitize fresh water tank | 6 months |
+
+They repeat by time only, and live together in one **Reminders** card above the vehicles. Fill in **Last done** so the app knows when the next one is due. Tap **Done** to mark one done today (it is logged in the card's **History**); use **Log done on another date** to pick the date or add notes. They show in Needs attention, on the dashboard card and on Alerts exactly like vehicle items, without a vehicle name ("Water softener salt: Overdue by 3 days.").
+
+Unless you set it per reminder, a reminder becomes **Due soon** at most a quarter of its interval ahead (7 days for a 4-week reminder) instead of the 14-day default, so short household reminders don't sit in "due soon" half the time.
+
 ## Service log
 
 Tap **Done** on an item (or **Log service** on the vehicle) to record work: the date, odometer, hours, who did it, cost and notes. One entry can cover several items (for example an annual service). The items it covers count as done on that date and reading. Editing or deleting an entry recalculates them. **Service log** shows the history with the total cost.
@@ -43,7 +58,8 @@ Due dates are checked every hour (a setting), and right away whenever you change
 
 Nothing extra is needed in this module to send notifications:
 
-- Each time an item becomes due soon or overdue, the server emits one `maintenance.due_soon` or `maintenance.overdue` event, and `maintenance.ok` when it is serviced. The payload has `item`, `vehicle`, `status`, `detail`, `due_on`, `days_left`, `distance_left`, `distance_unit`, `hours_left` and a ready-to-send `message`, for example "Oil change for Tow car: Overdue by 300 mi."
+- Each time an item becomes due soon or overdue, the server emits one `maintenance.due_soon` or `maintenance.overdue` event, and `maintenance.ok` when it is serviced. The payload has `item`, `vehicle`, `general` (true for a general reminder), `status`, `detail`, `due_on`, `days_left`, `distance_left`, `distance_unit`, `hours_left` and a ready-to-send `message`, for example "Oil change for Tow car: Overdue by 300 mi."
+- General reminders are added with `POST /api/maintenance/general/items`; `POST /api/maintenance/items/{id}/done` marks any time-only item done today (or on `performed_on`).
 - `GET /api/maintenance/reminders` (or `?level=overdue`) returns the current list in the same shape, for polling (for example a Home Assistant REST sensor).
 
 ## Roles

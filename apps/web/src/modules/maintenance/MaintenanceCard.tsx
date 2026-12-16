@@ -41,7 +41,7 @@ export function MaintenanceCard({ kiosk }: CardProps) {
         )}
       </header>
       {!d ? <p className="muted cc-empty">{q.isError ? "Maintenance unavailable." : "Loading…"}</p>
-        : d.vehicles.length === 0 ? <p className="muted cc-empty">No vehicles yet. <Link to="/maintenance">Add one</Link></p>
+        : d.vehicles.length === 0 && !d.general?.items.length ? <p className="muted cc-empty">Nothing scheduled yet. <Link to="/maintenance">Add a vehicle or reminder</Link></p>
         : (
           <>
             {d.attention.length === 0 && (
@@ -53,7 +53,7 @@ export function MaintenanceCard({ kiosk }: CardProps) {
                   <span className="mt-bar" aria-hidden="true" />
                   <div className="grow">
                     <div className="mt-item">{r.item}</div>
-                    <div className="muted small">{r.vehicle}{r.due_on || r.estimated_on ? ` · ${dateShort((r.due_on ?? r.estimated_on)!)}` : ""}</div>
+                    <div className="muted small">{[r.general ? null : r.vehicle, r.due_on || r.estimated_on ? dateShort((r.due_on ?? r.estimated_on)!) : null].filter(Boolean).join(" · ")}</div>
                   </div>
                   <span className={`mt-when ${r.status}`}>{when(r)}</span>
                 </li>

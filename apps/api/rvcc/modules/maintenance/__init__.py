@@ -3,6 +3,8 @@
 Everything is entered by the owner: vehicles (RV, tow car, trailer, generator, ...), and items
 that repeat by time (days/weeks/months/years), distance (the vehicle's miles or km) and/or
 engine hours, whichever comes first. Logging a service resets the items it covered.
+General reminders that belong to no vehicle (water softener, water filters, cleaning the
+roof vents...) live in one built-in "Reminders" list and repeat by time.
 
 Reminders show on the Maintenance page, a dashboard and wall display card, and (optionally)
 as Control Center alerts. Status changes are emitted as maintenance.due_soon,
@@ -31,8 +33,8 @@ from rvcc.db import db as database
 from rvcc.db import get_db
 
 from . import schedule
-from .models import Item, Reading, Service, ServiceItem, Vehicle
-from .service import ItemState, MaintenanceSettings, attention, event_payload, refresh, snapshot
+from .models import GENERAL_KIND, GENERAL_NAME, Item, Reading, Service, ServiceItem, Vehicle
+from .service import ItemState, MaintenanceSettings, attention, event_payload, is_general, refresh, snapshot
 
 log = logging.getLogger("rvcc.maintenance")
 
@@ -73,6 +75,11 @@ class VehicleIn(BaseModel):
     tracks_hours: bool = False
     notes: str = Field("", max_length=4000)
     sort_order: int = 0
+
+
+class DoneIn(BaseModel):
+    performed_on: date | None = None  # today when left out
+    notes: str = Field("", max_length=4000)
 
 
 class ItemIn(BaseModel):
@@ -165,6 +172,7 @@ class ReminderOut(BaseModel):
     item: str
     vehicle_id: uuid.UUID
     vehicle: str
+    general: bool  # a general reminder, not tied to a vehicle
     status: str
     detail: str
     message: str
@@ -216,21 +224,26 @@ async def overview(request: Request, _: User = Depends(current_user), db: AsyncS
     """Vehicles with their items and due status, plus the items that need attention."""
     s = settings_of(request)
     snap = await snapshot(db, s)
-    vehicles = []
+    vehicles, general = [], None
     for v in snap.vehicles:
         states = snap.items.get(v.id, [])
         worst = max((st.due.status for st in states), key=schedule.STATUS_RANK.__getitem__, default="ok")
         m = snap.meters[v.id]
-        vehicles.append(VehicleOut(
+        out = VehicleOut(
             **VehicleIn.model_validate(v, from_attributes=True).model_dump(), id=v.id, odometer=v.odometer,
             engine_hours=v.engine_hours, meters_on=v.meters_on,
             distance_per_day=round(m.distance_per_day, 1) if m.distance_per_day else None,
             hours_per_day=round(m.hours_per_day, 2) if m.hours_per_day else None,
             demo=bool((v.extra or {}).get("demo")), status=worst if worst in ("overdue", "due_soon") else "ok",
-            items=[item_out(st) for st in states]))
+            items=[item_out(st) for st in states])
+        if is_general(v):
+            general = general or out  # only one is ever made; ignore any stray copy
+        else:
+            vehicles.append(out)
     need = attention(snap)
     return {
         "vehicles": vehicles,
+        "general": general,  # the general reminders list, or null until the first reminder is added
         "attention": [reminder_out(st) for st in need],
         "counts": {"overdue": sum(st.due.status == "overdue" for st in need),
                    "due_soon": sum(st.due.status == "due_soon" for st in need),
@@ -254,6 +267,31 @@ async def _vehicle(db: AsyncSession, vehicle_id: uuid.UUID) -> Vehicle:
     v = await db.get(Vehicle, vehicle_id)
     if v is None:
         raise HTTPException(404, detail={"code": "not_found", "message": "Vehicle not found."})
+    return v
+
+
+async def _real_vehicle(db: AsyncSession, vehicle_id: uuid.UUID) -> Vehicle:
+    """A vehicle, not the general reminders list (which has no vehicle details to edit)."""
+    v = await _vehicle(db, vehicle_id)
+    if is_general(v):
+        raise bad("general_list", "This is the general reminders list, not a vehicle. Edit or delete its reminders instead.")
+    return v
+
+
+def _no_reserved_kind(body: VehicleIn) -> None:
+    if body.kind.strip().lower() == GENERAL_KIND:
+        raise bad("reserved_kind", f'"{GENERAL_KIND}" is used for general reminders. Pick another type.')
+
+
+async def _general(db: AsyncSession) -> Vehicle:
+    """The general reminders list, made on first use."""
+    v = (await db.execute(select(Vehicle).where(Vehicle.kind == GENERAL_KIND).order_by(Vehicle.created_at).limit(1))
+         ).scalar_one_or_none()
+    if v is None:
+        v = Vehicle(id=uuid.uuid4(), name=GENERAL_NAME, kind=GENERAL_KIND, distance_unit=None, tracks_hours=False,
+                    sort_order=-1, extra={})
+        db.add(v)
+        await db.flush()
     return v
 
 
@@ -290,6 +328,7 @@ async def _changed(db: AsyncSession, request: Request, what: dict) -> None:
 # ---- vehicles ------------------------------------------------------------------------------
 @router.post("/vehicles", status_code=201)
 async def add_vehicle(request: Request, body: VehicleIn, user: User = Adult, db: AsyncSession = Depends(get_db)) -> dict:
+    _no_reserved_kind(body)
     v = Vehicle(id=uuid.uuid4(), **body.model_dump(), extra={})
     db.add(v)
     audit.record(db, "maintenance.vehicle_add", actor_id=user.id, target=str(v.id), detail={"name": v.name})
@@ -300,7 +339,8 @@ async def add_vehicle(request: Request, body: VehicleIn, user: User = Adult, db:
 @router.put("/vehicles/{vehicle_id}", status_code=204)
 async def update_vehicle(request: Request, vehicle_id: uuid.UUID, body: VehicleIn, user: User = Adult,
                          db: AsyncSession = Depends(get_db)) -> None:
-    v = await _vehicle(db, vehicle_id)
+    _no_reserved_kind(body)
+    v = await _real_vehicle(db, vehicle_id)
     items = (await db.execute(select(Item).where(Item.vehicle_id == v.id))).scalars().all()
     if not body.distance_unit and any(i.every_distance for i in items):
         raise bad("odometer_in_use", "Some items repeat by distance. Change or delete them before removing the odometer.")
@@ -315,7 +355,7 @@ async def update_vehicle(request: Request, vehicle_id: uuid.UUID, body: VehicleI
 @router.delete("/vehicles/{vehicle_id}", status_code=204)
 async def delete_vehicle(request: Request, vehicle_id: uuid.UUID, user: User = Adult,
                          db: AsyncSession = Depends(get_db)) -> None:
-    v = await _vehicle(db, vehicle_id)
+    v = await _real_vehicle(db, vehicle_id)
     await db.delete(v)
     audit.record(db, "maintenance.vehicle_delete", actor_id=user.id, target=str(vehicle_id), detail={"name": v.name})
     await _changed(db, request, {"vehicle_id": str(vehicle_id)})
@@ -325,7 +365,7 @@ async def delete_vehicle(request: Request, vehicle_id: uuid.UUID, user: User = A
 async def add_reading(request: Request, vehicle_id: uuid.UUID, body: ReadingIn,
                       user: User = Depends(require_role(Role.member)), db: AsyncSession = Depends(get_db)) -> None:
     """Update the odometer and/or hour meter. Anyone from member up can do this."""
-    v = await _vehicle(db, vehicle_id)
+    v = await _real_vehicle(db, vehicle_id)
     if body.odometer is not None and not v.distance_unit:
         raise bad("no_odometer", f"{v.name} has no odometer.")
     if body.engine_hours is not None and not v.tracks_hours:
@@ -370,6 +410,41 @@ async def delete_item(request: Request, item_id: uuid.UUID, user: User = Adult, 
     await db.delete(it)
     audit.record(db, "maintenance.item_delete", actor_id=user.id, target=str(item_id), detail={"name": it.name})
     await _changed(db, request, {"item_id": str(item_id)})
+
+
+@router.post("/general/items", status_code=201)
+async def add_general_item(request: Request, body: ItemIn, user: User = Adult, db: AsyncSession = Depends(get_db)) -> dict:
+    """Add a general reminder that belongs to no vehicle, e.g. water softener salt every 4 weeks."""
+    v = await _general(db)
+    _check_item_fits(v, body)
+    it = Item(id=uuid.uuid4(), vehicle_id=v.id, **body.model_dump(), last_status="unknown", status_detail="")
+    db.add(it)
+    audit.record(db, "maintenance.item_add", actor_id=user.id, target=str(it.id), detail={"name": it.name, "general": True})
+    await _changed(db, request, {"item_id": str(it.id)})
+    return {"id": str(it.id), "list_id": str(v.id)}
+
+
+@router.post("/items/{item_id}/done", status_code=201)
+async def mark_done(request: Request, item_id: uuid.UUID, body: DoneIn | None = None, user: User = Adult,
+                    db: AsyncSession = Depends(get_db)) -> dict:
+    """One-tap "done": logs a service entry for just this item (today unless a date is given).
+
+    Only for items that repeat by time alone; distance and hour items need the reading, so they
+    go through the full service form.
+    """
+    body = body or DoneIn()
+    it = await _item(db, item_id)
+    if it.every_distance or it.every_hours:
+        raise bad("needs_reading", "This item repeats by distance or engine hours. Log the service with the reading.")
+    v = await _vehicle(db, it.vehicle_id)
+    on = body.performed_on or date.today()
+    s = Service(id=uuid.uuid4(), vehicle_id=v.id, created_by=user.id, performed_on=on, title="")
+    db.add(s)
+    await db.flush()
+    await _save_service(db, v, s, ServiceIn(performed_on=on, item_ids=[it.id], notes=body.notes))
+    audit.record(db, "maintenance.service_add", actor_id=user.id, target=str(s.id), detail={"title": s.title})
+    await _changed(db, request, {"service_id": str(s.id)})
+    return {"id": str(s.id)}
 
 
 # ---- service log ---------------------------------------------------------------------------
@@ -512,8 +587,9 @@ async def remove_demo(request: Request, user: User = Depends(require_role(Role.a
 
 
 manifest = ModuleManifest(
-    id="maintenance", name="Maintenance", version="0.7.0",
-    description="Vehicles, scheduled maintenance by time, mileage or engine hours, a service log and due reminders.",
+    id="maintenance", name="Maintenance", version="0.8.0",
+    description="Vehicles, scheduled maintenance by time, mileage or engine hours, general reminders "
+                "(water softener, filters, vents), a service log and due reminders.",
     settings_model=MaintenanceSettings,
     nav=[NavEntry(id="maintenance.page", label="Maintenance", path="/maintenance", icon="wrench")],
     cards=[CardSpec(id="maintenance.card", title="Maintenance", default_order=50)],

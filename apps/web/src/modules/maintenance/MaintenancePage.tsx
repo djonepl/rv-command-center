@@ -5,7 +5,7 @@ import { useMe } from "../../core/hooks";
 import { atLeast } from "../../core/types";
 import { useControlCenterLiveSync } from "../control_center/data";
 import { dateShort } from "../control_center/format";
-import { intervalText, num, statusClass, statusLabel, useMaintenance, useServiceLog } from "./data";
+import { intervalText, num, quickDone, statusClass, statusLabel, useMaintenance, useServiceLog } from "./data";
 import type { ItemInput, MaintItem, ServiceEntry, TimeUnit, Vehicle, VehicleInput } from "./types";
 import { PageHeader } from "../../core/PageHeader";
 
@@ -30,6 +30,13 @@ const blankItem = (): ItemInput => ({
   remind_days: null, remind_distance: null, remind_hours: null, baseline_on: null, baseline_odometer: null, baseline_hours: null,
   active: true, sort_order: 0,
 });
+
+/** Stands in for the general reminders list until its first reminder is added. */
+const emptyGeneral = (): Vehicle => ({
+  ...blankVehicle(), id: "", name: "Reminders", kind: "general", make: null, model: null, identifier: null, distance_unit: null,
+  odometer: null, engine_hours: null, meters_on: null, distance_per_day: null, hours_per_day: null, demo: false, status: "ok", items: [],
+});
+const isGeneral = (v: Vehicle) => v.kind === "general";
 
 const toNum = (s: string): number | null => (s.trim() === "" ? null : Number(s));
 const kindLabel = (k: string) => (k === "rv" ? "RV" : k.charAt(0).toUpperCase() + k.slice(1));
@@ -66,21 +73,25 @@ export function MaintenancePage() {
 
   const d = q.data;
   const vehicles = d?.vehicles ?? [];
+  const general = d?.general ?? emptyGeneral();
   const hasDemo = vehicles.some((v) => v.demo);
+  const markDone = (itemId: string) => run(() => post(`/api/maintenance/items/${itemId}/done`));
   return (
     <section>
       <PageHeader title="Maintenance" className="maint-head">
         {atLeast(me.role, "admin") && (hasDemo
           ? <button onClick={() => run(() => api("/api/maintenance/demo", { method: "DELETE" }))}>Remove demo vehicles</button>
           : vehicles.length === 0 && <button onClick={() => run(() => post("/api/maintenance/demo"))}>Add demo vehicles</button>)}
+        {canEdit && <button onClick={() => setView({ kind: "item", vehicle: general, draft: blankItem() })}>Add reminder</button>}
         {canEdit && <button className="primary" onClick={() => setView({ kind: "vehicle", draft: blankVehicle() })}>Add vehicle</button>}
       </PageHeader>
       {error && <p className="error">{error}</p>}
       {q.isLoading && <p className="muted">Loading…</p>}
       {q.isError && <p className="error">{errorMessage(q.error)}</p>}
-      {d && vehicles.length === 0 && (
+      {d && vehicles.length === 0 && general.items.length === 0 && (
         <section className="tile">
           <p>Add your RV, tow car, trailer or generator, then the maintenance it needs: an oil change every 6 months or 5,000 miles, a roof inspection every spring, a generator service every 150 hours.</p>
+          <p>For things that aren't a vehicle, such as the water softener, water filters or cleaning the ceiling vent fans, use <strong>Add reminder</strong>.</p>
           <p className="muted small">You'll see what is due soon or overdue here, on the dashboard and on the wall display.</p>
         </section>
       )}
@@ -90,16 +101,27 @@ export function MaintenancePage() {
           <h3>NEEDS ATTENTION</h3>
           <ul className="cc-alert-list">
             {d.attention.map((r) => {
-              const v = vehicles.find((x) => x.id === r.vehicle_id);
+              const v = r.general ? general : vehicles.find((x) => x.id === r.vehicle_id);
+              const it = v?.items.find((x) => x.id === r.item_id);
               return (
                 <li key={r.item_id} className={`cc-alert ${r.status === "overdue" ? "sev-critical" : "sev-warning"}`}>
-                  <div className="grow"><strong>{r.item}</strong> · {r.vehicle}<br /><span className="small">{r.detail}</span></div>
-                  {canEdit && v && <button onClick={() => setView({ kind: "service", vehicle: v, entry: null, itemIds: [r.item_id] })}>Log done</button>}
+                  <div className="grow"><strong>{r.item}</strong>{!r.general && ` · ${r.vehicle}`}<br /><span className="small">{r.detail}</span></div>
+                  {canEdit && v && (r.general && it && quickDone(it)
+                    ? <button onClick={() => markDone(r.item_id)}>Done</button>
+                    : <button onClick={() => setView({ kind: "service", vehicle: v, entry: null, itemIds: [r.item_id] })}>Log done</button>)}
                 </li>
               );
             })}
           </ul>
         </section>
+      )}
+
+      {d && general.items.length > 0 && (
+        <ReminderTile list={general} canEdit={canEdit} onDone={markDone}
+          onAdd={() => setView({ kind: "item", vehicle: general, draft: blankItem() })}
+          onEdit={(i) => setView({ kind: "item", vehicle: general, draft: i })}
+          onService={(ids) => setView({ kind: "service", vehicle: general, entry: null, itemIds: ids })}
+          onHistory={() => setView({ kind: "history", vehicle: general })} />
       )}
 
       <div className="maint-vehicles">
@@ -113,6 +135,48 @@ export function MaintenancePage() {
         ))}
       </div>
     </section>
+  );
+}
+
+/** General reminders that belong to no vehicle: water softener, filters, vents. Time-based, one tap to mark done. */
+function ReminderTile({ list, canEdit, onDone, onAdd, onEdit, onService, onHistory }: {
+  list: Vehicle; canEdit: boolean; onDone: (id: string) => void; onAdd: () => void; onEdit: (i: MaintItem) => void;
+  onService: (ids: string[]) => void; onHistory: () => void;
+}) {
+  return (
+    <article className={`tile maint-vehicle maint-general status-${list.status}`}>
+      <div className="row">
+        <div className="grow">
+          <strong className="cc-mid">Reminders</strong>
+          <div className="muted small">Around the RV, not tied to a vehicle</div>
+        </div>
+        {list.status !== "ok" && <span className={`badge ${statusClass(list.status)}`}>{statusLabel[list.status]}</span>}
+      </div>
+      <ul className="list maint-items">
+        {list.items.map((i) => (
+          <li key={i.id} className="list-item row">
+            <div className="grow">
+              <div><strong>{i.name}</strong></div>
+              <div className={`small ${statusClass(i.due.status)}`}>{i.due.detail}</div>
+              <div className="muted small">
+                {intervalText(i, null)}
+                {i.last_done_on && ` · last ${dateShort(i.last_done_on)}`}
+                {i.due.due_on && i.due.status !== "overdue" && ` · next ${dateShort(i.due.due_on)}`}
+              </div>
+              {i.notes && <div className="muted small">{i.notes}</div>}
+            </div>
+            {canEdit && i.active && <button onClick={() => (quickDone(i) ? onDone(i.id) : onService([i.id]))} title="Mark done today">Done</button>}
+            {canEdit && <button onClick={() => onEdit(i)}>Edit</button>}
+          </li>
+        ))}
+      </ul>
+      <div className="row">
+        <button onClick={onHistory}>History</button>
+        {canEdit && <button onClick={() => onService([])}>Log done on another date</button>}
+        <span className="grow" />
+        {canEdit && <button onClick={onAdd}>Add reminder</button>}
+      </div>
+    </article>
   );
 }
 
@@ -270,12 +334,14 @@ function ItemForm({ vehicle, draft, onClose }: { vehicle: Vehicle; draft: ItemIn
     <label className="field"><span>{label}</span><input inputMode="decimal" placeholder={placeholder} value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></label>
   );
   const unit = vehicle.distance_unit;
+  const general = isGeneral(vehicle);
   const save = async () => {
     setError(null);
     const { id, ...rest } = d;
     const body = { ...rest, ...Object.fromEntries(Object.entries(f).map(([k, v]) => [k, toNum(v)])), baseline_on: d.baseline_on || null };
     try {
       if (id) await put(`/api/maintenance/items/${id}`, body);
+      else if (general) await post("/api/maintenance/general/items", body);
       else await post(`/api/maintenance/vehicles/${vehicle.id}/items`, body);
       onClose();
     } catch (err) {
@@ -294,10 +360,10 @@ function ItemForm({ vehicle, draft, onClose }: { vehicle: Vehicle; draft: ItemIn
   const hasInterval = f.every_time || f.every_distance || f.every_hours;
   return (
     <section className="tile">
-      <h1>{d.id ? "Edit item" : "Add item"} · {vehicle.name}</h1>
-      <label className="field"><span>What</span><input value={d.name} placeholder="e.g. Engine oil and filter" onChange={(e) => set({ name: e.target.value })} /></label>
+      <h1>{general ? (d.id ? "Edit reminder" : "Add reminder") : `${d.id ? "Edit item" : "Add item"} · ${vehicle.name}`}</h1>
+      <label className="field"><span>What</span><input value={d.name} placeholder={general ? "e.g. Water softener salt, replace water filter" : "e.g. Engine oil and filter"} onChange={(e) => set({ name: e.target.value })} /></label>
       <fieldset className="plain">
-        <p className="small muted">Repeat every… (fill in one or more; whichever comes first)</p>
+        <p className="small muted">{general ? "Repeat every…" : "Repeat every… (fill in one or more; whichever comes first)"}</p>
         <div className="grid">
           <div className="row">
             {field("every_time", "Time", "6")}
@@ -312,7 +378,7 @@ function ItemForm({ vehicle, draft, onClose }: { vehicle: Vehicle; draft: ItemIn
         </div>
       </fieldset>
       <fieldset className="plain">
-        <p className="small muted">Last done (before you started logging here). A logged service replaces this.</p>
+        <p className="small muted">{general ? "Last done. Tapping Done later replaces this." : "Last done (before you started logging here). A logged service replaces this."}</p>
         <div className="grid">
           <label className="field"><span>Date</span><input type="date" value={d.baseline_on ?? ""} onChange={(e) => set({ baseline_on: e.target.value || null })} /></label>
           {unit && field("baseline_odometer", `At odometer (${unit})`)}
@@ -327,14 +393,14 @@ function ItemForm({ vehicle, draft, onClose }: { vehicle: Vehicle; draft: ItemIn
           {vehicle.tracks_hours && field("remind_hours", "Hours before", "default")}
         </div>
       </details>
-      <label className="field"><span>Notes</span><textarea rows={3} value={d.notes} placeholder="Part numbers, quantities, torque specs…" onChange={(e) => set({ notes: e.target.value })} /></label>
+      <label className="field"><span>Notes</span><textarea rows={3} value={d.notes} placeholder={general ? "Salt type, filter part numbers, how-to…" : "Part numbers, quantities, torque specs…"} onChange={(e) => set({ notes: e.target.value })} /></label>
       <label className="check"><input type="checkbox" checked={!d.active} onChange={(e) => set({ active: !e.target.checked })} /> Paused (no reminders)</label>
       {error && <p className="error">{error}</p>}
       <div className="row">
         <button className="primary" disabled={!d.name.trim() || !hasInterval} onClick={save}>Save</button>
         <button onClick={onClose}>Back</button>
         <span className="grow" />
-        {d.id && <button className="danger" onClick={remove}>Delete item</button>}
+        {d.id && <button className="danger" onClick={remove}>{general ? "Delete reminder" : "Delete item"}</button>}
       </div>
     </section>
   );

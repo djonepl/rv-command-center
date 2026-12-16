@@ -4,6 +4,15 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-16
+
+### Added
+- **Maintenance: general reminders** not tied to a vehicle, such as the water softener, water filters or cleaning the ceiling exhaust vents. **Add reminder** on the Maintenance page; they repeat by time, sit in their own Reminders card with a one-tap **Done** and a history, and feed Needs attention, the dashboard and wall display card, Alerts ("Maintenance: Water softener salt") and the `maintenance.*` events (new `general` flag, message without a vehicle name). No database migration. See docs/MAINTENANCE.md.
+- `POST /api/maintenance/items/{id}/done` marks any time-only item done today (or on a given date).
+
+### Changed
+- Maintenance module 0.8.0: a general reminder becomes "due soon" at most a quarter of its interval ahead unless set per reminder (7 days for a 4-week reminder instead of 14).
+
 ## [0.17.0] - 2026-12-16
 
 ### Added

@@ -152,3 +152,59 @@ async def test_demo_vehicles_and_viewer_cannot_edit(admin, make_client):
     assert (await kid.post("/api/maintenance/vehicles", json={"name": "X"})).status_code == 403
     assert (await admin.delete("/api/maintenance/demo")).status_code == 204
     assert (await _overview(admin))["vehicles"] == []
+
+
+async def test_general_reminders_not_tied_to_a_vehicle(admin):
+    long_ago = (date.today() - timedelta(days=40)).isoformat()
+    r = await admin.post("/api/maintenance/general/items", json={
+        "name": "Water softener salt", "every_time": 4, "time_unit": "weeks", "baseline_on": long_ago})
+    assert r.status_code == 201, r.text
+    salt, list_id = r.json()["id"], r.json()["list_id"]
+    r = await admin.post("/api/maintenance/general/items", json={"name": "Clean roof vent fans", "every_time": 3, "time_unit": "months"})
+    assert r.json()["list_id"] == list_id  # one shared list
+    r = await admin.post("/api/maintenance/general/items", json={
+        "name": "Sanitize fresh tank", "every_time": 4, "time_unit": "weeks",
+        "baseline_on": (date.today() - timedelta(days=18)).isoformat()})
+    tank = r.json()["id"]
+    r = await admin.post("/api/maintenance/general/items", json={"name": "Filter", "every_distance": 100})
+    assert r.json()["detail"]["code"] == "no_odometer"
+
+    o = await _overview(admin)
+    assert o["vehicles"] == [] and o["general"]["id"] == list_id
+    assert [i["name"] for i in o["general"]["items"]] == ["Clean roof vent fans", "Sanitize fresh tank", "Water softener salt"]
+    # 10 days left of 4 weeks: not "due soon" yet, the lead is capped at a quarter of the interval.
+    assert next(i for i in o["general"]["items"] if i["id"] == tank)["due"]["status"] == "ok"
+    att = o["attention"][0]
+    assert att["general"] is True and att["status"] == "overdue"
+    assert att["message"] == "Water softener salt: Overdue by 12 days."
+    assert (await _events("maintenance.overdue"))[0]["general"] is True
+
+    await admin.post("/api/alerts/evaluate")
+    assert [a["title"] for a in (await admin.get("/api/alerts")).json()] == ["Maintenance: Water softener salt"]
+
+    # One tap marks it done today and resets it; the entry shows in the list's service log.
+    r = await admin.post(f"/api/maintenance/items/{salt}/done")
+    assert r.status_code == 201, r.text
+    o = await _overview(admin)
+    item = next(i for i in o["general"]["items"] if i["id"] == salt)
+    assert item["due"]["status"] == "ok" and item["last_done_on"] == date.today().isoformat() and o["attention"] == []
+    log = (await admin.get(f"/api/maintenance/services?vehicle_id={list_id}")).json()
+    assert [x["title"] for x in log] == ["Water softener salt"]
+
+    # The list is not a vehicle: no editing, deleting, readings, or making another one.
+    body = {"name": "X", "kind": "general"}
+    assert (await admin.put(f"/api/maintenance/vehicles/{list_id}", json={"name": "X"})).json()["detail"]["code"] == "general_list"
+    assert (await admin.delete(f"/api/maintenance/vehicles/{list_id}")).json()["detail"]["code"] == "general_list"
+    assert (await admin.post(f"/api/maintenance/vehicles/{list_id}/readings", json={"odometer": 5})).status_code == 400
+    assert (await admin.post("/api/maintenance/vehicles", json=body)).json()["detail"]["code"] == "reserved_kind"
+
+
+async def test_quick_done_needs_the_reading_for_distance_items(admin):
+    vid = await _vehicle(admin)
+    r = await admin.post(f"/api/maintenance/vehicles/{vid}/items", json={"name": "Oil", "every_distance": 5000})
+    assert (await admin.post(f"/api/maintenance/items/{r.json()['id']}/done")).json()["detail"]["code"] == "needs_reading"
+    r = await admin.post(f"/api/maintenance/vehicles/{vid}/items", json={"name": "Wipers", "every_time": 1, "time_unit": "years"})
+    r = await admin.post(f"/api/maintenance/items/{r.json()['id']}/done", json={"performed_on": (date.today() - timedelta(days=3)).isoformat()})
+    assert r.status_code == 201, r.text
+    o = await _overview(admin)
+    assert next(i for i in o["vehicles"][0]["items"] if i["name"] == "Wipers")["last_done_on"] == (date.today() - timedelta(days=3)).isoformat()

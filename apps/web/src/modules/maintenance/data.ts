@@ -20,6 +20,9 @@ export const useServiceLog = (vehicleId: string | null) =>
 /** "5,000" or "12.5": meters read best without decimals once they are large. */
 export const num = (v: number) => (Math.abs(v) >= 100 ? Math.round(v).toLocaleString() : String(Math.round(v * 10) / 10));
 
+/** Items that repeat by time alone can be marked done with one tap (no reading needed). */
+export const quickDone = (i: { every_distance: number | null; every_hours: number | null }) => !i.every_distance && !i.every_hours;
+
 export const statusLabel: Record<string, string> = {
   overdue: "Overdue", due_soon: "Due soon", ok: "OK", unknown: "Needs last done", inactive: "Paused",
 };
