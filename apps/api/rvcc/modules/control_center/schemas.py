@@ -88,6 +88,8 @@ class LayoutIn(BaseModel):
     hidden: list[str] = Field(default_factory=list, max_length=100)
     # None keeps the default full-width cards (the floorplan); a list replaces them.
     wide: list[str] | None = Field(None, max_length=100)
+    # Half-width cards: two side by side. A card is never both (full width wins).
+    half: list[str] | None = Field(None, max_length=100)
 
 
 class LayoutOut(LayoutIn):

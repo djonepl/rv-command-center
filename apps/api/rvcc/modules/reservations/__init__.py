@@ -21,7 +21,7 @@ from rvcc.core.models import Role, User
 from rvcc.db import get_db
 
 from . import timing as t
-from .models import Stay
+from .models import Stay, normalize_hookups
 
 
 class ReservationSettings(BaseModel):
@@ -44,6 +44,11 @@ class StayIn(BaseModel):
     confirmation: str | None = Field(None, max_length=80)
     phone: str | None = Field(None, max_length=40)
     notes: str = Field("", max_length=4000)
+
+    @field_validator("hookups")
+    @classmethod
+    def _hookups(cls, v: list[str]) -> list[str]:
+        return normalize_hookups(v)
 
     @field_validator("timezone")
     @classmethod
@@ -198,10 +203,10 @@ async def add_demo_stays(user: User = Depends(require_role(Role.admin)), db: Asy
     samples = [
         StayIn(name="Demo: Lakeside RV Park", site="A12", latitude=30.392, longitude=-97.907, arrival_date=today - timedelta(days=1),
                departure_date=today + timedelta(days=2), check_in_time=time(14), check_out_time=time(11),
-               timezone="America/Chicago", hookups=["50A", "water", "sewer"], confirmation="DEMO-1001"),
+               timezone="America/Chicago", hookups=["Power", "Water", "Sewer"], confirmation="DEMO-1001"),
         StayIn(name="Demo: Mountain View Campground", site="17", latitude=39.634, longitude=-105.317, arrival_date=today + timedelta(days=5),
                departure_date=today + timedelta(days=9), check_in_time=time(15), check_out_time=time(12),
-               timezone="America/Denver", hookups=["30A", "water"], confirmation="DEMO-1002"),
+               timezone="America/Denver", hookups=["Power", "Water"], confirmation="DEMO-1002"),
     ]
     made = []
     for body in samples:

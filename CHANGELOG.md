@@ -4,6 +4,18 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-16
+
+### Changed
+- **Stays page cards**: each card lists Dates, Times, Site, Hookups, Address, Confirmation and Phone in labelled rows, so they line up from card to card; cards in a row are the same height with Edit and Cancel stay at the bottom. **Show past** dims the stays that are over (Edit only, no Cancel).
+- **Hookups are switches**: Power, Water and Sewer on/off switches replace the comma-separated text box (amperage no longer matters). Existing stays are converted once: "30A"/"50A"/"electric" become Power, "full hookup" becomes all three, anything else is dropped (migration 0017). Cards show all three, with the missing ones struck through.
+- **Find on map** handles exact addresses better: when the text as typed finds nothing, it retries without site/lot numbers, as a structured street/city/state/ZIP address, without the ZIP, on the street without the house number, and finally the town (one request a second, at most seven). Results from the street or town fallback say so, so you can fine-tune the coordinates.
+- **Dashboard Stay card**: the "≈ … away" distance sits on its own line under "Next: …".
+- **Dashboard order**: full-width cards now stay exactly where they are in Customize, so Floorplan then Holding tanks are stacked directly (before, column cards could slip in between).
+
+### Added
+- **Half-width dashboard cards**: Customize offers Normal / Half / Full for each card. Half-width cards next to each other in the order share a row 50/50 (on a phone they stack). Stored per user (`half` in `/api/control-center/layout`, migration 0017).
+
 ## [0.19.0] - 2026-12-16
 
 ### Changed

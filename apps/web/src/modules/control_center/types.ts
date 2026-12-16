@@ -234,6 +234,8 @@ export interface Layout {
   hidden: string[];
   /** Full-width cards. null = the defaults (DEFAULT_WIDE). */
   wide?: string[] | null;
+  /** Half-width cards (two share a row). null = none. */
+  half?: string[] | null;
 }
 
 export type Severity = "info" | "warning" | "critical";

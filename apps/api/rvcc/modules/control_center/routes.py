@@ -170,7 +170,7 @@ async def reading_history(entity_id: str, hours: int = Query(24, ge=1, le=24 * 7
 async def get_layout(user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
     layout = await db.get(Layout, user.id)
     return LayoutOut(order=layout.order if layout else [], hidden=layout.hidden if layout else [],
-                     wide=layout.wide if layout else None)
+                     wide=layout.wide if layout else None, half=layout.half if layout else None)
 
 
 @router.put("/layout", response_model=LayoutOut)
@@ -179,6 +179,7 @@ async def put_layout(body: LayoutIn, user: User = Depends(current_user), db: Asy
     if layout is None:
         layout = Layout(user_id=user.id)
         db.add(layout)
-    layout.order, layout.hidden, layout.wide = body.order, body.hidden, body.wide
+    half = [c for c in body.half if c not in (body.wide or [])] if body.half is not None else None
+    layout.order, layout.hidden, layout.wide, layout.half = body.order, body.hidden, body.wide, half
     await db.commit()
-    return LayoutOut(order=layout.order, hidden=layout.hidden, wide=layout.wide)
+    return LayoutOut(order=layout.order, hidden=layout.hidden, wide=layout.wide, half=layout.half)

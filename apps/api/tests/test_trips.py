@@ -165,7 +165,7 @@ async def test_address_search(admin, monkeypatch):
 
     answer = [{"lat": "30.39", "lon": "-97.90", "name": "Lakeside", "display_name": "Lakeside, Austin, TX"}, {"bad": 1}]
     assert geocode.results_from_search(answer) == [
-        {"name": "Lakeside", "label": "Lakeside, Austin, TX", "latitude": 30.39, "longitude": -97.9}]
+        {"name": "Lakeside", "label": "Lakeside, Austin, TX", "latitude": 30.39, "longitude": -97.9, "approximate": None}]
 
     async def fake(q, **k):
         return geocode.results_from_search(answer)
@@ -180,3 +180,40 @@ async def test_address_search(admin, monkeypatch):
     monkeypatch.setattr(geocode, "search", down)
     r = await admin.get("/api/location/search", params={"q": "Lakeside Austin"})
     assert r.status_code == 502 and r.json()["detail"]["code"] == "lookup_failed"
+
+
+async def test_address_search_falls_back_to_simpler_forms():
+    """An exact address that OpenStreetMap lacks the house number for still lands on the street."""
+    import httpx
+
+    from rvcc.adapters import geocode
+
+    seen: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        params = dict(request.url.params)
+        seen.append(params)
+        if params.get("street") == "Holmes Rd" and params.get("state") == "Texas":
+            return httpx.Response(200, json=[{"lat": "29.68", "lon": "-95.43", "display_name": "Holmes Road, Houston, Texas"}])
+        return httpx.Response(200, json=[])
+
+    r = await geocode.search("815 Holmes Rd Site 12, Houston, TX 77045", transport=httpx.MockTransport(handler), pause=0)
+    assert r[0]["latitude"] == 29.68 and r[0]["approximate"] == "street"
+    assert seen[0]["q"] == "815 Holmes Rd Site 12, Houston, TX 77045"  # as typed first
+    assert seen[1]["q"] == "815 Holmes Rd, Houston, TX 77045"  # then without the site number
+    assert seen[2]["street"] == "815 Holmes Rd" and seen[2]["postalcode"] == "77045" and seen[2]["countrycodes"] == "us"
+
+    # A place name that is found right away makes one request only.
+    seen.clear()
+    hit = lambda req: (seen.append(dict(req.url.params)), httpx.Response(200, json=[{"lat": "30.26", "lon": "-87.64", "display_name": "Gulf State Park"}]))[1]
+    r = await geocode.search("Gulf State Park Campground", transport=httpx.MockTransport(hit), pause=0)
+    assert len(seen) == 1 and r[0]["approximate"] is None
+
+
+def test_address_parts():
+    from rvcc.adapters.geocode import address_parts
+
+    a = address_parts("4510, Peacock Pass, Bay Lake, Orange County, Florida, 32836")
+    assert (a["number"], a["street"], a["city"], a["state"], a["postalcode"]) == ("4510", "Peacock Pass", "Bay Lake", "Florida", "32836")
+    a = address_parts("Medical Center RV Park, 815 Holmes Rd, Houston TX")
+    assert (a["name"], a["street"], a["city"], a["state"]) == ("Medical Center RV Park", "Holmes Rd", "Houston", "Texas")

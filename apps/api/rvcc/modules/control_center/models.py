@@ -69,6 +69,8 @@ class Layout(Base):
     hidden: Mapped[list[str]] = mapped_column(JsonType, default=list)
     # Cards that span the full width of the dashboard. None = the defaults (see the web app).
     wide: Mapped[list[str] | None] = mapped_column(JsonType, nullable=True)
+    # Cards that take half the row, so two sit side by side. None = none.
+    half: Mapped[list[str] | None] = mapped_column(JsonType, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
 
