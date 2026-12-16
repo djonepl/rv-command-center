@@ -7,7 +7,8 @@ take over again whenever the WebSocket is down.
 
 Commands: call_service() / call_service_response() are the only way anything is sent to Home
 Assistant. They only pass services listed in SERVICES (lights, switches, starting a Home Assistant
-script, shopping-list todo items, and asking a Blink camera for a snapshot), and only after the
+script, shopping-list todo items, asking a Blink camera for a snapshot, and playing a spoken
+announcement on a media player), and only after the
 calling module has validated the request against its own settings (compass for lights, alerts for
 admin-made alert actions, shopping for its lists, cameras for its cameras). Everything else stays
 read-only. camera_image() reads a camera's image through Home Assistant's camera proxy.
@@ -28,6 +29,7 @@ returned by the API, never logged and never put in an error message.
 
 import asyncio
 import logging
+import re
 import time
 from datetime import timedelta
 
@@ -316,12 +318,44 @@ SERVICES: dict[tuple[str, str], tuple[frozenset[str], str | None]] = {
     ("blink", "trigger_camera"): (frozenset({"entity_id"}), "camera"),
     # Smart outlets: resetting a plug's energy counter (admin, advanced setting, explicit confirmation).
     ("button", "press"): (frozenset({"entity_id"}), "button"),
+    # Spoken announcements: a text-to-speech message played as an announcement (Sonos overlays it and resumes
+    # music). The values are checked too (_check_play_media): only a TTS media-source URL, announce must be true,
+    # and extra may only carry a volume of 0-100. No other media can be played.
+    ("media_player", "play_media"): (frozenset({"entity_id", "media_content_id", "media_content_type", "announce",
+                                                "extra"}), "media_player"),
 }
 ALLOWED_SERVICES: frozenset[tuple[str, str]] = frozenset(SERVICES)
 
 
 class NotAllowed(Exception):
     pass
+
+
+# media-source://tts/<tts entity>?message=<URL-encoded text>[&language=xx]: what the announcements module builds.
+_TTS_MEDIA = re.compile(r"^media-source://tts/tts\.[a-z0-9_]+\?message=[A-Za-z0-9%._~-]{1,3000}(&language=[A-Za-z0-9_-]{2,12})?$")
+
+
+def _check_play_media(data: dict) -> None:
+    ids = data.get("entity_id")
+    if not isinstance(ids, str):
+        raise NotAllowed("media_player.play_media takes exactly one media player.")
+    if not isinstance(data.get("media_content_id"), str) or not _TTS_MEDIA.match(data["media_content_id"]):
+        raise NotAllowed("media_player.play_media may only play a text-to-speech message (media-source://tts/...).")
+    if data.get("media_content_type") not in ("music", "audio/mpeg"):
+        raise NotAllowed("media_player.play_media: media_content_type must be music or audio/mpeg.")
+    if data.get("announce") is not True:
+        raise NotAllowed("media_player.play_media is only allowed as an announcement (announce: true).")
+    if "extra" in data:
+        extra = data["extra"]
+        if not isinstance(extra, dict) or set(extra) - {"volume"}:
+            raise NotAllowed("media_player.play_media: extra may only contain volume.")
+        vol = extra.get("volume")
+        if vol is not None and (isinstance(vol, bool) or not isinstance(vol, int) or not 0 <= vol <= 100):
+            raise NotAllowed("media_player.play_media: volume must be a whole number from 0 to 100.")
+
+
+# Services whose values are checked too, not only their field names.
+VALUE_CHECKS = {("media_player", "play_media"): _check_play_media}
 
 
 def _check_service(domain: str, service: str, data: dict) -> None:
@@ -338,6 +372,9 @@ def _check_service(domain: str, service: str, data: dict) -> None:
     ids = [ids] if isinstance(ids, str) else list(ids or [])
     if not ids or any(not isinstance(e, str) or not e.startswith(target + ".") for e in ids):
         raise NotAllowed(f"{domain}.{service} needs {target} entities.")
+    check = VALUE_CHECKS.get((domain, service))
+    if check is not None:
+        check(data)
 
 
 async def _client(session: AsyncSession, registry) -> HAClient:
@@ -592,9 +629,9 @@ async def alert_conditions(session: AsyncSession, registry) -> list[AlertConditi
 
 
 manifest = ModuleManifest(
-    id=MODULE, name="Home Assistant", version="0.13.0",
+    id=MODULE, name="Home Assistant", version="0.14.0",
     description="Reads sensors from Home Assistant (Argus) for other modules, with live updates over WebSocket. "
-                "Sends only allow-listed light, switch, script, shopping-list, camera-snapshot and energy-reset calls that another module has validated.",
+                "Sends only allow-listed light, switch, script, shopping-list, camera-snapshot, energy-reset and announcement calls that another module has validated.",
     settings_model=HASettings, router=router, test_connection=test_connection,
     alert_conditions=alert_conditions,
     jobs=[JobSpec(name="poll", interval_seconds=30, run=poll_job, interval_setting="poll_seconds"),

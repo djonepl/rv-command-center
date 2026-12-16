@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, errorMessage, post, put } from "../core/api";
 import { useModules } from "../core/hooks";
 import type { ModuleInfo } from "../core/types";
+import { AnnouncementsSettingsEditor } from "../modules/announcements/AnnouncementsSettings";
 import { CameraListSettings } from "../modules/cameras/CamerasSettings";
 import { OutletsSettingsEditor } from "../modules/outlets/OutletsSettings";
 import { CompassSettings } from "../modules/compass/CompassSettings";
@@ -23,6 +24,7 @@ const CUSTOM_SETTINGS: Record<string, (m: ModuleInfo) => ReactNode> = {
   shopping: (m) => <><ModuleSettings module={m} /><ShoppingListsSettings /></>,
   cameras: (m) => <><ModuleSettings module={m} /><CameraListSettings /></>,
   outlets: (m) => <><ModuleSettings module={m} /><OutletsSettingsEditor /></>,
+  announcements: (m) => <><ModuleSettings module={m} /><AnnouncementsSettingsEditor /></>,
 };
 
 export function ModulesPage() {
