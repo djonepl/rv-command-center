@@ -459,9 +459,10 @@ export function StayCard({ units }: CardProps) {
   const cur = q.data?.current;
   const next = q.data?.next;
   const far = q.data?.next_distance;
+  // On its own line under the next stay, so it never wraps mid-phrase.
   const away = far ? (
-    <span className="muted" title={`Straight-line distance from the RV's current GPS position${far.position_status === "stale" ? " (last known position)" : ""}. Driving distance is usually longer.`}>
-      {" "}· ≈{distance(far.km, units)} away
+    <span className="muted small cc-away" title={`Straight-line distance from the RV's current GPS position${far.position_status === "stale" ? " (last known position)" : ""}. Driving distance is usually longer.`}>
+      ≈{distance(far.km, units)} away
     </span>
   ) : null;
   return (
@@ -480,14 +481,15 @@ export function StayCard({ units }: CardProps) {
             )}
           </div>
           {cur.hookups.length > 0 && <p className="muted small">{cur.hookups.join(" · ")}</p>}
-          {next && <p className="small">Next: {next.name}, {dateShort(next.arrival_date)}{away}</p>}
+          {next && <p className="small cc-next">Next: {next.name}, {dateShort(next.arrival_date)}{away}</p>}
         </>
       ) : next ? (
         <>
           <p className="muted small">Next stay</p>
           <div className="cc-mid">{next.name}</div>
           <p>{dateShort(next.arrival_date)} · {next.nights} night{next.nights === 1 ? "" : "s"} ·{" "}
-            {next.days_until_arrival === 0 ? "today" : next.days_until_arrival === 1 ? "tomorrow" : `in ${next.days_until_arrival} days`}{away}</p>
+            {next.days_until_arrival === 0 ? "today" : next.days_until_arrival === 1 ? "tomorrow" : `in ${next.days_until_arrival} days`}</p>
+          {away && <p className="cc-next">{away}</p>}
         </>
       ) : <Empty>No upcoming stays. <Link to="/stays">Add one</Link></Empty>}
     </Card>

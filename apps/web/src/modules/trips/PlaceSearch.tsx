@@ -27,7 +27,14 @@ export function PlaceSearch({ initial = "", onPick }: { initial?: string; onPick
         <button type="button" disabled={busy || q.trim().length < 3} onClick={run}>{busy ? "Finding…" : "Find on map"}</button>
       </div>
       {error && <p className="error small">{error}</p>}
-      {results && results.length === 0 && <p className="muted small">Nothing found. Try the town and state.</p>}
+      {results && results.length === 0 && <p className="muted small">Nothing found, even without the house number or ZIP. Try the campground's name with the town and state.</p>}
+      {results && results[0]?.approximate && (
+        <p className="small approx">
+          {results[0].approximate === "street"
+            ? "The exact house number isn't on the map, so these are on the street. Pick one, then fine-tune the coordinates if needed."
+            : "Only the town was found. Pick it, then fine-tune the coordinates, or try the campground's name."}
+        </p>
+      )}
       {results && results.length > 0 && (
         <ul className="search-results">
           {results.map((r) => (

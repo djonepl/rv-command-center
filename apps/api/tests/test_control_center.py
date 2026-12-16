@@ -227,3 +227,11 @@ async def test_temperature_alerts_use_display_units(admin):
     await admin.post("/api/alerts/evaluate")
     [a] = (await admin.get("/api/alerts")).json()
     assert a["title"] == "Fridge: 45°F" and a["detail"] == "45°F is at or above 41°F"
+
+
+async def test_layout_half_width_cards(admin):
+    r = await admin.put("/api/control-center/layout", json={"order": ["a", "b", "c"], "hidden": [],
+                                                            "wide": ["a"], "half": ["a", "b", "c"]})
+    assert r.status_code == 200 and r.json()["half"] == ["b", "c"]  # full width wins
+    got = (await admin.get("/api/control-center/layout")).json()
+    assert got["wide"] == ["a"] and got["half"] == ["b", "c"]

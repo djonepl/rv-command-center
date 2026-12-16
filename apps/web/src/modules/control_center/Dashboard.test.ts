@@ -1,23 +1,24 @@
 import { describe, expect, it } from "vitest";
 import { splitRows } from "./Dashboard";
 
-const wide = new Set(["fp"]);
+const wide = new Set(["fp", "tanks"]);
+const half = new Set(["h1", "h2", "h3"]);
 
 describe("splitRows", () => {
-  it("puts a full-width card after a full row of column cards", () => {
+  it("keeps full-width cards exactly where the user put them", () => {
     expect(splitRows(["a", "fp", "b", "c", "d"], wide, 3)).toEqual([
-      { wide: false, ids: ["a", "b", "c"] }, { wide: true, ids: ["fp"] }, { wide: false, ids: ["d"] },
+      { kind: "cols", ids: ["a"] }, { kind: "wide", ids: ["fp"] }, { kind: "cols", ids: ["b", "c", "d"] },
     ]);
   });
-  it("keeps a full-width card first when it is first", () => {
-    expect(splitRows(["fp", "a", "b"], wide, 3)).toEqual([{ wide: true, ids: ["fp"] }, { wide: false, ids: ["a", "b"] }]);
+  it("stacks two full-width cards in a row directly under each other", () => {
+    expect(splitRows(["loc", "stay", "wx", "fp", "tanks", "net", "sl", "inv"], wide, 3)).toEqual([
+      { kind: "cols", ids: ["loc", "stay", "wx"] }, { kind: "wide", ids: ["fp"] }, { kind: "wide", ids: ["tanks"] },
+      { kind: "cols", ids: ["net", "sl", "inv"] },
+    ]);
   });
-  it("puts it at the end when there are too few cards", () => {
-    expect(splitRows(["a", "fp", "b"], wide, 4)).toEqual([{ wide: false, ids: ["a", "b"] }, { wide: true, ids: ["fp"] }]);
-  });
-  it("keeps the exact order in one column", () => {
-    expect(splitRows(["a", "fp", "b"], wide, 1)).toEqual([
-      { wide: false, ids: ["a"] }, { wide: true, ids: ["fp"] }, { wide: false, ids: ["b"] },
+  it("groups neighbouring half-width cards", () => {
+    expect(splitRows(["h1", "h2", "a", "h3"], wide, 3, half)).toEqual([
+      { kind: "half", ids: ["h1", "h2"] }, { kind: "cols", ids: ["a"] }, { kind: "half", ids: ["h3"] },
     ]);
   });
 });

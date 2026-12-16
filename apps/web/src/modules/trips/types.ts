@@ -52,4 +52,6 @@ export interface SearchResult {
   label: string;
   latitude: number;
   longitude: number;
+  /** Set when only a simpler form of the address matched: "street" (house number unknown) or "town". */
+  approximate?: "street" | "town" | null;
 }

@@ -114,3 +114,13 @@ async def test_status_estimates_distance_to_next_stay(admin):
     assert (await admin.post("/api/reservations", json=nocoord)).status_code == 201
     r = (await admin.get("/api/reservations/status")).json()
     assert r["next"]["name"] == "Sooner" and r["next_distance"] is None
+
+
+def test_hookups_become_switches():
+    from rvcc.modules.reservations.models import normalize_hookups
+
+    assert normalize_hookups(["50A", "water", "sewer"]) == ["Power", "Water", "Sewer"]
+    assert normalize_hookups(["Sewer", "30 amp"]) == ["Power", "Sewer"]
+    assert normalize_hookups(["Full hookup"]) == ["Power", "Water", "Sewer"]
+    assert normalize_hookups(["electric", "cable", ""]) == ["Power"]
+    assert normalize_hookups([]) == []

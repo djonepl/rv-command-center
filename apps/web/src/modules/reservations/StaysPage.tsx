@@ -23,6 +23,22 @@ const blank = (): Draft => ({
   timezone: deviceZone(), hookups: [], confirmation: "", phone: "", notes: "",
 });
 
+const toDraft = (s: Stay): Draft => ({
+  ...s, site: s.site ?? "", address: s.address ?? "", confirmation: s.confirmation ?? "", phone: s.phone ?? "",
+  check_in_time: s.check_in_time?.slice(0, 5) ?? "", check_out_time: s.check_out_time?.slice(0, 5) ?? "",
+});
+
+/** The three hookups, always in the same place; the ones a site lacks are struck through. */
+export function HookupChips({ have }: { have: string[] }) {
+  return (
+    <span className="hookups">
+      {HOOKUPS.map((h) => <span key={h} className={`hookup ${have.includes(h) ? "on" : "off"}`} title={have.includes(h) ? h : `No ${h.toLowerCase()}`}>{h}</span>)}
+    </span>
+  );
+}
+
+export const HOOKUPS = ["Power", "Water", "Sewer"] as const;
+
 export function StaysPage() {
   useControlCenterLiveSync();
   const me = useMe().data!;
@@ -58,28 +74,38 @@ export function StaysPage() {
       {error && <p className="error">{error}</p>}
       {stays.isLoading && <p className="muted">Loading…</p>}
       {!stays.isLoading && list.length === 0 && <p className="muted">No upcoming stays.</p>}
-      <div className="grid">
+      <div className="stay-grid">
         {list.map((s) => (
           <article key={s.id} className={`tile stay phase-${s.phase}`}>
-            <div className="row">
-              <strong className="grow cc-mid">{s.name}</strong>
+            <header className="stay-head">
+              <strong className="cc-mid">{s.name}</strong>
               <span className="badge">{s.phase === "current" ? "Now" : s.phase === "past" ? "Past" : s.days_until_arrival === 1 ? "Tomorrow" : `In ${s.days_until_arrival} days`}</span>
-            </div>
-            <p>{dateShort(s.arrival_date)} to {dateShort(s.departure_date)} · {s.nights} night{s.nights === 1 ? "" : "s"}{s.site ? ` · Site ${s.site}` : ""}</p>
-            <p className="muted small">
-              Check-in {timeIn(s.check_in_at, s.timezone)} · Check-out {timeIn(s.check_out_at, s.timezone)}
-              {s.phase === "current" && s.seconds_to_check_out !== null && ` · leaves in ${countdown(s.seconds_to_check_out)}`}
-            </p>
-            {s.hookups.length > 0 && <p className="small">{s.hookups.join(" · ")}</p>}
-            {(s.confirmation || s.phone) && <p className="small">{s.confirmation && `Confirmation ${s.confirmation}`}{s.confirmation && s.phone && " · "}{s.phone && <a href={`tel:${s.phone}`}>{s.phone}</a>}</p>}
-            {s.address && <p className="small muted">{s.address}</p>}
+            </header>
+            <dl className="stay-facts">
+              <dt>Dates</dt>
+              <dd><span className="nowrap">{dateShort(s.arrival_date)}</span> to <span className="nowrap">{dateShort(s.departure_date)}</span>
+                {" "}<span className="muted nowrap">· {s.nights} night{s.nights === 1 ? "" : "s"}</span></dd>
+              <dt>Times</dt>
+              <dd className="muted">
+                <span className="nowrap">In {timeIn(s.check_in_at, s.timezone)}</span> · <span className="nowrap">Out {timeIn(s.check_out_at, s.timezone)}</span>
+                {s.phase === "current" && s.seconds_to_check_out !== null && <><br /><span className="stay-leaves">Leaves in {countdown(s.seconds_to_check_out)}</span></>}
+              </dd>
+              {s.site && <><dt>Site</dt><dd>{s.site}</dd></>}
+              <dt>Hookups</dt>
+              <dd><HookupChips have={s.hookups} /></dd>
+              {s.address && <><dt>Address</dt><dd className="muted">{s.address}</dd></>}
+              {s.confirmation && <><dt>Conf.</dt><dd>{s.confirmation}</dd></>}
+              {s.phone && <><dt>Phone</dt><dd><a href={`tel:${s.phone}`}>{s.phone}</a></dd></>}
+            </dl>
             {s.notes && <p className="small instructions">{s.notes}</p>}
-            {canEdit && (
-              <div className="row">
-                <button onClick={() => setEditing({ ...s, site: s.site ?? "", address: s.address ?? "", confirmation: s.confirmation ?? "", phone: s.phone ?? "",
-                  check_in_time: s.check_in_time?.slice(0, 5) ?? "", check_out_time: s.check_out_time?.slice(0, 5) ?? "" })}>Edit</button>
+            {canEdit && s.phase !== "past" && (
+              <div className="row stay-actions">
+                <button onClick={() => setEditing(toDraft(s))}>Edit</button>
                 <button onClick={() => run(() => post(`/api/reservations/${s.id}/cancel`))}>Cancel stay</button>
               </div>
+            )}
+            {canEdit && s.phase === "past" && (
+              <div className="row stay-actions"><button onClick={() => setEditing(toDraft(s))}>Edit</button></div>
             )}
           </article>
         ))}
@@ -90,7 +116,7 @@ export function StaysPage() {
 
 function StayForm({ draft, onClose }: { draft: Draft; onClose: () => void }) {
   const [d, setD] = useState<Draft>(draft);
-  const [hookups, setHookups] = useState(draft.hookups.join(", "));
+  const [hookups, setHookups] = useState<Set<string>>(new Set(draft.hookups));
   const [lat, setLat] = useState(draft.latitude?.toString() ?? "");
   const [lon, setLon] = useState(draft.longitude?.toString() ?? "");
   const [error, setError] = useState<string | null>(null);
@@ -106,7 +132,7 @@ function StayForm({ draft, onClose }: { draft: Draft; onClose: () => void }) {
       ...rest,
       site: d.site || null, address: d.address || null, confirmation: d.confirmation || null, phone: d.phone || null,
       check_in_time: d.check_in_time || null, check_out_time: d.check_out_time || null,
-      hookups: hookups.split(",").map((h) => h.trim()).filter(Boolean),
+      hookups: HOOKUPS.filter((h) => hookups.has(h)),
       latitude: lat.trim() === "" ? null : Number(lat), longitude: lon.trim() === "" ? null : Number(lon),
     };
     try {
@@ -140,9 +166,21 @@ function StayForm({ draft, onClose }: { draft: Draft; onClose: () => void }) {
       </label>
       <div className="grid">
         {text("site", "Site", "A12")}
-        <label className="field"><span>Hookups (comma separated)</span><input value={hookups} placeholder="50A, water, sewer" onChange={(e) => setHookups(e.target.value)} /></label>
         {text("confirmation", "Confirmation number")}
         {text("phone", "Phone")}
+      </div>
+      <div className="field"><span>Hookups</span>
+        <div className="hookup-switches">
+          {HOOKUPS.map((h) => (
+            <label key={h} className="switch">
+              <input type="checkbox" role="switch" checked={hookups.has(h)} onChange={(e) => {
+                const next = new Set(hookups);
+                if (e.target.checked) next.add(h); else next.delete(h);
+                setHookups(next);
+              }} /> <span>{h}</span>
+            </label>
+          ))}
+        </div>
       </div>
       {text("address", "Address")}
       <div className="field"><span>On the trip map (optional): find the campground, or type its coordinates</span>

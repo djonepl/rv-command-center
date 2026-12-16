@@ -788,3 +788,31 @@ a.tk-col:hover { background: var(--panel-2); }
 .spoken-log .al-sev { background: transparent !important; font-size: 18px; }
 .module-tools { flex-wrap: wrap; gap: 8px; margin: 10px 0; }
 .module-group-title { margin: 18px 0 6px; font-size: 12px; letter-spacing: .08em; color: var(--muted); }
+
+/* ---- 0.20.0: stays cards, hookup switches, half-width dashboard cards ------------------------ */
+.stay-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; align-items: stretch; }
+.stay-grid > .stay { display: flex; flex-direction: column; margin: 0; }
+.stay-head { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; margin-bottom: 12px; }
+.stay-head strong { line-height: 1.25; }
+.stay-head .badge { margin-top: 2px; }
+.stay-facts { display: grid; grid-template-columns: 74px 1fr; column-gap: 10px; row-gap: 8px; margin: 0 0 10px; font-size: 15px; }
+.stay-facts dt { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; padding-top: 3px; }
+.stay-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.stay-leaves { color: var(--accent-2); font-weight: 600; }
+.stay-actions { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--border); }
+.stay.phase-past { opacity: .5; filter: saturate(.4); }
+.stay.phase-past:hover, .stay.phase-past:focus-within { opacity: .8; }
+.hookups { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.hookup { font-size: 13px; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--border); }
+.hookup.on { color: var(--good); border-color: color-mix(in srgb, var(--good) 55%, transparent); background: color-mix(in srgb, var(--good) 10%, transparent); }
+.hookup.off { color: var(--muted); text-decoration: line-through; opacity: .6; }
+.hookup-switches { display: flex; gap: 28px; flex-wrap: wrap; padding: 6px 0; }
+.cc-next { margin-bottom: 0; }
+.cc-away { display: block; margin-top: 2px; }
+.cc-half { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
+.cc-half.one { grid-template-columns: 1fr; }
+.cc-half > div > .tile { margin: 0; }
+.cz-size { display: inline-flex; gap: 4px; }
+.cz-size button { min-height: 36px; padding: 4px 12px; font-size: 14px; }
+.cz-size button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.place-search .approx { color: var(--warn); }
