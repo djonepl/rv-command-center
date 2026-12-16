@@ -816,3 +816,73 @@ a.tk-col:hover { background: var(--panel-2); }
 .cz-size button { min-height: 36px; padding: 4px 12px; font-size: 14px; }
 .cz-size button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
 .place-search .approx { color: var(--warn); }
+
+/* Sonos Now Playing card. Container queries keep it tidy in Normal, Half and Full widths and on phones. */
+.sn-card { container-type: inline-size; }
+.sn-speakers { display: flex; gap: 6px; flex-wrap: wrap; margin: -2px 0 12px; }
+.sn-chip { min-height: 34px; padding: 4px 12px; border-radius: 999px; font-size: 14px; display: inline-flex; align-items: center; gap: 6px; }
+.sn-chip.sel { border-color: var(--accent-2); color: var(--accent-2); }
+.sn-chip.on { background: color-mix(in srgb, var(--accent-2) 18%, var(--button)); }
+.sn-chip.off { opacity: .6; }
+.sn-main { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 14px; align-items: center; }
+.sn-art { border-radius: 12px; overflow: hidden; background: var(--panel-2); border: 1px solid var(--border); display: grid; place-items: center; flex-shrink: 0; }
+.sn-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.sn-art-lg { width: 112px; height: 112px; box-shadow: 0 6px 18px rgb(0 0 0 / .25); }
+.sn-art-sm { width: 40px; height: 40px; border-radius: 8px; }
+.sn-art-icon { color: var(--muted); display: grid; place-items: center; }
+.sn-info { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.sn-title-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.sn-title { font-size: 18px; line-height: 1.25; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.sn-artist { font-size: 15px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.sn-meta { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; margin-top: 0; }
+.sn-where { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; margin-top: 6px; color: var(--muted); }
+.sn-source { display: inline-flex; align-items: center; gap: 5px; }
+.sn-source-spotify { color: #1DB954; font-weight: 600; }
+.sn-speaker { display: inline-flex; align-items: center; gap: 4px; }
+.sn-progress { margin-top: 14px; }
+.sn-times { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; margin-top: 2px; }
+.sn-card input[type="range"] { -webkit-appearance: none; appearance: none; width: 100%; height: 22px; min-height: 0; padding: 0; background: transparent; border: 0; cursor: pointer; }
+.sn-card input[type="range"]::-webkit-slider-runnable-track { height: 5px; border-radius: 999px; background: linear-gradient(to right, var(--accent-2) var(--pct, 0%), var(--button-border) var(--pct, 0%)); }
+.sn-card input[type="range"]::-moz-range-track { height: 5px; border-radius: 999px; background: linear-gradient(to right, var(--accent-2) var(--pct, 0%), var(--button-border) var(--pct, 0%)); }
+.sn-card input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; margin-top: -5.5px; border-radius: 50%; background: var(--text); border: 0; }
+.sn-card input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; border-radius: 50%; background: var(--text); border: 0; }
+.sn-card input[type="range"]:disabled { cursor: default; opacity: 1; }
+.sn-card input[type="range"]:disabled::-webkit-slider-thumb { visibility: hidden; }
+.sn-card input[type="range"]:disabled::-moz-range-thumb { visibility: hidden; }
+.sn-controls { display: flex; justify-content: center; align-items: center; gap: 10px; margin: 6px 0 4px; }
+.sn-btn { width: 46px; height: 46px; min-height: 0; padding: 0; border-radius: 50%; display: inline-grid; place-items: center; background: transparent; border-color: transparent; color: var(--text); }
+.sn-btn:not(:disabled):hover { background: var(--button); }
+.sn-btn.sn-toggle { color: var(--muted); }
+.sn-btn.sn-toggle.on { color: var(--accent-2); }
+.sn-btn.sn-play { width: 58px; height: 58px; background: var(--text); color: var(--bg); }
+.sn-btn.sn-play:not(:disabled):hover { background: var(--text); filter: brightness(.92); }
+.sn-volume { display: flex; align-items: center; gap: 8px; }
+.sn-volume .sn-btn { width: 40px; height: 40px; color: var(--muted); }
+.sn-volume .sn-btn.on { color: var(--warn); }
+.sn-vol-num { width: 42px; text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+.sn-idle-row { display: flex; align-items: center; gap: 12px; }
+.sn-others { list-style: none; margin: 12px 0 0; padding: 10px 0 0; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; }
+.sn-others button { width: 100%; display: flex; align-items: center; gap: 10px; text-align: left; padding: 6px 8px; min-height: 0; background: transparent; border-color: transparent; }
+.sn-others button:hover { background: var(--panel-2); }
+.sn-other-text { display: flex; flex-direction: column; min-width: 0; }
+.sn-other-text > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* Equalizer: four bars that bounce while playing and rest low otherwise. */
+.sn-eq { display: inline-flex; align-items: flex-end; gap: 2px; height: 16px; width: 18px; flex-shrink: 0; }
+.sn-eq.sm { height: 12px; width: 13px; gap: 1.5px; }
+.sn-eq i { flex: 1; background: var(--accent-2); border-radius: 1px; height: 25%; transform-origin: bottom; }
+.sn-eq.on i { animation: sn-eq 1s ease-in-out infinite; }
+.sn-eq.on i:nth-child(2) { animation-delay: -.45s; animation-duration: .8s; }
+.sn-eq.on i:nth-child(3) { animation-delay: -.25s; animation-duration: 1.15s; }
+.sn-eq.on i:nth-child(4) { animation-delay: -.7s; animation-duration: .9s; }
+@keyframes sn-eq { 0%, 100% { height: 25%; } 50% { height: 100%; } }
+@media (prefers-reduced-motion: reduce) { .sn-eq.on i { animation: none; height: 70%; } }
+@container (min-width: 520px) {
+  .sn-art-lg { width: 150px; height: 150px; }
+  .sn-title { font-size: 21px; }
+}
+@container (max-width: 300px) {
+  .sn-main { grid-template-columns: 1fr; justify-items: center; text-align: center; }
+  .sn-art-lg { width: 100%; max-width: 220px; height: auto; aspect-ratio: 1; }
+  .sn-title-row, .sn-where { justify-content: center; }
+  .sn-controls { gap: 4px; }
+}

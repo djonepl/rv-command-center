@@ -4,6 +4,17 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-16
+
+### Added
+- **Sonos Now Playing card** (new module "Sonos", on by default, under RV systems & smart home): album artwork with rounded corners (music icon when there is none), song title, artist and playlist, the playback source with Spotify branding, the active speaker and the speakers grouped with it, an animated equalizer while playing, a progress bar with elapsed and remaining time, shuffle / previous / play-pause / next / repeat, mute and a 0–100% volume slider. Only controls the selected speaker supports (from `supported_features`) are enabled, and only for the control role (member by default).
+- **Speaker selector**: Auto picks the playing speaker (a group's leader first); tapping a speaker, or using its controls, keeps it on the card until you tap Auto or leave the card alone for 15 minutes. Other speakers playing different music are listed under the player. A compact "Nothing playing" line when everything is idle.
+- Only the speakers listed in Modules › Sonos are shown (default `media_player.kitchen_kitchen` Kitchen and `media_player.outside_outside` Outside), so TVs and other media players stay off the card.
+- **Live without polling**: track changes come through the existing Home Assistant WebSocket feed; progress is counted forward in the browser from `media_position` and `media_position_updated_at` and freezes while paused. Volume and seek changes are debounced before they are sent.
+- **Artwork proxy**: `entity_picture` is fetched by the server from Home Assistant's media player proxy and served at `/api/sonos/players/{entity}/artwork?v=…` (the address changes with the artwork). Neither the long-lived token nor the entity token reaches the browser.
+- Reserved **Spotify account owner** setting (optional name shown next to Spotify). Accounts are not identified; `media_content_id` is never used for that.
+- Home Assistant allow-list: `media_player.media_play_pause`, `media_next_track`, `media_previous_track`, `volume_set`, `volume_mute`, `shuffle_set`, `repeat_set` and `media_seek`, each for one player with checked values. Grouping, play_media (other than announcements), source selection and turning players off stay blocked, so announcements and Home Assistant automations are untouched.
+
 ## [0.20.0] - 2026-12-16
 
 ### Changed

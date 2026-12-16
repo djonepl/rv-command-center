@@ -153,6 +153,7 @@ async def test_fast_watch_reads_only_watched_entities_read_only(admin, app, argu
     await connect(admin)
     assert (await admin.post("/api/modules/compass/disable")).status_code == 200  # it watches entities too
     assert (await admin.post("/api/modules/outlets/disable")).status_code == 200  # so do smart outlets
+    assert (await admin.post("/api/modules/sonos/disable")).status_code == 200  # and the Sonos card
     ids = {s["entity_id"] for s in tbb_states()}
     assert set(ha_cache.watched(app.state.registry)) == ids and len(ids) == 7 + 5 + 12
     argus.requests.clear()
