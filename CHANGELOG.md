@@ -4,7 +4,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
-## [0.18.0] - 2026-12-16
+## [0.19.0] - 2026-12-16
 
 ### Changed
 - **Demo mode is off by default** (`RVCC_DEMO_MODE=false` in the Compose file and `deploy/env.example`). Outside demo mode the simulators write nothing: a module still set to the "simulated" provider (Power, RV sensors, Network, Starlink, Wi-Fi, Location, Weather) shows "Not set up" instead of fake values, and simulator values already stored are removed and never shown as data. That ends the random demo alerts and their announcements. Real providers are unchanged. The "Add demo stay / places / equipment" buttons only appear (and the API only accepts them) in demo mode; "Remove demo places" still works. Tests and local development keep demo mode on.
@@ -13,6 +13,15 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ### Added
 - **Speaker log**: everything the speakers said, kept after its alert clears (for the announcement history period, default 30 days): the words, when, which speaker, and the alert it came from (and when that cleared). In Alerts › "Spoken on speakers" for everyone signed in, at the top of the Announcements page, and as a "Last said …" line on the dashboard's Alerts card. "Say again" replays a line on the same speaker (same role as manual announcements, adult by default). API: `GET /api/announcements/spoken`, `POST /api/announcements/deliveries/{id}/repeat`.
+
+## [0.18.0] - 2026-12-16
+
+### Added
+- **Maintenance: general reminders** not tied to a vehicle, such as the water softener, water filters or cleaning the ceiling exhaust vents. **Add reminder** on the Maintenance page; they repeat by time, sit in their own Reminders card with a one-tap **Done** and a history, and feed Needs attention, the dashboard and wall display card, Alerts ("Maintenance: Water softener salt") and the `maintenance.*` events (new `general` flag, message without a vehicle name). No database migration. See docs/MAINTENANCE.md.
+- `POST /api/maintenance/items/{id}/done` marks any time-only item done today (or on a given date).
+
+### Changed
+- Maintenance module 0.8.0: a general reminder becomes "due soon" at most a quarter of its interval ahead unless set per reminder (7 days for a 4-week reminder instead of 14).
 
 ## [0.17.0] - 2026-12-16
 

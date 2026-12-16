@@ -78,7 +78,7 @@ def default_tanks() -> list[TankConfig]:
     ]
 
 
-STALE_DEFAULT = 120  # minutes; was 10 before 0.18.0
+STALE_DEFAULT = 120  # minutes; was 10 before 0.19.0
 
 
 class PropaneSettings(BaseModel):
@@ -104,7 +104,7 @@ class PropaneSettings(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def _upgrade(cls, data):
-        # Settings saved before 0.18.0 carry the old 10-minute default: move them to the new default once.
+        # Settings saved before 0.19.0 carry the old 10-minute default: move them to the new default once.
         if isinstance(data, dict) and "sensor_alert_level" not in data and data.get("stale_minutes") == 10:
             data = {**data, "stale_minutes": STALE_DEFAULT}
         return data

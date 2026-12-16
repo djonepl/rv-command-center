@@ -10,8 +10,18 @@ from rvcc.core.models import JsonType
 from rvcc.db import Base, TimestampMixin
 
 
+# The one built-in list of general reminders that belong to no vehicle (water softener, filters,
+# vents...). Stored as a vehicle row of this kind, with no odometer or hour meter, so items,
+# the service log, reminders and alerts work the same for it. Created on first use.
+GENERAL_KIND = "general"
+GENERAL_NAME = "Reminders"
+
+
 class Vehicle(TimestampMixin, Base):
-    """Anything that needs servicing: the RV, a tow car, a trailer, a generator, a boat."""
+    """Anything that needs servicing: the RV, a tow car, a trailer, a generator, a boat.
+
+    Also the general reminders list (kind GENERAL_KIND), which the API shows apart from vehicles.
+    """
 
     __tablename__ = "maint_vehicles"
 

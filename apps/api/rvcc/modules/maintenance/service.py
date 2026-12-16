@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from rvcc.core.events import emit
 
 from . import schedule
-from .models import Item, Reading, Service, ServiceItem, Vehicle
+from .models import GENERAL_KIND, Item, Reading, Service, ServiceItem, Vehicle
 
 
 class MaintenanceSettings(BaseModel):
@@ -51,11 +51,19 @@ class Snapshot:
         return [s for v in self.vehicles for s in self.items.get(v.id, [])]
 
 
-def rule_of(item: Item, s: MaintenanceSettings) -> schedule.Rule:
+_UNIT_DAYS = {"days": 1, "weeks": 7, "months": 30, "years": 365}
+
+
+def rule_of(item: Item, s: MaintenanceSettings, general: bool = False) -> schedule.Rule:
+    remind_days = s.remind_days if item.remind_days is None else item.remind_days
+    if general and item.remind_days is None and item.every_time:
+        # Short household reminders (salt every 4 weeks) would sit in "due soon" half the time
+        # with the vehicle default of 14 days; remind at most a quarter of the interval ahead.
+        remind_days = min(remind_days, item.every_time * _UNIT_DAYS.get(item.time_unit, 30) // 4)
     return schedule.Rule(
         every_time=item.every_time, time_unit=item.time_unit, every_distance=item.every_distance,
         every_hours=item.every_hours,
-        remind_days=s.remind_days if item.remind_days is None else item.remind_days,
+        remind_days=remind_days,
         remind_distance=s.remind_distance if item.remind_distance is None else item.remind_distance,
         remind_hours=s.remind_hours if item.remind_hours is None else item.remind_hours,
         active=item.active,
@@ -131,22 +139,31 @@ async def snapshot(db: AsyncSession, s: MaintenanceSettings, today: date | None 
             continue
         done = last_service.get(it.id) or schedule.Done(on=it.baseline_on, odometer=it.baseline_odometer,
                                                          hours=it.baseline_hours)
-        due = schedule.evaluate(rule_of(it, s), done, snap.meters[v.id], today)
+        due = schedule.evaluate(rule_of(it, s, is_general(v)), done, snap.meters[v.id], today)
         snap.items.setdefault(v.id, []).append(ItemState(it, v, done, due, describe(due, v.distance_unit, today)))
     return snap
 
 
 def message(st: ItemState) -> str:
-    """A ready-to-send notification line, e.g. 'Oil change for Tow car: Overdue by 12 days.'"""
+    """A ready-to-send notification line, e.g. 'Oil change for Tow car: Overdue by 12 days.'
+
+    General reminders (not tied to a vehicle) leave the vehicle out: 'Water softener salt: Due in 3 days.'
+    """
+    what = st.item.name if is_general(st.vehicle) else f"{st.item.name} for {st.vehicle.name}"
     if st.due.status == "ok":
-        return f"{st.item.name} for {st.vehicle.name} is done. {st.detail}."
-    return f"{st.item.name} for {st.vehicle.name}: {st.detail}."
+        return f"{what} is done. {st.detail}."
+    return f"{what}: {st.detail}."
+
+
+def is_general(v: Vehicle) -> bool:
+    return v.kind == GENERAL_KIND
 
 
 def event_payload(st: ItemState) -> dict[str, Any]:
     d = st.due
     return {
         "item_id": str(st.item.id), "item": st.item.name, "vehicle_id": str(st.vehicle.id), "vehicle": st.vehicle.name,
+        "general": is_general(st.vehicle),
         "status": d.status, "detail": st.detail, "message": message(st),
         "due_on": d.due_on.isoformat() if d.due_on else None, "days_left": d.days_left,
         "distance_left": d.distance_left, "distance_unit": st.vehicle.distance_unit, "hours_left": d.hours_left,

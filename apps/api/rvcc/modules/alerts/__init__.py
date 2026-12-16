@@ -119,16 +119,17 @@ def connectivity_conditions(views: dict[str, telemetry.ReadingView]) -> list[Con
 
 async def maintenance_conditions(session: AsyncSession, level: str) -> list[Condition]:
     """Overdue (and optionally due soon) maintenance, from the status the maintenance module stored."""
-    from rvcc.modules.maintenance.models import Item, Vehicle
+    from rvcc.modules.maintenance.models import GENERAL_KIND, Item, Vehicle
 
     if level == "off":
         return []
     want = ["overdue"] if level == "overdue" else ["overdue", "due_soon"]
-    rows = (await session.execute(select(Item, Vehicle.name).join(Vehicle, Vehicle.id == Item.vehicle_id)
+    rows = (await session.execute(select(Item, Vehicle.name, Vehicle.kind).join(Vehicle, Vehicle.id == Item.vehicle_id)
                                   .where(Item.active.is_(True), Item.last_status.in_(want)))).all()
     return [Condition(f"maintenance:{it.id}", "warning" if it.last_status == "overdue" else "info",
-                      f"Maintenance: {it.name} ({vehicle})", it.status_detail, "maintenance", str(it.id))
-            for it, vehicle in rows]
+                      f"Maintenance: {it.name}" + ("" if kind == GENERAL_KIND else f" ({vehicle})"),
+                      it.status_detail, "maintenance", str(it.id))
+            for it, vehicle, kind in rows]
 
 
 async def evaluate(session: AsyncSession, registry, settings: AlertSettings) -> None:

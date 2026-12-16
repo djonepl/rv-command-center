@@ -71,6 +71,8 @@ export interface Reminder {
   item: string;
   vehicle_id: string;
   vehicle: string;
+  /** A general reminder (water softener, filters...), not tied to a vehicle. */
+  general: boolean;
   status: MaintStatus;
   detail: string;
   message: string;
@@ -84,6 +86,8 @@ export interface Reminder {
 
 export interface MaintOverview {
   vehicles: Vehicle[];
+  /** The general reminders list, null until the first reminder is added. */
+  general: Vehicle | null;
   attention: Reminder[];
   next: Reminder[];
   counts: { overdue: number; due_soon: number; items: number; unknown: number };

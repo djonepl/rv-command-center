@@ -1,4 +1,4 @@
-"""0.18.0: no simulators outside demo mode, the speaker log, quieter propane sensor alerts, module groups."""
+"""0.19.0: no simulators outside demo mode, the speaker log, quieter propane sensor alerts, module groups."""
 
 from datetime import timedelta
 

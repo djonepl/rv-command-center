@@ -121,7 +121,7 @@ Home Assistant, Failed (with Home Assistant's reason), Cancelled (alert cleared 
 first, or cleared by a person), Dropped (waited too long, queue full, or from before the module was
 turned on), Skipped (quiet hours, cool-down, speaker turned off). Kept for **history_days** (30).
 
-### Speaker log (0.18.0)
+### Speaker log (0.19.0)
 
 The speaker log lists only what was played (result Accepted by Home Assistant), newest first, and
 keeps it after the alert clears: the words, when, the speaker, and the alert it came from (with
