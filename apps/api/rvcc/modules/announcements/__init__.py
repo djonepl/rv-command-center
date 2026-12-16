@@ -652,6 +652,47 @@ async def history(limit: int = Query(100, ge=1, le=500), destination: str | None
     return {"items": [delivery_out(d) for d in rows]}
 
 
+SPOKEN = ("accepted",)  # Home Assistant took the playback request: the speaker said it
+
+
+@router.get("/spoken")
+async def spoken(request: Request, limit: int = Query(50, ge=1, le=500), user: User = Depends(current_user),
+                 db: AsyncSession = Depends(get_db)) -> dict:
+    """The speaker log: everything that was played, newest first, kept after its alert clears
+    (for history_days). Every signed-in person can read it, so a missed announcement can be looked up."""
+    rows = (await db.execute(select(Delivery, Alert.title, Alert.cleared_at)
+                             .outerjoin(Alert, Alert.id == Delivery.alert_id)
+                             .where(Delivery.status.in_(SPOKEN))
+                             .order_by(func.coalesce(Delivery.sent_at, Delivery.created_at).desc())
+                             .limit(limit))).all()
+    s = settings_from(_reg(request))
+    return {"items": [{**delivery_out(d), "played_at": d.sent_at or d.finished_at or d.created_at,
+                       "alert_title": title, "alert_cleared_at": cleared} for d, title, cleared in rows],
+            "keep_days": s.history_days,
+            "can_repeat": role_at_least(user.role, Role(s.manual_role))}
+
+
+@router.post("/deliveries/{delivery_id}/repeat", status_code=202)
+async def repeat(delivery_id: uuid.UUID, request: Request, user: User = Depends(current_user),
+                 db: AsyncSession = Depends(get_db)) -> dict:
+    """Say an earlier announcement again on the same speaker (for when nobody caught it)."""
+    reg = _reg(request)
+    s = settings_from(reg)
+    if not role_at_least(user.role, Role(s.manual_role)):
+        raise HTTPException(403, detail={"code": "forbidden", "required_role": s.manual_role})
+    old = await db.get(Delivery, delivery_id)
+    if old is None:
+        raise HTTPException(404, detail={"code": "not_found", "message": "That announcement is no longer in the log."})
+    dest = s.destination(old.destination_key)
+    if dest is None or not dest.enabled:
+        raise HTTPException(400, detail={"code": "no_destination", "message": f"{old.destination_name} is not turned on."})
+    now = ha_cache.now()
+    d = await enqueue(db, s, _new("manual", dest, "info", old.message, now, by=user.id), now)
+    audit.record(db, "announcement.repeat", actor_id=user.id, target=f"{MODULE}:{dest.key}",
+                 detail={"of": str(old.id), "message": old.message[:120]})
+    return {"deliveries": await _queue_now(db, reg, [d]), "note": ACCEPTED_NOTE}
+
+
 class ManualIn(BaseModel):
     message: str = Field(min_length=1, max_length=logic.MAX_TEXT)
     destinations: list[str] = Field(default_factory=list, max_length=20, title="Destination keys (empty = all enabled)")
@@ -732,10 +773,11 @@ async def clear_queue(request: Request, user: User = Depends(require_role(Role.a
 
 
 manifest = ModuleManifest(
-    id=MODULE, name="Announcements", version="0.1.0",
+    id=MODULE, name="Announcements", version="0.2.0",
     description="Speaks alerts on Home Assistant speakers (Piper TTS, Sonos announce with music resuming): per-speaker "
                 "volume, severity and module filters, quiet hours, cool-downs, templates, recovery messages, repeats "
-                "for unacknowledged critical alerts, manual and test announcements, and a delivery history. "
+                "for unacknowledged critical alerts, manual and test announcements, a log of everything spoken "
+                "(with Say again) and a delivery history. "
                 "Listens to the Alerts module's events; never changes how alerts are raised.",
     depends_on=("alerts", "homeassistant"), default_enabled=False, settings_model=AnnouncementSettings,
     nav=[NavEntry(id="announcements.page", label="Announcements", path="/announcements", icon="speaker", min_role="adult")],

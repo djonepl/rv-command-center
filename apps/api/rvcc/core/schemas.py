@@ -61,6 +61,7 @@ class ModuleOut(BaseModel):
     version: str
     description: str
     is_app: bool
+    category: str = "Other"
     depends_on: list[str]
     dependents: list[str]
     nav: list[dict[str, Any]]

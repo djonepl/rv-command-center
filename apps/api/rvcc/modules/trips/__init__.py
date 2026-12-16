@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from rvcc.core import audit
 from rvcc.core.contract import CardSpec, JobContext, JobSpec, ModuleManifest, NavEntry
-from rvcc.core.deps import current_user, require_role
+from rvcc.core.deps import current_user, require_demo_mode, require_role
 from rvcc.core.events import emit
 from rvcc.core.models import Role, User
 from rvcc.db import db as database
@@ -306,7 +306,8 @@ DEMO_STOPS = [  # fictional names along a real-looking route; clearly marked as 
 
 
 @router.post("/demo", response_model=list[StopOut], status_code=201)
-async def add_demo(user: User = Depends(require_role(Role.admin)), db: AsyncSession = Depends(get_db)):
+async def add_demo(user: User = Depends(require_role(Role.admin)), db: AsyncSession = Depends(get_db),
+                   _demo: None = Depends(require_demo_mode)):
     """A few sample places in the past, to see the map before real trips are logged."""
     now = datetime.now(UTC)
     made = []

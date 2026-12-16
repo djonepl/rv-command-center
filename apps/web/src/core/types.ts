@@ -24,6 +24,7 @@ export interface ModuleInfo {
   version: string;
   description: string;
   is_app: boolean;
+  category: string;
   depends_on: string[];
   dependents: string[];
   nav: NavEntry[];

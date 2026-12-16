@@ -20,6 +20,19 @@ export interface Delivery {
   finished_at: string | null;
 }
 
+/** One line of the speaker log: something that was played. */
+export interface SpokenItem extends Delivery {
+  played_at: string;
+  alert_title: string | null;
+  alert_cleared_at: string | null;
+}
+
+export interface SpokenLog {
+  items: SpokenItem[];
+  keep_days: number;
+  can_repeat: boolean;
+}
+
 export interface DestinationNow {
   key: string;
   name: string;

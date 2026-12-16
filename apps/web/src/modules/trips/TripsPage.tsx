@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, errorMessage, post, put } from "../../core/api";
-import { useMe } from "../../core/hooks";
+import { useMe, useSystemInfo } from "../../core/hooks";
 import { atLeast } from "../../core/types";
 import { useCCSettings, useControlCenterLiveSync, useLocationNow } from "../control_center/data";
 import { dateShort, distance, duration } from "../control_center/format";
@@ -25,6 +25,7 @@ const SOURCE: Record<string, string> = { auto: "From GPS", manual: "Added by han
 export function TripsPage() {
   useControlCenterLiveSync();
   const me = useMe().data!;
+  const demoMode = useSystemInfo().data?.demo_mode ?? false;
   const units = useCCSettings().data?.units ?? "imperial";
   const [range, setRange] = useState(0);
   const days = RANGES[range].days;
@@ -59,7 +60,7 @@ export function TripsPage() {
   return (
     <section>
       <PageHeader title="Trips">
-        {isAdmin && !hasDemo && d && d.stops.length === 0 && <button onClick={() => run(() => post("/api/trips/demo"))}>Add demo places</button>}
+        {isAdmin && demoMode && !hasDemo && d && d.stops.length === 0 && <button onClick={() => run(() => post("/api/trips/demo"))}>Add demo places</button>}
         {isAdmin && hasDemo && <button onClick={() => run(() => api("/api/trips/demo", { method: "DELETE" }))}>Remove demo places</button>}
         {canEdit && <button className="primary" onClick={() => setEditing(blank())}>Add place</button>}
       </PageHeader>

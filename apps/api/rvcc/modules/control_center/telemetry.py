@@ -2,7 +2,7 @@
 
 Data states (shown on every card):
   live          fresh reading from a real provider
-  demo          fresh reading from the simulator
+  demo          fresh reading from the simulator (only in demo mode; otherwise "unconfigured")
   stale         last reading is older than its freshness threshold
   offline       the provider reported a bad reading or the module is unhealthy
   unconfigured  nothing is set up to provide this value
@@ -19,6 +19,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from rvcc.config import get_settings
 from rvcc.core.events import Event
 from rvcc.core.realtime import hub
 
@@ -58,8 +59,8 @@ def now() -> datetime:
 
 
 def status_of(row: LatestReading | None, at: datetime | None = None) -> str:
-    if row is None:
-        return "unconfigured"
+    if row is None or (row.source == SIMULATED and not get_settings().demo_mode):
+        return "unconfigured"  # a leftover simulator value is never shown as real data
     at = at or now()
     if row.quality == "bad" or row.value is None:
         return "offline"
@@ -101,6 +102,12 @@ async def write(db: AsyncSession, module: str, readings: list[Reading], *, broad
         await hub.broadcast(Event(id=uuid.uuid4(), type="telemetry.updated",
                                   payload={"module": module, "entities": [r.entity_id for r in readings]},
                                   created_at=t))
+
+
+async def clear_simulated(db: AsyncSession, module: str) -> None:
+    """Drop a module's simulator values (when demo mode is off)."""
+    await db.execute(delete(LatestReading).where(LatestReading.module == module, LatestReading.source == SIMULATED))
+    await db.commit()
 
 
 async def latest(db: AsyncSession, entity_ids: list[str]) -> dict[str, LatestReading]:

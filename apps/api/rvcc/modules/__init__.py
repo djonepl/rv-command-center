@@ -2,6 +2,18 @@
 
 from rvcc.core.contract import ModuleManifest
 
+# Groups for the module manager. A module not listed here shows under "Other".
+CATEGORIES: dict[str, str] = {
+    "control_center": "Apps", "checklist": "Apps",
+    "alerts": "Alerts & notifications", "announcements": "Alerts & notifications",
+    "power": "Power & tanks", "tbb_power": "Power & tanks", "propane": "Power & tanks", "rv_sensors": "Power & tanks",
+    "compass": "RV systems & smart home", "homeassistant": "RV systems & smart home", "outlets": "RV systems & smart home",
+    "cameras": "RV systems & smart home",
+    "network": "Internet & Wi-Fi", "starlink": "Internet & Wi-Fi", "unifi": "Internet & Wi-Fi",
+    "location": "Travel", "weather": "Travel", "reservations": "Travel", "trips": "Travel",
+    "maintenance": "Household", "shopping": "Household",
+}
+
 
 def builtin_manifests() -> list[ModuleManifest]:
     from rvcc.modules.alerts import manifest as alerts
@@ -26,5 +38,9 @@ def builtin_manifests() -> list[ModuleManifest]:
     from rvcc.modules.unifi import manifest as unifi
     from rvcc.modules.weather import manifest as weather
 
-    return [control_center, checklist, power, rv_sensors, location, weather, network, starlink, unifi, reservations, trips, maintenance,
+    manifests = [control_center, checklist, power, rv_sensors, location, weather, network, starlink, unifi, reservations, trips, maintenance,
             homeassistant, propane, tbb_power, compass, shopping, cameras, outlets, alerts, announcements]
+    for m in manifests:
+        if m.category == "Other":
+            m.category = CATEGORIES.get(m.id, "Other")
+    return manifests

@@ -4,6 +4,16 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-16
+
+### Changed
+- **Demo mode is off by default** (`RVCC_DEMO_MODE=false` in the Compose file and `deploy/env.example`). Outside demo mode the simulators write nothing: a module still set to the "simulated" provider (Power, RV sensors, Network, Starlink, Wi-Fi, Location, Weather) shows "Not set up" instead of fake values, and simulator values already stored are removed and never shown as data. That ends the random demo alerts and their announcements. Real providers are unchanged. The "Add demo stay / places / equipment" buttons only appear (and the API only accepts them) in demo mode; "Remove demo places" still works. Tests and local development keep demo mode on.
+- **Propane sensor not reporting**: Mopeka sensors report rarely while the level holds steady, so "Stale after" now defaults to 120 minutes (was 10; a saved 10 moves to 120 once), and a new setting "When a sensor stops reporting" (default **Info**) decides the alert level: Info shows it in Alerts without announcing it (speakers announce warning and critical by default), Warning restores the old behaviour, Nothing leaves it to the tank card's Stale badge. Propane low/critical and battery alerts are unchanged.
+- **Module manager**: modules are listed A–Z, grouped (Apps, Alerts & notifications, Internet & Wi-Fi, Power & tanks, RV systems & smart home, Travel, Household) or in one A–Z list, with a search box. The choice is remembered on each device.
+
+### Added
+- **Speaker log**: everything the speakers said, kept after its alert clears (for the announcement history period, default 30 days): the words, when, which speaker, and the alert it came from (and when that cleared). In Alerts › "Spoken on speakers" for everyone signed in, at the top of the Announcements page, and as a "Last said …" line on the dashboard's Alerts card. "Say again" replays a line on the same speaker (same role as manual announcements, adult by default). API: `GET /api/announcements/spoken`, `POST /api/announcements/deliveries/{id}/repeat`.
+
 ## [0.18.0] - 2026-12-16
 
 ### Added

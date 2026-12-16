@@ -102,6 +102,8 @@ class ModuleManifest:
     test_connection: Callable[[dict[str, Any]], Awaitable[TestResult]] | None = None
     # Optional: called by the alerts module on each check while this module is enabled.
     alert_conditions: AlertSource | None = None
+    # Group in the module manager (built-in modules get theirs from rvcc.modules.CATEGORIES).
+    category: str = "Other"
 
     def public(self) -> dict[str, Any]:
         return {
@@ -110,6 +112,7 @@ class ModuleManifest:
             "version": self.version,
             "description": self.description,
             "is_app": self.is_app,
+            "category": self.category,
             "depends_on": list(self.depends_on),
             "nav": [vars(n) for n in self.nav],
             "cards": [vars(c) for c in self.cards],

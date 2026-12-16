@@ -241,7 +241,7 @@ async def test_propane_defaults_use_the_argus_entities(admin):
     assert drv["height_entity"] == "sensor.basement_pro_check_5b05_tank_level"
     assert drv["percent_entity"] == "sensor.drv_side_tank_percentage" and drv["capacity_lb"] == 30
     assert psg["quality_entity"] == "sensor.basement_pro_check_0d31_reading_quality"
-    assert s["low_pct"] == 20 and s["critical_pct"] == 10 and s["stale_minutes"] == 10
+    assert s["low_pct"] == 20 and s["critical_pct"] == 10 and s["stale_minutes"] == 120 and s["sensor_alert_level"] == "info"
 
 
 async def test_propane_current_from_home_assistant(admin, app, argus):
@@ -297,12 +297,12 @@ async def test_unavailable_tank_is_never_empty_and_total_is_incomplete(admin, ap
 
 
 async def test_stale_sensor_uses_last_reported(admin, app, argus):
-    argus.states = argus_states(reported=NOW - timedelta(minutes=25))
+    argus.states = argus_states(reported=NOW - timedelta(minutes=150))
     await connect(admin)
     await poll(app)
     drv = (await admin.get("/api/propane/current")).json()["tanks"][0]
     assert drv["availability"] == "stale" and drv["status"] == "offline" and drv["percent"] == 100.0
-    assert drv["age_seconds"] >= 25 * 60
+    assert drv["age_seconds"] >= 150 * 60
 
 
 async def test_propane_alerts_are_raised_once_and_cleared(admin, app, argus):

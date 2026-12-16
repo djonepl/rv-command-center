@@ -32,7 +32,7 @@ services:
       RVCC_DATABASE_URL: postgresql+asyncpg://rvcc:${POSTGRES_PASSWORD}@db:5432/rvcc
       # auto = secure cookies whenever the browser reached us over HTTPS.
       RVCC_COOKIE_SECURE: ${RVCC_COOKIE_SECURE:-auto}
-      RVCC_DEMO_MODE: ${RVCC_DEMO_MODE:-true}
+      RVCC_DEMO_MODE: ${RVCC_DEMO_MODE:-false}
       RVCC_LOG_LEVEL: ${RVCC_LOG_LEVEL:-INFO}
       TZ: ${TZ:-UTC}
 

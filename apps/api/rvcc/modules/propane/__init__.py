@@ -78,6 +78,9 @@ def default_tanks() -> list[TankConfig]:
     ]
 
 
+STALE_DEFAULT = 120  # minutes; was 10 before 0.19.0
+
+
 class PropaneSettings(BaseModel):
     tanks: list[TankConfig] = Field(default_factory=default_tanks, max_length=8, title="Tanks")
     height_fallback: bool = Field(True, title="Calculate % from liquid height when there is no percentage entity")
@@ -87,12 +90,24 @@ class PropaneSettings(BaseModel):
     battery_low_pct: float = Field(20, ge=0, le=100, title="Low sensor battery (%)")
     battery_critical_pct: float = Field(10, ge=0, le=100, title="Critical sensor battery (%)")
     quality_poor_pct: float = Field(50, ge=0, le=100, title="Poor reading quality below (%)")
-    stale_minutes: float = Field(10, ge=1, le=1440, title="Stale after (minutes without a report)")
+    # Mopeka sensors report rarely when the level does not change, so a short limit raises false alarms.
+    stale_minutes: float = Field(STALE_DEFAULT, ge=1, le=1440, title="Stale after (minutes without a report)")
+    sensor_alert_level: Literal["off", "info", "warning"] = Field(
+        "info", title="Sensor not reporting: alert level",
+        description="info shows it in Alerts without announcing it (speakers announce warning and critical by default).")
     alerts: bool = Field(True, title="Raise alerts")
     sample_minutes: int = Field(5, ge=1, le=60, title="History: store a sample every (minutes)")
     keep_days: int = Field(400, ge=7, le=3650, title="History: keep (days)")
     refill_min_pct: float = Field(15, ge=3, le=100, title="Refill: a rise of at least (%)")
     forecast_min_days: float = Field(3, ge=1, le=60, title="Forecast: needs at least (days of readings)")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _upgrade(cls, data):
+        # Settings saved before 0.19.0 carry the old 10-minute default: move them to the new default once.
+        if isinstance(data, dict) and "sensor_alert_level" not in data and data.get("stale_minutes") == 10:
+            data = {**data, "stale_minutes": STALE_DEFAULT}
+        return data
 
     @model_validator(mode="after")
     def _check(self):
@@ -342,9 +357,9 @@ def conditions(tanks: list[dict], s: PropaneSettings, active: dict, sensors: boo
             what = "not found in Home Assistant" if t["availability"] == "not_found" else \
                 "unavailable" if t["availability"] == "unavailable" else "not reporting"
             detail = f"Last reading {t['percent']:g}% (kept, marked stale)." if t["percent"] is not None else ""
-            if sensors:
-                add(f"{k}:sensor", "warning", f"Propane sensor {what}: {name}", detail)
-            else:
+            if sensors and s.sensor_alert_level != "off":
+                add(f"{k}:sensor", s.sensor_alert_level, f"Propane sensor {what}: {name}", detail)
+            elif not sensors:
                 keep(f"{k}:sensor")
             continue
         pct = t["percent"]

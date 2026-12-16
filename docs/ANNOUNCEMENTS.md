@@ -121,12 +121,22 @@ Home Assistant, Failed (with Home Assistant's reason), Cancelled (alert cleared 
 first, or cleared by a person), Dropped (waited too long, queue full, or from before the module was
 turned on), Skipped (quiet hours, cool-down, speaker turned off). Kept for **history_days** (30).
 
+### Speaker log (0.19.0)
+
+The speaker log lists only what was played (result Accepted by Home Assistant), newest first, and
+keeps it after the alert clears: the words, when, the speaker, and the alert it came from (with
+when that alert cleared). It is in **Alerts › Spoken on speakers** (everyone signed in), at the top
+of the Announcements page, and as a "Last said …" line under the dashboard's Alerts card.
+**Say again** queues the same words on the same speaker as a manual announcement.
+API: `GET /api/announcements/spoken?limit=50`, `POST /api/announcements/deliveries/{id}/repeat`.
+
 ## Roles
 
 | What | Who |
 |---|---|
 | Announcements page: speakers, queue, history | adult and admin |
-| Manual announcement | `manual_role` (default adult) |
+| Speaker log (Alerts › Spoken on speakers) | everyone signed in |
+| Manual announcement, Say again | `manual_role` (default adult) |
 | Clear waiting queue | adult and admin |
 | Test a speaker, change settings | admin |
 

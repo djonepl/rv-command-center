@@ -76,3 +76,10 @@ def require_role(minimum: Role):
 
 async def any_users(db: AsyncSession) -> bool:
     return (await db.execute(select(User.id).limit(1))).first() is not None
+
+
+def require_demo_mode() -> None:
+    """Sample data (demo stays, demo places, demo equipment) only exists in demo mode."""
+    if not get_settings().demo_mode:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail={
+            "code": "demo_mode_off", "message": "Demo data is turned off (RVCC_DEMO_MODE is false)."})

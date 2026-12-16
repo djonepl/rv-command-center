@@ -20,6 +20,7 @@ import { StarlinkCard } from "./StarlinkCard";
 import { ShoppingCard } from "../shopping/ShoppingCard";
 import { CamerasCard } from "../cameras/CamerasCard";
 import { OutletsCard } from "../outlets/OutletsCard";
+import { LastSpoken } from "../announcements/SpokenLog";
 
 export interface CardProps {
   units: Units;
@@ -519,6 +520,7 @@ export function AlertsCard(_: CardProps) {
           {alerts.length > 5 && <li className="muted small">+{alerts.length - 5} more</li>}
         </ul>
       )}
+      <LastSpoken />
     </Card>
   );
 }
