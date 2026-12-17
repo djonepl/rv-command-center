@@ -4,6 +4,11 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.24.1] - 2026-12-17
+
+### Fixed
+- **False "Starlink: no ethernet link" warning**: the dish sometimes keeps its `no_ethernet_link` flag set after a brief link drop until it is rebooted, even though it is connected and passing traffic. RV Central only repeats what the dish reports, so the warning stayed up. When the dish is connected and the router's Starlink WAN is up, it is now an info notice titled "Starlink: dish reports no Ethernet link (internet is working)" with a plain explanation. If the router also shows the Starlink WAN down, it stays a warning. It still clears by itself as soon as the dish stops reporting it.
+
 ## [0.24.0] - 2026-12-16
 
 ### Added

@@ -183,6 +183,35 @@ async def test_connectivity_alerts(admin):
     assert fw["severity"] == "info"  # a routine dish notice, not a problem
 
 
+async def test_stuck_starlink_ethernet_flag(admin):
+    async def put(entity, value, module):
+        async with db.session() as s:
+            await telemetry.write(s, module, [telemetry.Reading(entity, value, source="real")], broadcast=False)
+
+    def link_alert(alerts):
+        return next(a for a in alerts if a["title"].startswith("Starlink:") and "ethernet" in a["title"].lower())
+
+    # Dish connected and the router's Starlink WAN is up: the flag is stuck, so it is only an info notice.
+    await put("network.status", {"active_wan": "Starlink", "failover_active": False,
+                                 "wans": [{"name": "Starlink", "state": "up"}, {"name": "AT&T", "state": "up"}]}, "network")
+    await put("starlink.status", {"state": "CONNECTED", "connected": True, "alerts": ["no_ethernet_link"]}, "starlink")
+    await admin.post("/api/alerts/evaluate")
+    a = link_alert((await admin.get("/api/alerts")).json())
+    assert a["severity"] == "info" and "internet is working" in a["title"]
+
+    # Router says the Starlink WAN is down: a real problem, raised as a warning.
+    await put("network.status", {"active_wan": "AT&T", "failover_active": True,
+                                 "wans": [{"name": "Starlink", "state": "down"}, {"name": "AT&T", "state": "up"}]}, "network")
+    await admin.post("/api/alerts/evaluate")
+    a = link_alert((await admin.get("/api/alerts")).json())
+    assert a["severity"] == "warning" and a["title"] == "Starlink: no ethernet link"
+
+    # The dish stops reporting it (e.g. after a reboot): the alert clears on the next check.
+    await put("starlink.status", {"state": "CONNECTED", "connected": True, "alerts": []}, "starlink")
+    await admin.post("/api/alerts/evaluate")
+    assert not [a for a in (await admin.get("/api/alerts")).json() if "ethernet" in a["title"].lower()]
+
+
 async def test_gpsd_location_with_phone_fallback(admin, app, monkeypatch):
     from rvcc.adapters import AdapterError, gpsd
 

@@ -102,6 +102,28 @@ STARLINK_INFO_ALERTS: dict[str, tuple[str, str]] = {
 }
 
 
+# Dish flags about its Ethernet link. The dish sometimes keeps one of these set after a short link
+# drop (for example the router's WAN port renegotiating) until it is rebooted. When the dish is
+# connected and its internet is actually reaching the RV router, the flag is wrong, so it is shown
+# as an info notice instead of a warning.
+STARLINK_LINK_ALERTS: dict[str, tuple[str, str]] = {
+    "no_ethernet_link": ("Starlink: dish reports no Ethernet link (internet is working)",
+                         "The dish says its Ethernet link is down, but it is connected and the RV router is getting "
+                         "internet through it, so the flag looks stuck. It often follows a brief cable or router-port "
+                         "drop. Nothing needs doing; rebooting the dish clears it."),
+}
+
+
+def _starlink_link_works(dish: dict, net: telemetry.ReadingView | None) -> bool:
+    """True when the dish is connected and the RV router's Starlink WAN is up (or no router data says otherwise)."""
+    if dish.get("state") != "CONNECTED" and not dish.get("connected"):
+        return False
+    if net is None or net.status not in ("live", "demo") or not isinstance(net.value, dict):
+        return True  # we just read the dish over that same link, and it reports being connected
+    wans = [w for w in net.value.get("wans") or [] if "starlink" in str(w.get("name", "")).lower()]
+    return not wans or any(w.get("state") == "up" for w in wans)
+
+
 def connectivity_conditions(views: dict[str, telemetry.ReadingView]) -> list[Condition]:
     """Internet failover, Starlink dish alerts and Wi-Fi access points that dropped off."""
     out: list[Condition] = []
@@ -117,6 +139,10 @@ def connectivity_conditions(views: dict[str, telemetry.ReadingView]) -> list[Con
         for a in sl.value.get("alerts") or []:
             if a in STARLINK_INFO_ALERTS:
                 title, detail = STARLINK_INFO_ALERTS[a]
+                out.append(Condition(f"starlink:{a}", "info", title, detail, "starlink", "starlink.status"))
+                continue
+            if a in STARLINK_LINK_ALERTS and _starlink_link_works(sl.value, net):
+                title, detail = STARLINK_LINK_ALERTS[a]
                 out.append(Condition(f"starlink:{a}", "info", title, detail, "starlink", "starlink.status"))
                 continue
             out.append(Condition(f"starlink:{a}", "warning", f"Starlink: {a.replace('_', ' ')}", "", "starlink", "starlink.status"))
