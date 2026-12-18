@@ -106,6 +106,9 @@ class PropaneSettings(BaseModel):
     sample_minutes: int = Field(5, ge=1, le=60, title="History: store a sample every (minutes)")
     keep_days: int = Field(400, ge=7, le=3650, title="History: keep (days)")
     refill_min_pct: float = Field(15, ge=3, le=100, title="Refill: a rise of at least (%)")
+    # An empty Mopeka tank has no liquid to measure, so its reading jumps around (0%, then 20%, then 0%).
+    # Once a tank has gone critical, its level alerts hold quietly until it reads this high again.
+    rearm_pct: float = Field(80, ge=0, le=100, title="After a critical alert: alert again only once refilled to (%)")
     forecast_min_days: float = Field(3, ge=1, le=60, title="Forecast: needs at least (days of readings)")
 
     @model_validator(mode="before")
@@ -373,7 +376,15 @@ def conditions(tanks: list[dict], s: PropaneSettings, active: dict, sensors: boo
             continue
         pct = t["percent"]
         m = HYSTERESIS["level"]
-        if pct <= th.critical_pct + (m if f"{k}:level" in active and active[f"{k}:level"].severity == "critical" else 0):
+        level = active.get(f"{k}:level")
+        rearm = max(s.rearm_pct, th.low_pct + m)  # never below where the low alert would clear anyway
+        if level is not None and level.severity == "critical" and pct < rearm:
+            # Already announced as critical. Hold that one alert (no clear, no re-raise, no new announcement)
+            # through the jumpy readings of an empty tank until it is refilled.
+            add(f"{k}:level", "critical", f"Propane critical: {name}",
+                f"Last reading {pct:.0f}%. No more alerts for this tank until it reads {rearm:g}% or more "
+                "after a refill.")
+        elif pct <= th.critical_pct + (m if f"{k}:level" in active and active[f"{k}:level"].severity == "critical" else 0):
             add(f"{k}:level", "critical", f"Propane critical: {name} {pct:.0f}%", f"About {t['remaining_lb']:g} lb left (estimate).")
         elif pct <= th.low_pct + (m if f"{k}:level" in active else 0):
             add(f"{k}:level", "warning", f"Propane low: {name} {pct:.0f}%", f"About {t['remaining_lb']:g} lb left (estimate).")
@@ -409,7 +420,7 @@ async def current(request: Request, tz: str = "UTC", _: User = Depends(current_u
     c = snap["combined"]
     return snap | {
         "thresholds": {k: getattr(s, k) for k in ("low_pct", "critical_pct", "battery_low_pct", "battery_critical_pct",
-                                                  "quality_poor_pct", "stale_minutes")},
+                                                  "quality_poor_pct", "stale_minutes", "rearm_pct")},
         "estimate": {"avg_lb_per_day": est["avg_lb_per_day"], "forecast_ok": est["forecast_ok"], "reason": est["reason"],
                      "days_remaining": calc.days_remaining(c["remaining_lb"], est, c["complete"])},
         "homeassistant_enabled": reg.is_enabled(HA),
