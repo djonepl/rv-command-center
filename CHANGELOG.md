@@ -19,6 +19,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - Migration 0020 adds `smart_devices`, `smart_events`, `smart_samples`, seeds the five IKEA sensors and adds the desk lamp to the lighting registry (existing lights and placements are untouched).
 - New sensors are not on the floor plan until placed with *Place icons*.
 - Tested against a simulated Home Assistant only.
+
 ## [0.26.1] - 2026-12-18
 
 ### Fixed
