@@ -70,7 +70,7 @@ Colours: green is normal, amber is a warning, red is critical, and gray is offli
 
 - An unavailable sensor is **never** shown as an empty tank. The tank turns gray and keeps its last known reading, marked with its age.
 - If a tank has never had a reading, the combined total says **Incomplete** and shows *at least* the known pounds. It never counts the missing tank as zero.
-- Alerts go to the **Alerts** card and page. Each condition is raised once and stays until it clears. A small margin (2% for level and battery) stops sensor noise around a threshold from clearing it and raising it again. If a sensor drops out while a tank is low, the low alert stays rather than clearing. A move to a worse level (low to critical) notifies again.
+- Alerts go to the **Alerts** card and page. Each condition is raised once and stays until it clears. A small margin (2% for level and battery) stops sensor noise around a threshold from clearing it and raising it again. If a sensor drops out while a tank is low, the low alert stays rather than clearing. A move to a worse level (low to critical) notifies again. Once a tank has gone critical, that alert is held until the tank reads the refill level (*After a critical alert, alert again only once refilled to*, default 80 %): an empty tank's reading jumps around, and this stops it from clearing and re-announcing the alert. Since 0.26.1.
 
 ### History, use and days remaining
 

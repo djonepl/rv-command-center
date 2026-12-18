@@ -366,6 +366,37 @@ async def test_propane_alerts_are_raised_once_and_cleared(admin, app, argus):
     assert len([a for a in raised if a["title"].startswith("Propane low")]) == 1  # one alert, never duplicated
 
 
+async def test_empty_tank_alerts_once_until_refilled(admin, app, argus):
+    """An empty Mopeka tank's reading jumps between 0% and ~20%. After the critical alert, stay quiet until refilled."""
+    await connect(admin)
+    states = argus_states()
+    drv = next(s for s in states if s["entity_id"] == "sensor.drv_side_tank_percentage")
+    argus.states = states
+
+    async def reading(pct):
+        drv["state"] = str(pct)
+        await poll(app)
+        await admin.post("/api/alerts/evaluate")
+        return [a for a in (await admin.get("/api/alerts", params={"include_cleared": True})).json()
+                if a["key"] == "propane:drv:level"]
+
+    assert [a["severity"] for a in await reading(15)] == ["warning"]
+    assert [a["severity"] for a in await reading(0)] == ["critical"]
+    alert_id = (await reading(0))[0]["id"]
+    await admin.post(f"/api/alerts/{alert_id}/ack")
+    for pct in (20, 24, 0, 35, 19, 3, 60, 0):  # the empty tank's jumpy readings
+        rows = await reading(pct)
+        assert len(rows) == 1 and rows[0]["id"] == alert_id  # the same alert, never cleared or raised again
+        assert rows[0]["severity"] == "critical" and rows[0]["cleared_at"] is None
+        assert rows[0]["acknowledged_at"] is not None  # stays acknowledged: not shown or spoken again
+    assert "until it reads 80% or more" in rows[0]["detail"]
+    # Refilled: the alert clears, and the next drain alerts again from the start.
+    rows = await reading(100)
+    assert rows[0]["cleared_at"] is not None
+    rows = await reading(15)
+    assert len(rows) == 2 and [a["severity"] for a in rows if a["cleared_at"] is None] == ["warning"]
+
+
 async def test_samples_are_throttled_and_history_is_served(admin, app, argus):
     await connect(admin)
     for _ in range(3):
