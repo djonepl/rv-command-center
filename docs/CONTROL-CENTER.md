@@ -32,7 +32,7 @@ The speeds are the traffic actually flowing through the dish (what the dish repo
 
 1. Under **Modules > Network / internet**, set **Provider** to *glinet*.
 2. **Router address**: the address you open the router's admin page on, for example `http://192.168.8.1`.
-3. **Username** `root` and the router's **admin password**. It is stored as a secret and only used to read status.
+3. **Username** `root` and the router's **admin password**. It is stored as a secret. RVCC only reads status, except when an admin changes the connection priority (below).
 4. **Interface names** map the router's interfaces to names, in your failover priority order. The default `wan=Starlink, modem=Cellular, wwan=Wi-Fi repeater` means the Ethernet WAN (where Starlink is plugged in) is primary, then the 5G modem, then the repeater. With two SIMs, name each slot: `modem_0001_s1=AT&T, modem_0001_s2=T-Mobile`. Only one SIM is active at a time, and the card shows the carrier actually in use.
 5. Click **Test connection**.
 
@@ -41,6 +41,18 @@ The order and the link in use follow the router's own Multi-WAN settings when it
 Latency and loss for the connection in use come from a check this server runs on every poll (*Latency check* targets, default `1.1.1.1:443, 8.8.8.8:443`); "Down / up now" is the router's current client traffic. Both follow whichever link is in use, cellular included (since 0.25.0).
 
 The Internet card then shows which connection is in use, a **Failover** badge when the backup is active, the carrier, network type and signal bars, and Starlink's latency and speed for the Starlink line. "Using backup internet" also appears under Alerts.
+
+#### Internet page: priority and data used (since 0.26.0)
+
+Open **Internet** in the menu (or tap the Internet card's title).
+
+- **Connections** lists the links in the router's priority order. Admins can tap **Use first** to make a link the primary one, or reorder with ▲ ▼ and **Save order**. RVCC writes the order to the router's Multi-WAN (`kmwan.set_config`, the same call the GL.iNet admin page makes). The router restarts its multi-WAN service, which can pause the internet for a few seconds; the card updates within about 15 seconds. Turn this off with *Let admins change the connection priority* under Modules › Network. Every change is in the audit log.
+  - In load balance mode there is no order to change.
+  - Two SIMs in one modem are a single *Cellular* link to Multi-WAN, so the order can move Cellular as a whole but not put one SIM ahead of the other. Which SIM is used is the router's **Cellular › SIM switching** setting.
+- **Data used** shows today, the last 7 days and the current billing cycle for each connection, and the total. Set the day your plans renew in *Data usage: billing cycle starts on day* and plan sizes in *Data usage: plan limits* (`AT&T=100, T-Mobile=50`, in GB, by connection name) to get a progress bar; above 80 % the dashboard card says so. A SIM with a data limit set on the router uses that limit when not listed.
+- **Per day** stacks each connection's daily use for 7, 30 or 90 days.
+
+How it is counted: each SIM uses the router's own per-SIM counter (`modem.get_traffic_config`, the counter behind the router's data limit), so cellular numbers include the router's own traffic and should be close to the carrier's. Other links (Starlink on the Ethernet WAN, the repeater) are credited with the growth of every connected device's byte counter (`clients.get_list`) while that link is in use. That leaves out traffic of the router itself, and can undercount if hardware acceleration bypasses the router's per-device counters. Counting starts when 0.26.0 is installed; nothing is backfilled. The Starlink page keeps showing the dish's own numbers.
 
 If a value looks wrong, click **Show raw device data** in the module settings and send me the output. SIM, phone and MAC details are hidden from it.
 

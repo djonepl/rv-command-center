@@ -4,6 +4,22 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-18
+
+### Added
+- **Internet page** (menu › Internet, or tap the Internet card's title): every connection in the router's priority order, the data each one used, and a per-day chart.
+- **Change the connection priority from RVCC** (admins): **Use first** makes a link the primary one, or reorder with ▲ ▼ and **Save order**. It writes the GL.iNet Multi-WAN order (`kmwan.set_config`, as the router's admin page does); the router restarts multi-WAN, which can pause the internet for a few seconds. Logged in the audit trail. Turn it off with *Let admins change the connection priority* under Modules › Network. Not offered in load balance mode. Two SIMs in one modem move together as Cellular; RVCC explains this instead of saving an order the router cannot follow.
+- **Data used per connection and in total**: today, last 7 days and this billing cycle, with down/up where known. Cellular uses the router's per-SIM counter (`modem.get_traffic_config`), so AT&T and T-Mobile are counted separately even with one *Cellular* line. Other links get the growth of every device's traffic counter while they are in use. Kept hourly in the new `network_usage_hours` table (migration 0019).
+- **Plan limits**: *Data usage: billing cycle starts on day* and *Data usage: plan limits* (`AT&T=100, T-Mobile=50`) under Modules › Network. A SIM data limit set on the router is used when not listed. The table shows a progress bar; the dashboard card warns from 80 %.
+- Internet card: "Data used: today … · this cycle …" line.
+
+### Changed
+- The Internet card's "This month" (demo only) and per-SIM "GB used" are replaced by the data-used line.
+
+### Upgrade notes
+- Migration 0019 adds the usage table. Counting starts after the update; nothing is backfilled.
+- Real-router answers for `modem.get_traffic_config` and `kmwan.set_config` are taken from GL.iNet's web UI and other open-source clients, not yet seen on this X3000. If numbers look off, send **Show raw device data**.
+
 ## [0.25.0] - 2026-12-18
 
 ### Added

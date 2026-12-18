@@ -73,6 +73,9 @@ async def clean_tables():
             "select tablename from pg_tables where schemaname='public' and tablename <> 'alembic_version'"
         ))).scalars().all()
         await conn.execute(text(f"TRUNCATE {', '.join(tables)} RESTART IDENTITY CASCADE"))
+    from rvcc.modules import network
+
+    network._reset()  # usage counters and demo priority live in memory
     yield
 
 

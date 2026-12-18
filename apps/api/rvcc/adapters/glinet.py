@@ -2,7 +2,8 @@
 
 Login is challenge/response: the router sends a salt, crypt algorithm and nonce; we
 crypt the password with that salt, then send hash(username:crypted:nonce). The password
-itself is never sent. Only read methods are called.
+itself is never sent. Read methods only, except kmwan.set_config, which the network module
+calls when an admin changes the connection priority (see failover_payload).
 """
 
 import hashlib
@@ -396,3 +397,134 @@ def throughput(clients: Any) -> tuple[float, float] | None:
     down = sum(_num(c.get("rx")) for c in rows) * 8 / 1e6
     up = sum(_num(c.get("tx")) for c in rows) * 8 / 1e6
     return round(down, 1), round(up, 1)
+
+
+# ---- data usage -----------------------------------------------------------------------
+def client_totals(clients: Any) -> dict[str, tuple[int, int]] | None:
+    """clients.get_list -> {mac: (total_rx, total_tx)}: bytes each device moved since it first joined.
+
+    Offline clients are kept: their counters stay put, so they add nothing, and dropping them
+    would look like a reset when they come back. None when this firmware has no totals.
+    """
+    items = (clients or {}).get("clients") if isinstance(clients, dict) else clients
+    if not isinstance(items, list):
+        return None
+    out = {}
+    for i, c in enumerate(items):
+        if not isinstance(c, dict) or ("total_rx" not in c and "total_tx" not in c):
+            continue
+        key = str(c.get("mac") or c.get("ip") or i).lower()
+        out[key] = (int(_num(c.get("total_rx"))), int(_num(c.get("total_tx"))))
+    return out or None
+
+
+def modem_buses(status: dict | None, modem: Any) -> list[str]:
+    """Bus ids for modem.get_traffic_config: "0001" from modem_0001_s1 (4.9+), the PCI bus (4.8)."""
+    out: list[str] = []
+    for name in interfaces_from_status(status):
+        if name.startswith("modem_") and not name.endswith("6"):
+            bus = name.split("_")[1]
+            if bus and bus not in out:
+                out.append(bus)
+    for m in _modems(modem):
+        bus = m.get("bus")
+        if isinstance(bus, str) and bus and bus not in out:
+            out.append(bus)
+    return out
+
+
+def sim_traffic(traffic_cfg: Any, modem: Any = None) -> dict[int, int]:
+    """Per-SIM cumulative bytes: {slot: bytes}. The counter the router's own data limit uses.
+
+    modem.get_traffic_config answers {"traffic": [{"slot": 1, "traffic_total": n}]} on 4.9+ and
+    flat {"sim1_traffic_total": n} on 4.8. modem.get_status SIM entries with traffic_total fill
+    in slots the config call did not give.
+    """
+    out: dict[int, int] = {}
+    if isinstance(traffic_cfg, dict):
+        for t in traffic_cfg.get("traffic") or []:
+            if isinstance(t, dict) and _int(t.get("slot")) is not None and t.get("traffic_total") is not None:
+                out[_int(t["slot"])] = int(_num(t["traffic_total"]))
+        for k, v in traffic_cfg.items():
+            if k.startswith("sim") and k.endswith("_traffic_total") and _int(k[3:-14]) is not None:
+                out.setdefault(_int(k[3:-14]), int(_num(v)))
+    for m in _modems(modem):
+        for sim in _sims(m):
+            slot = _int(sim.get("slot", sim.get("sim_slot")))
+            if slot is not None and sim.get("traffic_total") is not None:
+                out.setdefault(slot, int(_num(sim["traffic_total"])))
+    return out
+
+
+def sim_carriers(modem: Any) -> dict[int, str]:
+    out = {}
+    for m in _modems(modem):
+        for sim in _sims(m):
+            slot, name = _int(sim.get("slot", sim.get("sim_slot"))), _carrier_name(sim)
+            if slot is not None and name:
+                out[slot] = name
+    return out
+
+
+def sim_limits(traffic_cfg: Any) -> dict[int, float]:
+    """Data limits set on the router, in GB per slot (only enabled ones)."""
+    if not isinstance(traffic_cfg, dict):
+        return {}
+    items = [x for x in traffic_cfg.get("limit") or [] if isinstance(x, dict)]
+    for k, v in traffic_cfg.items():
+        if k.startswith("sim") and k.endswith("_limit") and isinstance(v, dict) and _int(k[3:-6]) is not None:
+            items.append({"slot": _int(k[3:-6]), **v})
+    scale = {"KB": 1e-6, "MB": 1e-3, "GB": 1, "TB": 1e3}
+    out = {}
+    for x in items:
+        slot, threshold = _int(x.get("slot")), x.get("threshold")
+        if slot is None or str(x.get("enable", "")).lower() not in ("1", "true") or threshold is None:
+            continue
+        out[slot] = round(_num(threshold) * scale.get(str(x.get("unit", "GB")).upper(), 1), 3)
+    return out
+
+
+# ---- changing the failover priority ---------------------------------------------------
+def sim_order_conflict(order: list[str], current: list[str]) -> tuple[str, str] | None:
+    """Two SIM lines of one modem (modem_0001_s1, modem_0001_s2) asked in the opposite order to now.
+
+    Multi-WAN sees one cellular interface; which SIM it uses is the modem's own setting, so that
+    swap cannot be made through the priority. Returns the (first, second) keys as asked, or None.
+    """
+    def group(k: str) -> str | None:
+        return k.rsplit("_s", 1)[0] if k.startswith("modem") and "_s" in k else None
+
+    for i, a in enumerate(order):
+        for b in order[i + 1:]:
+            if group(a) and group(a) == group(b) and a in current and b in current \
+                    and current.index(a) > current.index(b):
+                return a, b
+    return None
+
+
+def failover_payload(cfg: Any, order: list[str]) -> dict:
+    """kmwan.set_config params that put the router's multi-WAN in `order` (configured keys, best first).
+
+    The GL.iNet web UI sends {"mode": 0, "interfaces": [{"interface", "metric"}]} for every
+    interface of get_config, the first one metric 1, the next 2, and so on. Interfaces not named in
+    `order` keep their relative order after the named ones. Two keys that are the same router
+    interface (modem_0001_s1 and _s2 are both "modem_0001" to multi-WAN) count once.
+    """
+    if not isinstance(cfg, dict) or not isinstance(cfg.get("interfaces"), list):
+        raise AdapterError("The router did not return its multi-WAN settings, so the priority cannot be changed.")
+    mode, _ = _kmwan_order(cfg)
+    if mode == "balance":
+        raise AdapterError("The router is in load balance mode: every link is used at once, so there is no "
+                           "priority to change. Switch Multi-WAN to failover in the router first.")
+    members = [m for m in cfg["interfaces"] if isinstance(m, dict) and isinstance(m.get("interface"), str)]
+    members.sort(key=lambda m: (_int(m.get("metric")) is None, _int(m.get("metric")) or 0))
+    names = [m["interface"] for m in members]
+    picked: list[str] = []
+    for key in order:
+        match = next((n for n in names if n not in picked and _related(n, key)), None)
+        if match is None and not any(_related(n, key) for n in picked):
+            raise AdapterError(f"The router's multi-WAN has no interface for '{key}'.")
+        if match is not None:
+            picked.append(match)
+    final = picked + [n for n in names if n not in picked]
+    return {"mode": 0, "interfaces": [{"interface": n, "metric": i} for i, n in enumerate(final, start=1)]}
