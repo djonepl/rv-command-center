@@ -313,3 +313,31 @@ def test_glinet_load_balance_marks_every_healthy_link():
     v = glinet.summarize(SYSTEM_STATUS, labels, None, MODEM, cfg)
     assert v["load_balance"] and not v["failover_active"]
     assert [w["in_use"] for w in v["wans"]] == [True, True]
+
+
+def test_glinet_carrier_from_active_sim_slot():
+    # Firmware 4.9: one interface per SIM slot; slot numbers may be strings.
+    status = {"network": [{"interface": "wan", "up": True, "online": True},
+                          {"interface": "modem_0001_s1", "up": False, "online": False},
+                          {"interface": "modem_0001_s2", "up": True, "online": True}]}
+    modem = {"modems": [{"simcard": [{"slot": "1", "name": "AT&T", "technology": 4},
+                                      {"slot": "2", "name": "T-Mobile", "technology": 5, "strength": "3"}]}]}
+    labels = glinet.parse_label_map("modem=Cellular, wan=Starlink")
+    v = glinet.summarize(status, labels, None, modem)
+    assert v["active_wan"] == "Cellular"
+    assert v["cellular"]["carrier"] == "T-Mobile" and v["cellular"]["technology"] == "5G" and v["cellular"]["bars"] == 3
+    assert v["wans"][0]["carrier"] == "T-Mobile" and v["wans"][1]["carrier"] is None
+
+    # A line per SIM names each one's carrier.
+    per_sim = glinet.parse_label_map("modem_0001_s1=SIM 1, modem_0001_s2=SIM 2")
+    v = glinet.summarize(status, per_sim, None, modem)
+    assert [w["carrier"] for w in v["wans"]] == ["AT&T", "T-Mobile"] and v["active_wan"] == "SIM 2"
+
+
+def test_glinet_throughput_from_clients():
+    clients = {"clients": [{"online": True, "rx": "1250000", "tx": 125000},
+                           {"online": True, "rx": 250000, "tx": "0"},
+                           {"online": False, "rx": 9_000_000, "tx": 9_000_000}]}
+    assert glinet.throughput(clients) == (12.0, 1.0)
+    assert glinet.throughput({"clients": [{"online": True, "mac": "x"}]}) is None
+    assert glinet.throughput(None) is None

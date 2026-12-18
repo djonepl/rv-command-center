@@ -4,7 +4,10 @@ The active WAN comes from the router's own interface/failover status, never a pu
 Providers: simulated (demo) and glinet (GL.iNet firmware 4.x, e.g. GL-X3000), read-only.
 """
 
+import asyncio
 import random
+import statistics
+import time
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Request
@@ -37,6 +40,10 @@ class NetworkSettings(BaseModel):
         title="GL.iNet: interface=name pairs in failover priority order (wan = Ethernet WAN, modem = cellular, "
               "modem_0001_s1 / _s2 = SIM 1 / SIM 2, wwan = Wi-Fi repeater)")
     poll_seconds: int = Field(15, ge=5, le=3600, title="Update every (seconds)")
+    probe_targets: str = Field(
+        "1.1.1.1:443, 8.8.8.8:443",
+        title="Latency check: host:port targets reached through the connection in use (blank = off)")
+    router_throughput: bool = Field(True, title="GL.iNet: show current down/up from the router's client traffic")
 
 
 def _simulated(s: NetworkSettings) -> dict:
@@ -75,7 +82,68 @@ async def read_router(s: NetworkSettings) -> dict:
     kmwan = await c.try_call("kmwan", "get_status")
     kmwan_config = await c.try_call("kmwan", "get_config")
     modem = await c.try_call("modem", "get_status")
-    return {"status": status, "kmwan": kmwan, "kmwan_config": kmwan_config, "modem": modem}
+    clients = await c.try_call("clients", "get_list") if s.router_throughput else None
+    return {"status": status, "kmwan": kmwan, "kmwan_config": kmwan_config, "modem": modem, "clients": clients}
+
+
+def _targets(spec: str) -> list[tuple[str, int]]:
+    out = []
+    for part in spec.split(","):
+        host, _, port = part.strip().rpartition(":")
+        if host and port.isdigit():
+            out.append((host.strip("[]"), int(port)))
+        elif part.strip():
+            out.append((part.strip(), 443))
+    return out
+
+
+async def _connect_ms(host: str, port: int, timeout: float) -> float | None:
+    start = time.perf_counter()
+    try:
+        _, writer = await asyncio.wait_for(asyncio.open_connection(host, port), timeout)
+    except (OSError, asyncio.TimeoutError):
+        return None
+    ms = (time.perf_counter() - start) * 1000
+    writer.close()
+    try:
+        await writer.wait_closed()
+    except OSError:
+        pass
+    return ms
+
+
+async def measure(spec: str, rounds: int = 3, timeout: float = 2.0) -> dict | None:
+    """Latency and loss of the connection in use, measured from this server.
+
+    TCP connects (no root needed, unlike ping) to each target, `rounds` times. The router sends
+    them out through whichever link is in use, so this works for cellular as well as Starlink.
+    Latency = median connect time; loss = failed connects / attempts.
+    """
+    targets = _targets(spec)
+    if not targets:
+        return None
+    results = await asyncio.gather(*[_connect_ms(h, p, timeout) for _ in range(rounds) for h, p in targets])
+    ok = [r for r in results if r is not None]
+    return {"latency_ms": round(statistics.median(ok)) if ok else None,
+            "loss_pct": round(100 * (len(results) - len(ok)) / len(results), 1)}
+
+
+async def probe(spec: str) -> dict | None:
+    return await measure(spec)
+
+
+def _fill_active(value: dict, measured: dict | None, rates: tuple[float, float] | None) -> None:
+    """Give the link in use the server's own latency/loss and the router's current traffic, where
+    nothing better (the Starlink dish) filled them already."""
+    for w in value.get("wans", []):
+        if not w.get("in_use"):
+            continue
+        if measured and w.get("latency_ms") is None:
+            w["latency_ms"], w["loss_pct"] = measured["latency_ms"], measured["loss_pct"]
+        if rates and w.get("down_mbps") is None and not (value.get("load_balance") and len(value["wans"]) > 1):
+            w["down_mbps"], w["up_mbps"] = rates
+    if rates:
+        value["throughput_mbps"] = {"down": rates[0], "up": rates[1]}
 
 
 def _summarize(s: NetworkSettings, raw: dict) -> dict:
@@ -107,6 +175,8 @@ async def poll(ctx: JobContext, db: AsyncSession) -> list[telemetry.Reading]:
     if isinstance(cell.get("traffic_bytes"), (int, float)):
         value["cellular_gb"] = round(cell["traffic_bytes"] / 1e9, 2)
     await _merge_starlink(db, value)
+    measured = await probe(s.probe_targets) if value.get("active_wan") else None
+    _fill_active(value, measured, glinet.throughput(raw.get("clients")))
     return [telemetry.Reading(ENTITY, value, source="glinet", freshness_seconds=fresh,
                               raw={"kmwan": raw["kmwan"], "kmwan_config": raw.get("kmwan_config"), "network": (raw["status"] or {}).get("network")})]
 

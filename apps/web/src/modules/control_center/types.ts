@@ -108,6 +108,8 @@ export interface Wan {
   up_mbps: number | null;
   signal_dbm: number | null;
   in_use?: boolean;
+  carrier?: string | null;
+  technology?: string | null;
 }
 
 export interface NetworkNow extends Envelope {

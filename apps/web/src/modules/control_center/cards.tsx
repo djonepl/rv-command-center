@@ -366,11 +366,16 @@ export function NetworkCard(_: CardProps) {
             {d.failover_active && <span className="badge lvl-warning">Failover</span>}
             {d.load_balance && <span className="badge">Load balancing</span>}
           </div>
+          {active?.carrier && (
+            <p className="small muted cc-carrier">{active.carrier}{active.technology ? ` · ${active.technology}` : ""}</p>
+          )}
           {active && (
             <div className="cc-stats">
-              <div><span className="muted small">Latency</span><strong>{active.latency_ms ?? "—"} ms</strong></div>
-              <div><span className="muted small">Loss</span><strong>{active.loss_pct ?? "—"}%</strong></div>
-              {!viaStarlink && <div><span className="muted small">Down / up</span><strong>{active.down_mbps ?? "—"} / {active.up_mbps ?? "—"}</strong></div>}
+              {active.latency_ms !== null && <div><span className="muted small">Latency</span><strong>{active.latency_ms} ms</strong></div>}
+              {active.loss_pct !== null && <div><span className="muted small">Loss</span><strong>{active.loss_pct}%</strong></div>}
+              {!viaStarlink && active.down_mbps !== null && (
+                <div><span className="muted small">Down / up now</span><strong>{active.down_mbps} / {active.up_mbps ?? "—"} Mbps</strong></div>
+              )}
               {active.signal_dbm !== null && <div><span className="muted small">Signal</span><strong>{active.signal_dbm} dBm</strong></div>}
               {d.usage_gb_month !== undefined && <div><span className="muted small">This month</span><strong>{d.usage_gb_month} GB</strong></div>}
             </div>
@@ -381,7 +386,7 @@ export function NetworkCard(_: CardProps) {
               return (
                 <li key={w.name} className={inUse ? "active" : ""}>
                   <span className={`dot st-${w.state}`} aria-hidden="true" />
-                  <span className="grow">{w.name}</span>
+                  <span className="grow">{w.name}{w.carrier && w.carrier !== w.name && <span className="muted small"> · {w.carrier}</span>}</span>
                   <span className="small muted">{inUse ? "In use" : w.state === "up" ? "Standby" : WAN_STATE[w.state] ?? w.state}</span>
                 </li>
               );
