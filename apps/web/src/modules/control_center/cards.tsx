@@ -21,6 +21,7 @@ import { ShoppingCard } from "../shopping/ShoppingCard";
 import { CamerasCard } from "../cameras/CamerasCard";
 import { OutletsCard } from "../outlets/OutletsCard";
 import { NowPlayingCard } from "../sonos/NowPlayingCard";
+import { SafetyCard, SmartClimateCard } from "../smart_devices/cards";
 import { LastSpoken } from "../announcements/SpokenLog";
 import { WeatherIcon, WxGlyph } from "./WeatherIcon";
 import { gb, useNetworkUsage } from "../network/data";
@@ -608,4 +609,6 @@ export const CARDS: Record<string, (p: CardProps) => ReactNode> = {
   "cameras.summary": CamerasCard,
   "outlets.card": OutletsCard,
   "sonos.now_playing": NowPlayingCard,
+  "smart_devices.climate": SmartClimateCard,
+  "smart_devices.safety": SafetyCard,
 };

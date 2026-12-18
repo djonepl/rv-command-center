@@ -10,6 +10,7 @@ import { since } from "../tbb_power/data";
 import { HealthPanel } from "./Health";
 import { TankEvents, TankUsage } from "./Events";
 import { TankRow, tankTypeLabel } from "./Tanks";
+import { LeakSection } from "../smart_devices/LeakSection";
 import { isTank, levelLabel, pctText, runtime, useCompass, useCompassHistory } from "./data";
 
 const COLORS: Record<string, string> = { fresh: "var(--water-fresh)", grey: "var(--water-grey)", black: "var(--water-black)" };
@@ -92,6 +93,7 @@ export function TanksPage() {
           <TankEvents tanks={tanks} />
         </>
       )}
+      <LeakSection />
       {water.length > 0 && (
         <>
           <h2 className="pt-h2">Water and utilities</h2>

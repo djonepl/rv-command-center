@@ -8,7 +8,25 @@ export interface Pending {
   sent_at: string;
   status: "sent" | "unconfirmed" | "failed";
   error: string | null;
+  hs_color?: [number, number] | null;
+  color_temp_kelvin?: number | null;
 }
+
+/** What a color light can do (from Home Assistant's attributes) and shows now (only while on). */
+export interface ColorView {
+  supported_modes: string[];
+  supports_color: boolean;
+  supports_color_temp: boolean;
+  min_kelvin: number | null;
+  max_kelvin: number | null;
+  supports_transition: boolean;
+  mode: string | null;
+  hs_color: [number, number] | null;
+  rgb_color: [number, number, number] | null;
+  color_temp_kelvin: number | null;
+}
+
+export interface LightPreset { key: string; name: string; kelvin: number | null; hs: [number, number] | null; brightness_pct: number | null; favorite: boolean }
 
 export interface DeviceNow {
   key: string;
@@ -44,6 +62,8 @@ export interface DeviceNow {
   last_brightness_pct?: number | null;
   effect?: string | null;
   effect_list?: string[];
+  // color / white-tunable lights (0.27.0)
+  color?: ColorView;
   // sensors
   value?: number | null;
   // tanks
@@ -70,10 +90,14 @@ export interface DeviceNow {
 
 export interface DeviceInfo {
   firmware?: { entity_id: string; found: boolean; available: boolean; installed_version: string | null; latest_version: string | null; update_available: boolean | null; title: string | null };
-  power_on?: { entity_id: string; found: boolean; available: boolean; option: string | null; options: string[] };
+  power_on?: {
+    entity_id: string; found: boolean; available: boolean; option: string | null; options: string[];
+    // number.* power-on color temperature (Matter): kelvin, 0 = previous
+    kind?: "color_temperature"; value?: number | null; min?: number | null; max?: number | null; step?: number | null; unit?: string; zero_means?: "previous";
+  };
 }
 
-export interface RegistryLight extends DeviceNow { dimmable: boolean; domain: string; also_used_by: string | null }
+export interface RegistryLight extends DeviceNow { dimmable: boolean; color?: ColorView; color_light?: boolean; domain: string; also_used_by: string | null }
 export interface LightingRegistry {
   lights: RegistryLight[];
   sources: Record<string, string>;
@@ -88,6 +112,7 @@ export interface LightCandidate {
   device_class: string | null;
   available: boolean;
   dimmable_possible: boolean;
+  color_possible?: boolean;
   suggestion: "light" | "possible_light" | "switch";
   needs_confirmation: boolean;
   used_by: string | null;
@@ -140,6 +165,7 @@ export interface CompassNow {
   submodules: Record<string, { label: string; enabled: boolean }>;
   devices: DeviceNow[];
   scenes: Scene[];
+  light_presets?: LightPreset[];
   floorplan: { width: number; height: number; version: number } | null;
   require_healthy_gateway: boolean;
 }

@@ -306,7 +306,8 @@ async def ws_job(ctx: JobContext) -> None:
 # domain its target must be in (None = the service takes no entity). Consumer modules also check their
 # own settings; this list is the last guard, so nothing else can be sent by mistake.
 SERVICES: dict[tuple[str, str], tuple[frozenset[str], str | None]] = {
-    ("light", "turn_on"): (frozenset({"entity_id", "brightness_pct", "effect"}), "light"),
+    ("light", "turn_on"): (frozenset({"entity_id", "brightness_pct", "effect", "hs_color", "color_temp_kelvin",
+                                      "transition"}), "light"),
     ("light", "turn_off"): (frozenset({"entity_id"}), "light"),
     ("switch", "turn_on"): (frozenset({"entity_id"}), "switch"),
     ("switch", "turn_off"): (frozenset({"entity_id"}), "switch"),
@@ -325,6 +326,8 @@ SERVICES: dict[tuple[str, str], tuple[frozenset[str], str | None]] = {
     ("blink", "trigger_camera"): (frozenset({"entity_id"}), "camera"),
     # Smart outlets: resetting a plug's energy counter (admin, advanced setting, explicit confirmation).
     ("button", "press"): (frozenset({"entity_id"}), "button"),
+    # Smart devices: a color light's power-on color temperature (admin, advanced device settings). Values checked.
+    ("number", "set_value"): (frozenset({"entity_id", "value"}), "number"),
     # Spoken announcements: a text-to-speech message played as an announcement (Sonos overlays it and resumes
     # music). The values are checked too (_check_play_media): only a TTS media-source URL, announce must be true,
     # and extra may only carry a volume of 0-100. No other media can be played.
@@ -400,8 +403,39 @@ def _check_player_control(data: dict, service: str = "") -> None:
         raise NotAllowed("repeat must be off, all or one.")
 
 
+def _check_light_on(data: dict) -> None:
+    """One color mode per command, values in range. Brightness 1-100 %, hue 0-360, saturation 0-100."""
+    if "hs_color" in data and "color_temp_kelvin" in data:
+        raise NotAllowed("light.turn_on: send hs_color or color_temp_kelvin, not both.")
+    if "effect" in data and ("hs_color" in data or "color_temp_kelvin" in data):
+        raise NotAllowed("light.turn_on: an effect cannot be combined with a color.")
+    hs = data.get("hs_color")
+    if hs is not None and (not isinstance(hs, (list, tuple)) or len(hs) != 2
+                           or any(isinstance(x, bool) or not isinstance(x, (int, float)) for x in hs)
+                           or not 0 <= hs[0] <= 360 or not 0 <= hs[1] <= 100):
+        raise NotAllowed("light.turn_on: hs_color must be [hue 0-360, saturation 0-100].")
+    k = data.get("color_temp_kelvin")
+    if k is not None and (isinstance(k, bool) or not isinstance(k, int) or not 1000 <= k <= 10000):
+        raise NotAllowed("light.turn_on: color_temp_kelvin must be a whole number from 1000 to 10000.")
+    b = data.get("brightness_pct")
+    if b is not None and (isinstance(b, bool) or not isinstance(b, (int, float)) or not 0 <= b <= 100):
+        raise NotAllowed("light.turn_on: brightness_pct must be 0-100.")
+    t = data.get("transition")
+    if t is not None and (isinstance(t, bool) or not isinstance(t, (int, float)) or not 0 <= t <= 30):
+        raise NotAllowed("light.turn_on: transition must be 0-30 seconds.")
+
+
+def _check_number(data: dict) -> None:
+    if not isinstance(data.get("entity_id"), str):
+        raise NotAllowed("number.set_value takes exactly one number entity.")
+    v = data.get("value")
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not -1e6 <= v <= 1e6:
+        raise NotAllowed("number.set_value needs a numeric value.")
+
+
 # Services whose values are checked too, not only their field names.
-VALUE_CHECKS = {("media_player", "play_media"): _check_play_media,
+VALUE_CHECKS = {("media_player", "play_media"): _check_play_media, ("light", "turn_on"): _check_light_on,
+                ("number", "set_value"): _check_number,
                 **{("media_player", s): partial(_check_player_control, service=s) for s in (
                     "media_play_pause", "media_next_track", "media_previous_track", *_CONTROL_VALUE)}}
 

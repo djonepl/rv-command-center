@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, errorMessage, patch, post } from "../../core/api";
 import { PageHeader } from "../../core/PageHeader";
 import { Bulb } from "./LightControl";
+import { PowerOnColorTemp } from "./ColorControl";
 import type { LightCandidate, LightingRegistry as Registry, RegistryLight } from "./types";
 
 /** What an admin can set for one light (the registry fields). */
@@ -12,6 +13,7 @@ interface LightForm {
   name: string;
   room: string;
   dimmable: boolean;
+  color: boolean;
   icon: string;
   manufacturer: string;
   model: string;
@@ -36,7 +38,7 @@ const useDiscover = (enabled: boolean) =>
 
 function formFrom(l: RegistryLight): LightForm {
   return {
-    entity_id: l.entity_id, name: l.name, room: l.room, dimmable: l.dimmable, icon: l.icon, manufacturer: l.manufacturer ?? "",
+    entity_id: l.entity_id, name: l.name, room: l.room, dimmable: l.dimmable, color: !!l.color_light, icon: l.icon, manufacturer: l.manufacturer ?? "",
     model: l.model ?? "", integration: l.integration ?? "", source: l.source ?? "compass", show_floorplan: l.show_floorplan ?? true,
     show_controls: l.show_controls ?? true, include_in_all: l.include_in_all ?? true, dashboard: l.dashboard, enabled: l.enabled,
     order: l.order, x: l.floorplan ? String(l.floorplan.x) : "", y: l.floorplan ? String(l.floorplan.y) : "",
@@ -47,7 +49,7 @@ function formFrom(l: RegistryLight): LightForm {
 
 function formFromCandidate(c: LightCandidate): LightForm {
   return {
-    entity_id: c.entity_id, name: c.name ?? c.entity_id, room: "", dimmable: c.dimmable_possible, icon: "bulb", manufacturer: "",
+    entity_id: c.entity_id, name: c.name ?? c.entity_id, room: "", dimmable: c.dimmable_possible, color: !!c.color_possible, icon: "bulb", manufacturer: "",
     model: "", integration: "", source: c.gd_compass ? "compass" : "ha", show_floorplan: true, show_controls: true,
     include_in_all: true, dashboard: true, enabled: true, order: null, x: "", y: "", firmware_entity: c.firmware_entity ?? "",
     power_on_entity: c.power_on_entity ?? "", confirm_switch_is_light: false,
@@ -87,12 +89,13 @@ function LightFields({ f, set, rooms, entities, isNew }: {
         <label className="field"><span>Display name</span><input value={f.name} maxLength={60} onChange={(e) => set({ name: e.target.value })} /></label>
         <label className="field"><span>Room or area</span><input value={f.room} maxLength={40} list="lr-rooms" onChange={(e) => set({ room: e.target.value })} /></label>
         <label className="field"><span>Home Assistant entity <span className="muted">· light.… or switch.…</span></span>
-          <input value={f.entity_id} list="lr-entities" onChange={(e) => set({ entity_id: e.target.value.trim(), confirm_switch_is_light: false, dimmable: domainOf(e.target.value) === "light" ? f.dimmable : false })} />
+          <input value={f.entity_id} list="lr-entities" onChange={(e) => set({ entity_id: e.target.value.trim(), confirm_switch_is_light: false, dimmable: domainOf(e.target.value) === "light" ? f.dimmable : false, color: domainOf(e.target.value) === "light" ? f.color : false })} />
         </label>
         <label className="field"><span>Control</span>
-          <select value={f.dimmable ? "dim" : "onoff"} onChange={(e) => set({ dimmable: e.target.value === "dim" })}>
+          <select value={f.color ? "color" : f.dimmable ? "dim" : "onoff"} onChange={(e) => set({ dimmable: e.target.value !== "onoff", color: e.target.value === "color" })}>
             <option value="onoff">On/off</option>
             <option value="dim" disabled={domain !== "light"}>Dimmable{domain !== "light" ? " (light.… entities only)" : ""}</option>
+            <option value="color" disabled={domain !== "light"}>Color / white temperature{domain !== "light" ? " (light.… entities only)" : ""}</option>
           </select>
         </label>
         <label className="field"><span>Manufacturer</span><input value={f.manufacturer} maxLength={40} placeholder="e.g. SONOFF" onChange={(e) => set({ manufacturer: e.target.value })} /></label>
@@ -120,7 +123,7 @@ function LightFields({ f, set, rooms, entities, isNew }: {
         <summary className="small muted">Device details (read-only in RV Central)</summary>
         <div className="pt-form-grid">
           <label className="field"><span>Firmware entity <span className="muted">· update.…</span></span><input value={f.firmware_entity} list="lr-extra" onChange={(e) => set({ firmware_entity: e.target.value })} /></label>
-          <label className="field"><span>Power-on behaviour entity <span className="muted">· select.…</span></span><input value={f.power_on_entity} list="lr-extra" onChange={(e) => set({ power_on_entity: e.target.value })} /></label>
+          <label className="field"><span>Power-on behaviour entity <span className="muted">· select.… or number.…</span></span><input value={f.power_on_entity} list="lr-extra" onChange={(e) => set({ power_on_entity: e.target.value })} /></label>
         </div>
         <p className="small muted">Shown in settings only. RV Central never installs firmware or changes a relay's configuration.</p>
       </details>
@@ -161,7 +164,7 @@ function LightRow({ l, rooms, entities, onDone }: { l: RegistryLight; rooms: str
           <Bulb on={l.is_on ?? null} unavailable={!l.available} size={24} />
           <span className="lr-sum-text">
             <strong>{l.name}</strong>
-            <span className="small muted">{l.room || "No room"} · {l.dimmable ? "Dimmable" : "On/off"} · {stateLabel(l)}</span>
+            <span className="small muted">{l.room || "No room"} · {l.color_light ? "Color" : l.dimmable ? "Dimmable" : "On/off"} · {stateLabel(l)}</span>
           </span>
           <span className="lr-badges">
             <span className={`badge ${l.source === "compass" ? "" : "lr-ha"}`}>{l.source === "compass" ? "Compass" : hw || "Home Assistant"}{l.integration ? ` · ${l.integration}` : ""}</span>
@@ -177,9 +180,10 @@ function LightRow({ l, rooms, entities, onDone }: { l: RegistryLight; rooms: str
       {(fw || po) && (
         <div className="lr-device small">
           {fw && <span><span className="muted">Firmware</span> {!fw.available ? "unavailable" : `${fw.installed_version ?? "?"}${fw.update_available ? ` (update ${fw.latest_version} available in Home Assistant)` : " · up to date"}`}</span>}
-          {po && <span><span className="muted">Power-on behaviour</span> {po.available ? po.option : "unavailable"}</span>}
+          {po && po.kind !== "color_temperature" && <span><span className="muted">Power-on behaviour</span> {po.available ? po.option : "unavailable"}</span>}
         </div>
       )}
+      {po?.kind === "color_temperature" && <PowerOnColorTemp d={l} onDone={onDone} />}
       {f && (
         <>
           <LightFields f={f} set={(p) => setF({ ...f, ...p })} rooms={rooms} entities={entities} isNew={Boolean(changedEntity)} />
@@ -255,7 +259,7 @@ function AddLight({ entities, rooms, loading, onDone }: { entities: LightCandida
       {hiddenSwitches > 0 && (
         <label className="check small"><input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} /> <span>Also list {hiddenSwitches} other switch{hiddenSwitches === 1 ? "" : "es"} that don't look like lights</span></label>
       )}
-      <button type="button" className="lr-manual" onClick={() => setF(formFromCandidate({ entity_id: "light.", name: "New light", domain: "light", state: null, device_class: null, available: false, dimmable_possible: false, suggestion: "light", needs_confirmation: false, used_by: null, firmware_entity: null, power_on_entity: null, gd_compass: false }))}>Enter an entity id by hand</button>
+      <button type="button" className="lr-manual" onClick={() => setF(formFromCandidate({ entity_id: "light.", name: "New light", domain: "light", state: null, device_class: null, available: false, dimmable_possible: false, color_possible: false, suggestion: "light", needs_confirmation: false, used_by: null, firmware_entity: null, power_on_entity: null, gd_compass: false }))}>Enter an entity id by hand</button>
     </div>
   );
 }

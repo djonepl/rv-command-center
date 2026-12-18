@@ -1,3 +1,4 @@
+import { LeakBanner } from "../smart_devices/cards";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
@@ -106,6 +107,8 @@ export function CardGrid({ kiosk = false }: { kiosk?: boolean }) {
   const unit = cols > 1 ? (width - gap * (cols - 1)) / cols : 0;
 
   return (
+    <>
+    <LeakBanner kiosk={kiosk} />
     <div ref={board} className={`cc-board ${kiosk ? "cc-board-kiosk" : ""} ${packed ? "cc-packed" : "cc-stack"}`}
       style={packed ? { height: packed.height } : { gap }}>
       {cards.map((c) => {
@@ -127,6 +130,7 @@ export function CardGrid({ kiosk = false }: { kiosk?: boolean }) {
         );
       })}
     </div>
+    </>
   );
 }
 

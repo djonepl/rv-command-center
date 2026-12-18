@@ -161,6 +161,7 @@ function describe(r: AlertRule): string {
 function actionText(a: AlertAction): string {
   if (a.type === "flash") return `Flash ${a.entity_id} ${a.times ?? 3}×`;
   if (a.type === "script") return `Run ${a.entity_id}`;
+  if (a.type === "announce") return `Say "${a.message || "{title}"}" on ${a.destinations?.length ? a.destinations.join(", ") : "all speakers"}`;
   return `${a.type === "turn_on" ? "Turn on" : "Turn off"} ${a.entity_id}${a.brightness_pct ? ` at ${a.brightness_pct}%` : ""}`;
 }
 
@@ -176,8 +177,8 @@ function RulesPanel() {
     <div className="tile list">
       <p className="muted">
         Make your own alerts from any Home Assistant sensor or switch, and choose what happens when an alert is raised:
-        flash a light, switch a light on or off, or start a Home Assistant script (which can do anything you set up there,
-        like a speaker announcement or a phone notification).
+        flash a light, switch a light on or off, say a message on the speakers (Sonos), or start a Home Assistant script
+        (which can do anything you set up there, like a phone notification).
       </p>
       {!ha && <p className="notice small">Turn on the Home Assistant module to use sensors and actions.</p>}
       <div className="row"><button className="primary" onClick={() => setEditing("new")}>+ New custom alert</button></div>
@@ -237,7 +238,24 @@ function EntityInput({ value, onChange, domains, placeholder }: { value: string;
   );
 }
 
+interface Speaker { key: string; name: string; enabled: boolean }
+
+/** Speakers set up in the Announcements module, to pick where a rule speaks. */
+function useSpeakers(enabled: boolean) {
+  return useQuery<{ destinations: Speaker[] }>({
+    queryKey: ["announcements", "status"], queryFn: () => api("/api/announcements/status"), enabled, staleTime: 60_000,
+  });
+}
+
+/** What on/off means for a binary sensor, so "equals on" is not a guess. */
+function stateHint(entityId: string): string | null {
+  if (!entityId.startsWith("binary_sensor.")) return null;
+  return "On/off sensors: doors, windows and hatches are on = open, off = closed; leak sensors on = water detected; battery warnings on = low.";
+}
+
 function RuleEditor({ rule, onDone }: { rule: AlertRule | null; onDone: () => void }) {
+  const announcementsOn = useModules().data?.find((m) => m.id === "announcements")?.enabled ?? false;
+  const speakers = useSpeakers(announcementsOn).data?.destinations ?? [];
   const [r, setR] = useState<AlertRuleInput>(() => (rule ? { ...rule, entity_id: rule.entity_id ?? "" } : EMPTY));
   const [error, setError] = useState<string | null>(null);
   const set = (patch: Partial<AlertRuleInput>) => setR({ ...r, ...patch });
@@ -275,6 +293,7 @@ function RuleEditor({ rule, onDone }: { rule: AlertRule | null; onDone: () => vo
               <label className="field"><span>{r.operator === "above" || r.operator === "below" ? "Number" : "State"}</span>
                 <input value={r.value} onChange={(e) => set({ value: e.target.value })} placeholder={r.operator === "above" || r.operator === "below" ? "45" : "on"} /></label>
             )}
+            {stateHint(r.entity_id ?? "") && <small className="muted">{stateHint(r.entity_id ?? "")} For "left open", set "For at least" minutes.</small>}
             <label className="field"><span>For at least (minutes)</span>
               <input type="number" min={0} max={1440} value={r.for_minutes} onChange={(e) => set({ for_minutes: Number(e.target.value) })} /></label>
           </div>
@@ -292,11 +311,28 @@ function RuleEditor({ rule, onDone }: { rule: AlertRule | null; onDone: () => vo
               <option value="turn_on">Turn on</option>
               <option value="turn_off">Turn off</option>
               <option value="script">Run a Home Assistant script</option>
+              <option value="announce" disabled={!announcementsOn}>Say it on the speakers{announcementsOn ? "" : " (turn on Announcements)"}</option>
             </select>
-            <div className="grow field">
-              <EntityInput value={a.entity_id} onChange={(v) => setAction(i, { entity_id: v })}
-                domains={a.type === "script" ? ["script"] : ["light", "switch"]} placeholder={a.type === "script" ? "script.rv_alarm" : "light.kitchen"} />
-            </div>
+            {a.type === "announce" ? (
+              <div className="grow field">
+                <input maxLength={300} value={a.message ?? ""} onChange={(e) => setAction(i, { message: e.target.value })}
+                  placeholder="The outside kitchen hatch is open." aria-label="Message to say" />
+                <small className="muted">Empty = the alert's title. You can use {"{title}"}, {"{detail}"}, {"{severity}"}.</small>
+                <div className="chips" role="group" aria-label="Speakers">
+                  {speakers.map((sp) => {
+                    const on = (a.destinations ?? []).includes(sp.key);
+                    return <button key={sp.key} type="button" className={`chip ${on ? "on" : ""}`}
+                      onClick={() => setAction(i, { destinations: on ? (a.destinations ?? []).filter((k) => k !== sp.key) : [...(a.destinations ?? []), sp.key] })}>{sp.name}</button>;
+                  })}
+                  <small className="muted">{(a.destinations ?? []).length ? "" : "No speaker picked = every speaker that is turned on."}</small>
+                </div>
+              </div>
+            ) : (
+              <div className="grow field">
+                <EntityInput value={a.entity_id} onChange={(v) => setAction(i, { entity_id: v })}
+                  domains={a.type === "script" ? ["script"] : ["light", "switch"]} placeholder={a.type === "script" ? "script.rv_alarm" : "light.kitchen"} />
+              </div>
+            )}
             {a.type === "flash" && (
               <label className="field rule-times"><span>Times</span><input type="number" min={1} max={10} value={a.times ?? 3} onChange={(e) => setAction(i, { times: Number(e.target.value) })} /></label>
             )}

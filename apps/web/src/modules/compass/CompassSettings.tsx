@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, errorMessage, put } from "../../core/api";
 import { useHAEntities } from "../homeassistant/data";
-import { useCompass, useCompassKinds } from "./data";
+import { isDimmable, useCompass, useCompassKinds } from "./data";
 import type { KindDef } from "./types";
 
 interface Device {
@@ -159,7 +159,7 @@ export function CompassSettings() {
   const captureScene = () => {
     // "Save current lights as a scene": every enabled light as it is right now.
     const actions = (live?.devices ?? []).filter((v) => v.submodule === "lighting" && v.available && v.is_on != null && lights.some((l) => l.key === v.key))
-      .map((v) => ({ device: v.key, on: Boolean(v.is_on), brightness_pct: v.is_on && v.kind === "dimmable_light" ? v.brightness_pct ?? null : null }));
+      .map((v) => ({ device: v.key, on: Boolean(v.is_on), brightness_pct: v.is_on && isDimmable(v) ? v.brightness_pct ?? null : null }));
     setDraft({ ...draft, scenes: [...scenes, { key: newSceneKey(), name: "New scene", icon: "", order: (scenes.length + 1) * 10, actions }] });
   };
   return (
@@ -221,7 +221,7 @@ export function CompassSettings() {
                     <td>{l.name}</td>
                     <td><input type="checkbox" checked={Boolean(a)} aria-label={`${l.name} in ${sc.name}`} onChange={(e) => setA(e.target.checked ? {} : null)} /></td>
                     <td>{a && <select value={a.on ? "on" : "off"} onChange={(e) => setA({ on: e.target.value === "on", brightness_pct: e.target.value === "on" ? a.brightness_pct : null })}><option value="on">On</option><option value="off">Off</option></select>}</td>
-                    <td>{a && a.on && l.kind === "dimmable_light" && (
+                    <td>{a && a.on && (l.kind === "dimmable_light" || l.kind === "color_light") && (
                       <input type="number" min={1} max={100} placeholder="previous" value={a.brightness_pct ?? ""} style={{ width: 90 }}
                         onChange={(e) => setA({ brightness_pct: e.target.value === "" ? null : Math.max(1, Math.min(100, Number(e.target.value))) })} />
                     )}</td>

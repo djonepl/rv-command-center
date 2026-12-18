@@ -12,7 +12,11 @@ export const useCompass = (enabled = true, includeHidden = false) =>
 
 export const useCompassKinds = () => useQuery<KindsInfo>({ queryKey: ["compass", "kinds"], queryFn: () => api("/api/compass/kinds"), staleTime: Infinity });
 
-export interface CommandVars { key: string; action: "on" | "off"; brightness_pct?: number; effect?: string }
+export interface CommandVars {
+  key: string; action: "on" | "off"; brightness_pct?: number; effect?: string;
+  /** Color lights: send either a color (hue, saturation) or a white temperature, never both. */
+  hs_color?: [number, number]; color_temp_kelvin?: number; transition?: number;
+}
 
 /** Send a command. The screen shows the requested state right away; Home Assistant's reports then take over. */
 export function useCommand(onError?: (msg: string) => void) {
@@ -25,7 +29,7 @@ export function useCommand(onError?: (msg: string) => void) {
         ...old,
         devices: old.devices.map((d) => d.key !== v.key ? d : {
           ...d,
-          pending: { action: v.action, brightness_pct: v.brightness_pct ?? null, sent_at: new Date().toISOString(), status: "sent", error: null },
+          pending: { action: v.action, brightness_pct: v.brightness_pct ?? null, sent_at: new Date().toISOString(), status: "sent", error: null, hs_color: v.hs_color ?? null, color_temp_kelvin: v.color_temp_kelvin ?? null },
         }),
       });
     },
@@ -64,6 +68,8 @@ export function shownState(d: DeviceNow): { on: boolean | null; brightness: numb
 }
 
 export const isLight = (d: DeviceNow) => d.submodule === "lighting";
+/** Lights with a brightness slider: dimmable and color lights. */
+export const isDimmable = (d: DeviceNow) => d.kind === "dimmable_light" || d.kind === "color_light";
 /** Lights shown in the lighting controls (cards, Lighting page) and on the floorplan: registry flags. */
 export const inControls = (d: DeviceNow) => isLight(d) && d.show_controls !== false;
 export const onPlan = (d: DeviceNow) => !isLight(d) || d.show_floorplan !== false;

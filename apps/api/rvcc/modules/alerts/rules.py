@@ -9,7 +9,8 @@ Two kinds of rule, both made by admins in the app (nothing is hardcoded):
 
 Actions go through the Home Assistant module's allow-listed call_service(): flash a light, turn a
 light or switch on or off, or start a Home Assistant script (which can do anything the household
-set up in Home Assistant, and gets the alert's title, detail and severity as variables). Actions
+set up in Home Assistant, and gets the alert's title, detail and severity as variables), or speak a
+message on the Announcements module's speakers ("announce", for example on the Sonos). Actions
 run in the background, never block the alert check, and respect a cool-down so a flapping sensor
 doesn't keep flashing the lights.
 """
@@ -38,14 +39,22 @@ MODULE = "alerts"  # module of the alerts entity rules raise
 
 # ---- schemas -------------------------------------------------------------------------------------
 class Action(BaseModel):
-    type: Literal["flash", "turn_on", "turn_off", "script"]
-    entity_id: str = Field(..., max_length=255)
+    type: Literal["flash", "turn_on", "turn_off", "script", "announce"]
+    entity_id: str = Field("", max_length=255)  # not used by announce
     times: int = Field(3, ge=1, le=10)  # flash: on/off cycles
     seconds: float = Field(1.5, ge=0.5, le=10)  # flash: time each way
     brightness_pct: int | None = Field(None, ge=1, le=100)  # turn_on (lights)
+    # announce: speak a message on announcement destinations (Sonos speakers...). Empty = every enabled one.
+    destinations: list[str] = Field(default_factory=list, max_length=20)
+    message: str = Field("", max_length=300)  # {title} {detail} {severity} {module} {entity}; empty = the alert's title
 
     @model_validator(mode="after")
     def _domain(self) -> "Action":
+        if self.type == "announce":
+            self.entity_id = ""
+            self.destinations = list(dict.fromkeys(d.strip() for d in self.destinations if d.strip()))
+            self.message = self.message.strip()
+            return self
         domain = self.entity_id.split(".", 1)[0]
         ok = {"flash": ("light", "switch"), "turn_on": ("light", "switch"), "turn_off": ("light", "switch"),
               "script": ("script",)}[self.type]
@@ -203,7 +212,9 @@ async def run_action(session: AsyncSession, registry, a: Action, alert: dict) ->
     from rvcc.modules.homeassistant import cache as ha_cache
 
     domain = a.entity_id.split(".", 1)[0]
-    if a.type == "script":
+    if a.type == "announce":
+        await announce(session, registry, a, alert)
+    elif a.type == "script":
         await _call(session, registry, "script", "turn_on", {"entity_id": a.entity_id, "variables": {
             "title": alert.get("title", ""), "detail": alert.get("detail", ""),
             "severity": alert.get("severity", ""), "key": alert.get("key", ""), "module": alert.get("module", "")}})
@@ -228,6 +239,60 @@ async def run_action(session: AsyncSession, registry, a: Action, alert: dict) ->
                         {"entity_id": a.entity_id, "brightness_pct": max(1, min(100, round(bright / 255 * 100)))})
 
 
+async def announce(session: AsyncSession, registry, a: Action, alert: dict) -> None:
+    """Speak the rule's message on its destinations through the Announcements module (its queue, quiet hours
+    and once-per-alert rule). The destinations' own severity filters do not apply: the rule asked for it."""
+    from rvcc.modules import announcements as ann
+    from rvcc.modules.announcements import logic as ann_logic
+    from rvcc.modules.control_center.models import Alert
+
+    if registry is not None and not registry.is_enabled("announcements"):
+        raise RuntimeError("the Announcements module is turned off")
+    row = None
+    if alert.get("key"):
+        row = (await session.execute(select(Alert).where(Alert.key == alert["key"], Alert.cleared_at.is_(None))
+                                     .order_by(Alert.raised_at.desc()).limit(1))).scalar_one_or_none()
+    values = {"title": alert.get("title", ""), "detail": alert.get("detail", ""), "severity": alert.get("severity", ""),
+              "module": alert.get("module", ""), "entity": (row.entity_id or "") if row else ""}
+    text = ann_logic.render(a.message or "{title}.", values)
+    test = str(alert.get("title", "")).startswith("Test: ")
+    known = {d.key for d in ann.settings_from(registry).destinations} if registry is not None else set()
+    missing = [d for d in a.destinations if known and d not in known]
+    if missing:
+        raise RuntimeError(f"unknown announcement destination {', '.join(missing)}")
+    queued = await ann.queue_text(session, text, a.destinations or None, kind="manual" if test or row is None else "alert",
+                                  alert=None if test else row, severity=alert.get("severity") or "info")
+    if not queued:
+        raise RuntimeError("nothing queued (no enabled destination, or already announced)")
+
+
+async def announcement_override(session: AsyncSession, alert):
+    """A custom rule with an announce action speaks its own alert; the destination filters stay out of it."""
+    from rvcc.modules.announcements import Override
+
+    if not (alert.key or "").startswith("rule:"):
+        return None
+    try:
+        rule = await session.get(AlertRule, uuid.UUID(alert.key.split(":", 1)[1]))
+    except ValueError:
+        return None
+    if rule is not None and any(a.get("type") == "announce" for a in rule.actions or []):
+        return Override("skip")
+    return None
+
+
+def _register_override() -> None:
+    try:
+        from rvcc.modules.announcements import register_override
+
+        register_override(announcement_override)
+    except Exception:  # noqa: BLE001
+        log.exception("could not register the alert-rule announcement override")
+
+
+_register_override()
+
+
 async def run_actions(registry, rule_id: uuid.UUID, alert: dict) -> str:
     """Run one rule's actions with its own database session. Returns and stores a short result."""
     async with database.session() as session:
@@ -241,7 +306,7 @@ async def run_actions(registry, rule_id: uuid.UUID, alert: dict) -> str:
                 await run_action(session, registry, a, alert)
             except Exception as exc:  # one failed action must not stop the others
                 log.warning("alert rule %s action %s failed: %s", rule_id, a.type, exc)
-                errors.append(f"{a.type} {a.entity_id}: {str(exc)[:160]}")
+                errors.append(f"{a.type} {a.entity_id or ','.join(a.destinations) or 'all speakers'}: {str(exc)[:160]}")
         result = ("Failed: " + "; ".join(errors)) if errors else f"Ran {len(actions)} action{'s' if len(actions) != 1 else ''}."
         rule = await session.get(AlertRule, rule_id)  # call_service may have committed
         if rule is not None:
