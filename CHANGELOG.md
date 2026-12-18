@@ -4,6 +4,22 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-18
+
+### Added
+- **Smart devices module** (*Sensors*, *Device health*, Settings › Devices): temperature/humidity, water leak, door, window, hatch, compartment and refrigerator sensors from Home Assistant, any brand. Add device wizard with Home Assistant registry discovery and manual mapping; per-device thresholds, comfort, history (1h–30d, min/max/avg), events, battery, firmware (read only) and Identify. See docs/SMART-DEVICES.md.
+- **Leak monitoring**: red banner on the dashboard and wall display while any sensor is wet, critical alert with Acknowledge, leak section on the Tanks page, spoken warning with repeats until acknowledged. A leak ends only on a dry reading.
+- **Doors and hatches**: open time, left-open alert, Travel readiness (closed / open / unable to verify).
+- **Floor plan**: markers for every smart device, + Add device from the plan, per-device marker size and style.
+- **Color lights** in the lighting registry: color wheel, saturation, white temperature within the lamp's limits, fade, presets and favorites, colored bulb on the floor plan, power-on color temperature setting (0 = previous).
+- **Custom alert rules can speak**: new action *Say it on the speakers* (speakers and message).
+- Dashboard cards *Climate* and *Leaks & doors*.
+
+### Upgrade notes
+- Migration 0020 adds `smart_devices`, `smart_events`, `smart_samples`, seeds the five IKEA sensors and adds the desk lamp to the lighting registry (existing lights and placements are untouched).
+- New sensors are not on the floor plan until placed with *Place icons*.
+- Tested against a simulated Home Assistant only.
+
 ## [0.26.0] - 2026-12-18
 
 ### Added

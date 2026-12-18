@@ -1177,7 +1177,7 @@ async def lighting_registry(request: Request, _: User = Depends(require_role(Rol
     reg = request.app.state.registry
     snap = await snapshot(db, reg, "admin", include_hidden=True)
     s = settings_from(reg)
-    lights = [v | {"dimmable": v["kind"] in ("dimmable_light", "color_light"), "color": v["kind"] == "color_light",
+    lights = [v | {"dimmable": v["kind"] in ("dimmable_light", "color_light"), "color_light": v["kind"] == "color_light",
                    "domain": entity_domain(v["entity_id"]),
                    "also_used_by": _other_uses(s, reg, v["entity_id"], v["key"])}
               for v in snap["devices"] if v["submodule"] == "lighting"]

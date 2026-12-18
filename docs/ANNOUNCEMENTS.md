@@ -167,3 +167,10 @@ as another type with its own player function, without changing the queue, filter
 - `announcements_alert_state`: per alert and speaker, highest severity announced, reminders sent,
   when it cleared.
 - `announcements_events`: handled event ids (deduplication), kept two days.
+
+## Since 0.27.0
+- Alert rules have a **Say it on the speakers** action (speakers + message, or the alert title when empty). A rule with
+  that action is not also spoken by the normal alert path, so it is said once.
+- Modules can shape their own announcements: Smart devices uses a device's spoken location ("under the kitchen
+  cabinet"), its own speakers and message, *Never* to stay silent, and repeats leak warnings until acknowledged.
+  See docs/SMART-DEVICES.md.

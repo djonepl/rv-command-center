@@ -250,8 +250,10 @@ export interface Layout {
 export type Severity = "info" | "warning" | "critical";
 
 export interface AlertAction {
-  type: "flash" | "turn_on" | "turn_off" | "script";
+  type: "flash" | "turn_on" | "turn_off" | "script" | "announce";
   entity_id: string;
+  destinations?: string[];
+  message?: string;
   times?: number;
   seconds?: number;
   brightness_pct?: number | null;

@@ -234,3 +234,9 @@ example, "Stopped" does not say a slide is in).
 - **Phase 3 (0.13.0, done):** tank usage, inferred dump and refill events plus manual logging,
   advanced diagnostics (including the unverified relay values), read-only slide, awning and leveler
   monitoring, read-only RV status on the checklist.
+
+## Color lights (0.27.0)
+The lighting registry has a `color_light` kind (Control: *Color / white temperature*). Commands accept `hs_color` or
+`color_temp_kelvin` (never both), `brightness_pct` and `transition`; kelvin is checked against the lamp's range.
+Presets live in the compass settings (`light_presets`, `POST/DELETE /api/compass/lighting/presets`). The power-on
+entity can be a `number.*` color temperature (`POST /api/compass/devices/<key>/power-on`, admin; 0 = previous).

@@ -92,6 +92,7 @@ const TELEMETRY_KEYS: Record<string, string[][]> = {
   cameras: [["cameras"]],
   outlets: [["outlets"]],
   sonos: [["sonos"]],
+  smart_devices: [["smart"]],
 };
 
 /** Refreshes Control Center data when the server pushes changes. Telemetry is throttled to 1/s per module. */
@@ -109,7 +110,7 @@ export function useControlCenterLiveSync() {
         timers.set(module, setTimeout(() => {
           timers.delete(module);
           (TELEMETRY_KEYS[module] ?? [["cc"]]).forEach((queryKey) => qc.invalidateQueries({ queryKey }));
-        }, module === "compass" || module === "shopping" || module === "outlets" || module === "sonos" ? 250 : 1000)); // lights should follow wall switches quickly
+        }, module === "compass" || module === "smart_devices" || module === "shopping" || module === "outlets" || module === "sonos" ? 250 : 1000)); // lights should follow wall switches quickly
       } else if (e.type.startsWith("alert.")) {
         qc.invalidateQueries({ queryKey: ["cc", "alerts"] });
       } else if (e.type === "reservation.updated") {

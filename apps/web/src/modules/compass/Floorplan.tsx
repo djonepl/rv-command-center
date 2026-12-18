@@ -12,7 +12,13 @@ import type { SonosPlayer } from "../sonos/types";
 import { SpeakerIcon, SpeakerPopover } from "../sonos/SpeakerMap";
 import { OutletLayer } from "../outlets/OutletMap";
 import { Bulb, Dimmer } from "./LightControl";
-import { isLight, onPlan, shownState, useCommand } from "./data";
+import { ColorControls, lightCss } from "./ColorControl";
+import { isDimmable, isLight, onPlan, shownState, useCommand } from "./data";
+import { useSmart } from "../smart_devices/data";
+import type { SmartDevice } from "../smart_devices/types";
+import { SmartMarker, SmartPopover } from "../smart_devices/FloorplanLayer";
+import { DeviceDetail, Modal } from "../smart_devices/DeviceViews";
+import { DeviceEditor } from "../smart_devices/DeviceEditor";
 import type { CompassNow, DeviceNow } from "./types";
 
 type Pos = { x: number; y: number };
@@ -36,13 +42,15 @@ function PropaneChip({ t }: { t: TankNow }) {
 
 const LP = "lp:"; // edit-mode keys of propane tanks, so they never clash with Compass device keys
 const SN = "sn:"; // edit-mode keys of Sonos speakers
+const SD = "sd:"; // edit-mode keys of smart devices (sensors, doors, leaks)
 
 function LightIcon({ d, onOpen, onError }: { d: DeviceNow; onOpen: () => void; onError: (m: string) => void }) {
   const cmd = useCommand(onError);
   const { on, brightness } = shownState(d);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const long = useRef(false);
-  const dimmable = d.kind === "dimmable_light";
+  const dimmable = isDimmable(d);
+  const color = lightCss(d);
   useEffect(() => () => clearTimeout(timer.current), []);
   const down = () => {
     long.current = false;
@@ -52,7 +60,7 @@ function LightIcon({ d, onOpen, onError }: { d: DeviceNow; onOpen: () => void; o
   const up = () => clearTimeout(timer.current);
   return (
     <button type="button" className={`fp-light ${on ? "fp-on" : ""} ${d.available ? "" : "fp-na"} ${d.pending?.status === "sent" ? "fp-pending" : ""}`}
-      title={`${d.name}: ${!d.available ? "unavailable" : on ? `on${dimmable && brightness != null ? ` ${brightness}%` : ""}` : "off"}${d.can_control ? `. Tap to switch${dimmable ? ", hold for brightness" : ""}.` : ` (${d.control_blocked?.message ?? "no control"})`}`}
+      title={`${d.name}: ${!d.available ? "unavailable" : on ? `on${dimmable && brightness != null ? ` ${brightness}%` : ""}` : "off"}${d.can_control ? `. Tap to switch${dimmable ? `, hold for ${d.kind === "color_light" ? "color and " : ""}brightness` : ""}.` : ` (${d.control_blocked?.message ?? "no control"})`}`}
       aria-label={`${d.name}, ${!d.available ? "unavailable" : on ? "on" : "off"}`} aria-pressed={on ?? undefined}
       disabled={!d.can_control && !dimmable}
       onPointerDown={down} onPointerUp={up} onPointerLeave={up}
@@ -62,7 +70,7 @@ function LightIcon({ d, onOpen, onError }: { d: DeviceNow; onOpen: () => void; o
         if (d.can_control) cmd.mutate({ key: d.key, action: on ? "off" : "on" });
         else if (dimmable) onOpen();
       }}>
-      <Bulb on={on} unavailable={!d.available} size={26} />
+      <Bulb on={on} unavailable={!d.available} size={26} color={color} />
       {!d.available && <span className="fp-badge" aria-hidden="true">!</span>}
       {dimmable && on && brightness != null && <span className="fp-pct">{brightness}%</span>}
     </button>
@@ -70,7 +78,28 @@ function LightIcon({ d, onOpen, onError }: { d: DeviceNow; onOpen: () => void; o
 }
 
 /** Popover for a dimmable light on the plan: name, switch, slider, presets. */
-function LightPopover({ d, pos, onClose, onError }: { d: DeviceNow; pos: Pos; onClose: () => void; onError: (m: string) => void }) {
+function LightPopover(props: { d: DeviceNow; pos: Pos; presets?: CompassNow["light_presets"]; onClose: () => void; onError: (m: string) => void }) {
+  // A color light's wheel and presets don't fit inside the plan: they open as a dialog over the page instead.
+  return props.d.kind === "color_light" ? <ColorLightDialog {...props} /> : <PlanPopover {...props} />;
+}
+
+function ColorLightDialog({ d, presets, onClose, onError }: { d: DeviceNow; presets?: CompassNow["light_presets"]; onClose: () => void; onError: (m: string) => void }) {
+  const cmd = useCommand(onError);
+  const { on } = shownState(d);
+  return (
+    <Modal title={d.name} onClose={onClose}>
+      <div className="row">
+        <span className="grow small muted">{d.room}</span>
+        <button type="button" className={on ? "primary" : ""} disabled={!d.can_control} onClick={() => cmd.mutate({ key: d.key, action: on ? "off" : "on" })}>{on ? "On" : "Off"}</button>
+      </div>
+      <Dimmer d={d} onError={onError} />
+      <ColorControls d={d} presets={presets} onError={onError} />
+      {!d.can_control && d.control_blocked && <p className="small muted">{d.control_blocked.message}</p>}
+    </Modal>
+  );
+}
+
+function PlanPopover({ d, pos, presets, onClose, onError }: { d: DeviceNow; pos: Pos; presets?: CompassNow["light_presets"]; onClose: () => void; onError: (m: string) => void }) {
   const cmd = useCommand(onError);
   const { on } = shownState(d);
   const ref = useRef<HTMLDivElement>(null);
@@ -83,13 +112,14 @@ function LightPopover({ d, pos, onClose, onError }: { d: DeviceNow; pos: Pos; on
   }, [onClose]);
   const style = { left: `${Math.min(Math.max(pos.x, 18), 82)}%`, top: `${pos.y}%`, transform: `translate(-50%, ${pos.y > 50 ? "calc(-100% - 22px)" : "22px"})` };
   return (
-    <div ref={ref} className="fp-pop tile" style={style} role="dialog" aria-label={`${d.name} controls`}>
+    <div ref={ref} className={`fp-pop tile ${d.kind === "color_light" ? "fp-pop-color" : ""}`} style={style} role="dialog" aria-label={`${d.name} controls`}>
       <div className="row">
         <strong className="grow">{d.name}</strong>
         <button type="button" className={on ? "primary" : ""} disabled={!d.can_control} onClick={() => cmd.mutate({ key: d.key, action: on ? "off" : "on" })}>{on ? "On" : "Off"}</button>
         <button type="button" aria-label="Close" onClick={onClose}>×</button>
       </div>
       <Dimmer d={d} onError={onError} />
+      {d.kind === "color_light" && <ColorControls d={d} presets={presets} onError={onError} />}
       {!d.can_control && d.control_blocked && <p className="small muted">{d.control_blocked.message}</p>}
     </div>
   );
@@ -128,6 +158,14 @@ export function Floorplan({ data, admin = false, compact = false, onError }: {
   const sonos = useSonos(sonosOn);
   const speakers = sonosOn ? sonos.data?.players ?? [] : [];
   const [spkOpen, setSpkOpen] = useState<string | null>(null);
+  // Smart devices (sensors, leak detectors, doors and hatches of any brand): one marker per device.
+  const smartOn = !!useModules().data?.find((m) => m.id === "smart_devices")?.enabled;
+  const smart = useSmart(smartOn, admin);
+  const sensors = smartOn ? (smart.data?.devices ?? []).filter((d) => d.enabled && d.show_floorplan) : [];
+  const [sdOpen, setSdOpen] = useState<string | null>(null);
+  const [sdFull, setSdFull] = useState<string | null>(null);
+  const [sdEdit, setSdEdit] = useState<SmartDevice | null>(null);
+  const [adding, setAdding] = useState(false);
   if (!plan) {
     return <p className="muted small">No floorplan yet. {admin ? "Upload one under Modules › Compass Connect › Floorplan." : "An admin can upload one."}</p>;
   }
@@ -140,6 +178,10 @@ export function Floorplan({ data, admin = false, compact = false, onError }: {
   const snPos = (p: SonosPlayer): Pos | null => (SN + p.entity_id in draft ? draft[SN + p.entity_id] : p.floorplan ?? null);
   const snPlaced = speakers.filter((p) => snPos(p));
   const snUnplaced = speakers.filter((p) => !snPos(p));
+  const sdPos = (d: SmartDevice): Pos | null => (SD + d.key in draft ? draft[SD + d.key] : d.floorplan ?? null);
+  const sdPlaced = sensors.filter((d) => sdPos(d));
+  const sdUnplaced = sensors.filter((d) => !sdPos(d));
+  const closeAll = () => { setOpen(null); setCamOpen(null); setSpkOpen(null); setSdOpen(null); };
   const at = (e: { clientX: number; clientY: number }): Pos | null => {
     const r = box.current?.getBoundingClientRect();
     if (!r) return null;
@@ -151,14 +193,16 @@ export function Floorplan({ data, admin = false, compact = false, onError }: {
   const save = async () => {
     setSaving(true);
     try {
-      const own = Object.fromEntries(Object.entries(draft).filter(([k]) => !k.startsWith(LP) && !k.startsWith(SN)));
+      const own = Object.fromEntries(Object.entries(draft).filter(([k]) => !k.startsWith(LP) && !k.startsWith(SN) && !k.startsWith(SD)));
       const pick = (prefix: string) => Object.fromEntries(Object.entries(draft).filter(([k]) => k.startsWith(prefix)).map(([k, v]) => [k.slice(prefix.length), v]));
       const lp = pick(LP);
       const sn = pick(SN);
+      const sd = pick(SD);
+      if (Object.keys(sd).length) await put("/api/smart-devices/positions", { positions: sd });
       if (Object.keys(own).length) await put("/api/compass/positions", { positions: own });
       if (Object.keys(lp).length) await put("/api/propane/positions", { positions: lp });
       if (Object.keys(sn).length) await put("/api/sonos/positions", { positions: sn });
-      await Promise.all(["compass", "propane", "sonos"].map((k) => qc.invalidateQueries({ queryKey: [k] })));
+      await Promise.all(["compass", "propane", "sonos", "smart"].map((k) => qc.invalidateQueries({ queryKey: [k] })));
       setDraft({});
       setEdit(false);
     } catch (err) {
@@ -214,6 +258,20 @@ export function Floorplan({ data, admin = false, compact = false, onError }: {
             </div>
           );
         })}
+        {sdPlaced.map((d) => {
+          const p = sdPos(d)!;
+          const k = SD + d.key;
+          return (
+            <div key={k} className="fp-item" style={{ left: `${p.x}%`, top: `${p.y}%` }}
+              onPointerDown={(e) => { if (edit) { e.preventDefault(); e.stopPropagation(); setDrag(k); (e.target as Element).setPointerCapture?.(e.pointerId); } }}>
+              <SmartMarker d={d} editing={edit} onClick={() => { closeAll(); setSdOpen(d.key); }} />
+            </div>
+          );
+        })}
+        {(() => {
+          const d = sdOpen && !edit ? sensors.find((x) => x.key === sdOpen) : undefined;
+          return d?.floorplan ? <SmartPopover d={d} pos={d.floorplan} onClose={() => setSdOpen(null)} onOpenFull={() => { setSdOpen(null); setSdFull(d.key); }} /> : null;
+        })()}
         {(() => {
           const sp = spkOpen && !edit ? speakers.find((x) => x.entity_id === spkOpen) : undefined;
           return sp?.floorplan ? <SpeakerPopover p={sp} pos={sp.floorplan} canControl={!!sonos.data?.can_control} onClose={() => setSpkOpen(null)} onError={onError} /> : null;
@@ -228,28 +286,48 @@ export function Floorplan({ data, admin = false, compact = false, onError }: {
           return c?.floorplan ? <CameraPopover c={c} pos={c.floorplan} onClose={() => setCamOpen(null)} /> : null;
         })()}
         {outlets.data && <OutletLayer data={outlets.data} onError={onError} hidden={edit} />}
-        {openDev && !edit && openDev.floorplan && <LightPopover d={openDev} pos={openDev.floorplan} onClose={() => setOpen(null)} onError={onError} />}
+        {openDev && !edit && openDev.floorplan && <LightPopover d={openDev} pos={openDev.floorplan} presets={data.light_presets} onClose={() => setOpen(null)} onError={onError} />}
       </div>
       {admin && !compact && (
         <div className="fp-tools">
-          {!edit ? <button type="button" onClick={() => setEdit(true)}>Place icons</button> : (
+          {!edit ? (
+            <div className="row">
+              <button type="button" onClick={() => setEdit(true)}>Place icons</button>
+              {smartOn && <button type="button" onClick={() => setAdding(true)}>+ Add device</button>}
+            </div>
+          ) : (
             <>
               <p className="small muted">Drag an icon to move it. To add one, pick it below and then tap its spot on the plan.</p>
               <div className="chips">
                 {unplaced.map((d) => <button key={d.key} type="button" className={placing === d.key ? "active" : ""} onClick={() => setPlacing(placing === d.key ? null : d.key)}>{d.name}</button>)}
                 {lpUnplaced.map((t) => <button key={LP + t.key} type="button" className={placing === LP + t.key ? "active" : ""} onClick={() => setPlacing(placing === LP + t.key ? null : LP + t.key)}>Propane: {t.name}</button>)}
+                {sdUnplaced.map((d) => <button key={SD + d.key} type="button" className={placing === SD + d.key ? "active" : ""} onClick={() => setPlacing(placing === SD + d.key ? null : SD + d.key)}>{d.type_label}: {d.name}</button>)}
                 {snUnplaced.map((p) => <button key={SN + p.entity_id} type="button" className={placing === SN + p.entity_id ? "active" : ""} onClick={() => setPlacing(placing === SN + p.entity_id ? null : SN + p.entity_id)}>Speaker: {p.name}</button>)}
+                {sdPlaced.map((d) => <button key={`rm-${SD}${d.key}`} type="button" className="fp-remove" title="Takes the marker off the plan. The device stays set up and nothing changes in Home Assistant." onClick={() => setDraft({ ...draft, [SD + d.key]: null })}>Remove {d.name}</button>)}
                 {snPlaced.map((p) => <button key={`rm-${SN}${p.entity_id}`} type="button" className="fp-remove" onClick={() => setDraft({ ...draft, [SN + p.entity_id]: null })}>Remove {p.name} speaker</button>)}
                 {lpPlaced.map((t) => <button key={`rm-${LP}${t.key}`} type="button" className="fp-remove" onClick={() => setDraft({ ...draft, [LP + t.key]: null })}>Remove {t.name}</button>)}
                 {placed.map((d) => <button key={`rm-${d.key}`} type="button" className="fp-remove" onClick={() => setDraft({ ...draft, [d.key]: null })}>Remove {d.name}</button>)}
               </div>
               <div className="row">
                 <button type="button" className="primary" disabled={saving || Object.keys(draft).length === 0} onClick={save}>Save positions</button>
+                {smartOn && <button type="button" onClick={() => setAdding(true)}>+ Add device</button>}
                 <button type="button" onClick={() => { setDraft({}); setEdit(false); setPlacing(null); }}>Cancel</button>
               </div>
             </>
           )}
         </div>
+      )}
+      {(() => {
+        const d = sdFull ? (smart.data?.devices ?? []).find((x) => x.key === sdFull) : undefined;
+        return d ? <DeviceDetail d={d} onClose={() => setSdFull(null)} onEdit={admin ? () => { setSdFull(null); setSdEdit(d); } : undefined} /> : null;
+      })()}
+      {sdEdit && <DeviceEditor device={sdEdit} onClose={() => setSdEdit(null)} />}
+      {adding && (
+        <DeviceEditor onClose={() => setAdding(false)} onSaved={(a) => {
+          // A new device is never placed by guesswork: open edit mode and let the admin tap its spot.
+          setEdit(true);
+          setPlacing(a.kind === "smart" ? SD + a.key : a.key);
+        }} />
       )}
     </div>
   );
