@@ -107,11 +107,14 @@ export interface Wan {
   down_mbps: number | null;
   up_mbps: number | null;
   signal_dbm: number | null;
+  in_use?: boolean;
 }
 
 export interface NetworkNow extends Envelope {
   active_wan?: string | null;
   failover_active?: boolean;
+  load_balance?: boolean;
+  priority_source?: "router" | "settings";
   wans?: Wan[];
   usage_gb_month?: number;
   cellular_gb?: number;

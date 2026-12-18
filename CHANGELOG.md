@@ -4,6 +4,11 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.24.1] - 2026-12-18
+
+### Fixed
+- **Internet card follows the router's own WAN priority.** When you move Cellular above Starlink in the GL.iNet admin page (Multi-WAN), the card now shows Cellular as **In use** and Starlink as **Standby** instead of always picking the first working link from *Interface names*. RVCC reads the router's multi-WAN settings (`kmwan.get_config`: failover/load balance and each link's priority) and health checks (`kmwan.get_status`), so a link the router says has no internet is shown as "No internet" and skipped. In load balancing mode every healthy link shows In use, with a **Load balancing** badge. The **Failover** badge and "Using backup internet" alert now mean "not on the router's top-priority link". If the router does not answer these calls, the *Interface names* order is used as before.
+
 ## [0.24.0] - 2026-12-16
 
 ### Added

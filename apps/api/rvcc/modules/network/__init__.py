@@ -73,8 +73,14 @@ async def read_router(s: NetworkSettings) -> dict:
     c = _client(s)
     status = await c.call("system", "get_status")
     kmwan = await c.try_call("kmwan", "get_status")
+    kmwan_config = await c.try_call("kmwan", "get_config")
     modem = await c.try_call("modem", "get_status")
-    return {"status": status, "kmwan": kmwan, "modem": modem}
+    return {"status": status, "kmwan": kmwan, "kmwan_config": kmwan_config, "modem": modem}
+
+
+def _summarize(s: NetworkSettings, raw: dict) -> dict:
+    return glinet.summarize(raw["status"], glinet.parse_label_map(s.glinet_interfaces), raw.get("kmwan"),
+                            raw.get("modem"), raw.get("kmwan_config"))
 
 
 async def _merge_starlink(db: AsyncSession, value: dict) -> None:
@@ -96,13 +102,13 @@ async def poll(ctx: JobContext, db: AsyncSession) -> list[telemetry.Reading]:
     if s.provider == "simulated":
         return [telemetry.Reading(ENTITY, _simulated(s), freshness_seconds=fresh)]
     raw = await read_router(s)
-    value = glinet.summarize(raw["status"], glinet.parse_label_map(s.glinet_interfaces), raw["kmwan"], raw["modem"])
+    value = _summarize(s, raw)
     cell = value.get("cellular") or {}
     if isinstance(cell.get("traffic_bytes"), (int, float)):
         value["cellular_gb"] = round(cell["traffic_bytes"] / 1e9, 2)
     await _merge_starlink(db, value)
     return [telemetry.Reading(ENTITY, value, source="glinet", freshness_seconds=fresh,
-                              raw={"kmwan": raw["kmwan"], "network": (raw["status"] or {}).get("network")})]
+                              raw={"kmwan": raw["kmwan"], "kmwan_config": raw.get("kmwan_config"), "network": (raw["status"] or {}).get("network")})]
 
 
 async def test_connection(settings: dict) -> TestResult:
@@ -115,7 +121,7 @@ async def test_connection(settings: dict) -> TestResult:
         return TestResult(False, str(exc))
     except AdapterError as exc:
         return TestResult(False, str(exc))
-    v = glinet.summarize(raw["status"], glinet.parse_label_map(s.glinet_interfaces), raw["kmwan"], raw["modem"])
+    v = _summarize(s, raw)
     states = ", ".join(f"{w['name']} {w['state']}" for w in v["wans"])
     return TestResult(True, f"Signed in. Active: {v['active_wan'] or 'none'}. {states}.")
 
