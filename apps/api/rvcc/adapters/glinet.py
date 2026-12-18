@@ -132,42 +132,128 @@ def interfaces_from_status(status: dict | None) -> dict[str, dict]:
     return {n["interface"]: n for n in nets if isinstance(n, dict) and "interface" in n}
 
 
-def summarize(status: dict | None, labels: list[tuple[str, str]], kmwan: Any = None, modem: Any = None) -> dict:
-    """Build the network.status value from router answers. Priority order is the label order."""
+def summarize(status: dict | None, labels: list[tuple[str, str]], kmwan: Any = None, modem: Any = None,
+              kmwan_config: Any = None) -> dict:
+    """Build the network.status value from router answers.
+
+    The router's own multi-WAN settings (kmwan.get_config) decide the priority order when it
+    answers, so changing the order in the router's admin page moves "In use" here too. The
+    configured label order is the fallback.
+    """
     ifaces = interfaces_from_status(status)
-    active_from_kmwan = _kmwan_active(kmwan)
+    health = _kmwan_health(kmwan)
+    mode, router_order = _kmwan_order(kmwan_config)
     wans = []
     for prio, (key, label) in enumerate(labels, start=1):
         matched = [v for k, v in ifaces.items() if _matches(k, key)]
         up = any(bool(m.get("up")) for m in matched)
         online = any(bool(m.get("online")) and bool(m.get("up")) for m in matched)
+        healthy = [ok for k, ok in health.items() if _related(k, key)]
+        if online and healthy and not any(healthy):
+            online = False  # the router's own health check says this link has no internet
         wans.append({
             "name": label, "interface": key, "priority": prio,
             "state": "up" if online else ("no_internet" if up else "down") if matched else "unknown",
             "latency_ms": None, "loss_pct": None, "down_mbps": None, "up_mbps": None,
             "signal_dbm": _signal(modem) if key.startswith("modem") else None,
         })
-    if active_from_kmwan:
-        active = next((w["name"] for w in wans if _matches(active_from_kmwan, w["interface"])), None)
+    if router_order:
+        def rank(w: dict) -> tuple[int, int]:
+            pos = next((i for i, k in enumerate(router_order) if _related(k, w["interface"])), len(router_order))
+            return (pos, w["priority"])
+        wans.sort(key=rank)
+        for i, w in enumerate(wans, start=1):
+            w["priority"] = i
+    load_balance = mode == "balance"
+    explicit = _kmwan_active(kmwan)
+    if explicit:
+        active = next((w["name"] for w in wans if _related(explicit, w["interface"])), None)
     else:
         active = next((w["name"] for w in wans if w["state"] == "up"), None)
+    for w in wans:
+        w["in_use"] = w["state"] == "up" if load_balance else w["name"] == active
     return {
         "active_wan": active,
-        "failover_active": active is not None and bool(wans) and active != wans[0]["name"],
+        "failover_active": not load_balance and active is not None and bool(wans) and active != wans[0]["name"],
+        "load_balance": load_balance,
+        "priority_source": "router" if router_order else "settings",
         "wans": wans,
         "cellular": _cellular(modem),
     }
 
 
+def _related(a: str, b: str) -> bool:
+    """Router names and configured keys can be more or less specific (modem vs modem_0001_s1)."""
+    return _matches(a, b) or _matches(b, a)
+
+
+def _int(v: Any) -> int | None:
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _kmwan_order(cfg: Any) -> tuple[str | None, list[str]]:
+    """kmwan.get_config -> ("failover" | "balance" | None, interfaces by priority, best first).
+
+    Seen shapes: {"mode": 0, "interfaces"|"members": [{"interface": "wan", "metric": 3}, ...]}
+    (GL-X3000, mode 0 = failover) and UCI-style {"values": {"global": {"mode": ...}, "wan": {"metric": "3"}}}.
+    Lower metric = higher priority. Without metrics the list order is used.
+    """
+    if not isinstance(cfg, dict):
+        return None, []
+    values = cfg.get("values") if isinstance(cfg.get("values"), dict) else None
+    raw_mode = cfg.get("mode", ((values or {}).get("global") or {}).get("mode") if values else None)
+    if isinstance(raw_mode, str) and not raw_mode.strip().isdigit():
+        m = raw_mode.lower().replace("_", "").replace("-", "").replace(" ", "")
+        mode = "balance" if "balanc" in m else ("failover" if "failover" in m or "backup" in m else None)
+    else:
+        mode = {0: "failover", 1: "balance"}.get(_int(raw_mode)) if raw_mode is not None else None
+    items: list[tuple[str, int | None, bool]] = []
+    members = cfg.get("interfaces") or cfg.get("members") or []
+    if isinstance(members, dict):
+        members = [{"interface": k, **v} for k, v in members.items() if isinstance(v, dict)]
+    if values:
+        members = [{"interface": k, **v} for k, v in values.items() if isinstance(v, dict) and k != "global"]
+    for m in members if isinstance(members, list) else []:
+        if not isinstance(m, dict):
+            continue
+        name = m.get("interface") or m.get("name")
+        if not isinstance(name, str):
+            continue
+        enabled = str(m.get("enable", m.get("enabled", "1"))).lower() not in ("0", "false")
+        metric = _int(m.get("metric", m.get("priority")))
+        items.append((name, metric, enabled))
+    order = [i for i in items if i[2]]
+    if any(i[1] is not None for i in order):
+        order.sort(key=lambda i: (i[1] is None, i[1] or 0))
+    return mode, [i[0] for i in order]
+
+
+def _kmwan_health(status: Any) -> dict[str, bool]:
+    """kmwan.get_status -> {"wan": True, ...}. status_v4 0 = online, anything else = offline."""
+    if not isinstance(status, dict):
+        return {}
+    items = status.get("interfaces")
+    if items is None:
+        items = [{"interface": k, **v} for k, v in status.items() if isinstance(v, dict)]
+    out = {}
+    for it in items if isinstance(items, list) else []:
+        if isinstance(it, dict) and isinstance(it.get("interface"), str) and isinstance(it.get("status_v4"), int):
+            out[it["interface"]] = it["status_v4"] == 0
+    return out
+
+
 def _kmwan_active(kmwan: Any) -> str | None:
-    """Best effort: find the interface multi-WAN says is in use. Firmware versions differ."""
+    """An interface multi-WAN explicitly names as in use, if this firmware reports one."""
     if not isinstance(kmwan, dict):
         return None
-    for key in ("current_interface", "active_interface", "interface"):
+    for key in ("current_interface", "active_interface", "active_wan", "active_v4"):
         if isinstance(kmwan.get(key), str):
             return kmwan[key]
     for item in kmwan.get("interfaces") or kmwan.get("list") or []:
-        if isinstance(item, dict) and (item.get("active") or item.get("in_use") or item.get("status") == "active"):
+        if isinstance(item, dict) and (item.get("active") is True or item.get("in_use") is True or item.get("status") == "active"):
             return item.get("interface") or item.get("name")
     return None
 

@@ -364,6 +364,7 @@ export function NetworkCard(_: CardProps) {
           <div className="row">
             <span className={`cc-big ${d.active_wan ? "" : "lvl-critical"}`}>{d.active_wan ?? "No internet"}</span>
             {d.failover_active && <span className="badge lvl-warning">Failover</span>}
+            {d.load_balance && <span className="badge">Load balancing</span>}
           </div>
           {active && (
             <div className="cc-stats">
@@ -375,13 +376,16 @@ export function NetworkCard(_: CardProps) {
             </div>
           )}
           <ul className="cc-sensors cc-wans">
-            {(d.wans ?? []).map((w) => (
-              <li key={w.name} className={w.name === d.active_wan ? "active" : ""}>
-                <span className={`dot st-${w.state}`} aria-hidden="true" />
-                <span className="grow">{w.name}</span>
-                <span className="small muted">{w.name === d.active_wan ? "In use" : w.state === "up" ? "Standby" : WAN_STATE[w.state] ?? w.state}</span>
-              </li>
-            ))}
+            {(d.wans ?? []).map((w) => {
+              const inUse = w.in_use ?? w.name === d.active_wan;
+              return (
+                <li key={w.name} className={inUse ? "active" : ""}>
+                  <span className={`dot st-${w.state}`} aria-hidden="true" />
+                  <span className="grow">{w.name}</span>
+                  <span className="small muted">{inUse ? "In use" : w.state === "up" ? "Standby" : WAN_STATE[w.state] ?? w.state}</span>
+                </li>
+              );
+            })}
           </ul>
           {d.cellular && (
             <p className="small">

@@ -273,3 +273,43 @@ async def test_unifi_classic_bad_password():
     with pytest.raises(AdapterError, match="username or password"):
         await c.login()
     await c.aclose()
+
+
+# GL-X3000 (Spitz AX) multi-WAN shapes: get_config mode 0 = failover, lower metric = higher
+# priority; get_status status_v4 0 = online.
+def test_glinet_router_priority_moves_in_use():
+    labels = glinet.parse_label_map("wan=Starlink, modem=Cellular, wwan=Wi-Fi repeater")
+    cfg = {"mode": 0, "interfaces": [{"interface": "wan", "metric": 2}, {"interface": "modem_0001", "metric": 1},
+                                     {"interface": "wwan", "metric": 3}]}
+    health = {"interfaces": [{"interface": "wan", "status_v4": 0}, {"interface": "modem_0001_s1", "status_v4": 0},
+                             {"interface": "wwan", "status_v4": 1}]}
+    v = glinet.summarize(SYSTEM_STATUS, labels, health, MODEM, cfg)
+    assert v["active_wan"] == "Cellular" and not v["failover_active"] and v["priority_source"] == "router"
+    assert [w["name"] for w in v["wans"]] == ["Cellular", "Starlink", "Wi-Fi repeater"]
+    assert [w["in_use"] for w in v["wans"]] == [True, False, False]
+    assert [w["priority"] for w in v["wans"]] == [1, 2, 3]
+
+    # Cellular top priority but the router's health check says it has no internet: Starlink takes over.
+    sick = {"interfaces": [{"interface": "wan", "status_v4": 0}, {"interface": "modem_0001_s1", "status_v4": 1}]}
+    v = glinet.summarize(SYSTEM_STATUS, labels, sick, MODEM, cfg)
+    assert v["active_wan"] == "Starlink" and v["failover_active"] is True
+    assert v["wans"][0]["state"] == "no_internet"
+
+
+def test_glinet_router_priority_other_shapes():
+    labels = glinet.parse_label_map("wan=Starlink, modem=Cellular")
+    uci = {"values": {"global": {"mode": "failover"}, "wan": {"metric": "5"}, "modem_0001": {"metric": "1"}}}
+    assert glinet.summarize(SYSTEM_STATUS, labels, None, MODEM, uci)["active_wan"] == "Cellular"
+    members = {"mode": 0, "members": [{"interface": "modem_0001", "metric": 9}, {"interface": "wan", "metric": 1}]}
+    assert glinet.summarize(SYSTEM_STATUS, labels, None, MODEM, members)["active_wan"] == "Starlink"
+    # No router config: settings order, as before.
+    v = glinet.summarize(SYSTEM_STATUS, labels, None, MODEM, None)
+    assert v["active_wan"] == "Starlink" and v["priority_source"] == "settings"
+
+
+def test_glinet_load_balance_marks_every_healthy_link():
+    labels = glinet.parse_label_map("wan=Starlink, modem=Cellular")
+    cfg = {"mode": 1, "interfaces": [{"interface": "wan", "metric": 1}, {"interface": "modem_0001", "metric": 2}]}
+    v = glinet.summarize(SYSTEM_STATUS, labels, None, MODEM, cfg)
+    assert v["load_balance"] and not v["failover_active"]
+    assert [w["in_use"] for w in v["wans"]] == [True, True]

@@ -36,6 +36,8 @@ The speeds are the traffic actually flowing through the dish (what the dish repo
 4. **Interface names** map the router's interfaces to names, in your failover priority order. The default `wan=Starlink, modem=Cellular, wwan=Wi-Fi repeater` means the Ethernet WAN (where Starlink is plugged in) is primary, then the 5G modem, then the repeater. With two SIMs, name each slot: `modem_0001_s1=AT&T, modem_0001_s2=T-Mobile`. Only one SIM is active at a time, and the card shows the carrier actually in use.
 5. Click **Test connection**.
 
+The order and the link in use follow the router's own Multi-WAN settings when it reports them (since 0.24.1): change the priority in the GL.iNet admin page and the card follows on the next poll. *Interface names* is only the fallback order.
+
 The Internet card then shows which connection is in use, a **Failover** badge when the backup is active, the carrier, network type and signal bars, and Starlink's latency and speed for the Starlink line. "Using backup internet" also appears under Alerts.
 
 If a value looks wrong, click **Show raw device data** in the module settings and send me the output. SIM, phone and MAC details are hidden from it.
