@@ -76,6 +76,9 @@ async def clean_tables():
     from rvcc.modules import network
 
     network._reset()  # usage counters and demo priority live in memory
+    from rvcc.modules import smart_devices
+
+    smart_devices._watched_ids.update(ids=[], at=0.0)  # the fast-watch list is cached in memory
     yield
 
 
