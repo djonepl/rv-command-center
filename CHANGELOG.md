@@ -4,6 +4,11 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.27.1] - 2026-12-18
+
+### Fixed
+- **The red WATER LEAK DETECTED banner showed while every leak sensor read Dry.** It counted leak sensors instead of wet ones. It now shows only while a sensor reads wet (or went offline after reading wet).
+
 ## [0.27.0] - 2026-12-18
 
 ### Added

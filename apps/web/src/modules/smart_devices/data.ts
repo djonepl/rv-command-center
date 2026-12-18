@@ -54,6 +54,9 @@ export function useInvalidateSmart() {
   return () => qc.invalidateQueries({ queryKey: ["smart"] });
 }
 
+/** Leak sensors with an active leak right now (wet, or offline after reading wet). Dry, offline and unknown are not leaks. */
+export const wetLeaks = (now: SmartNow) => now.devices.filter((d) => d.enabled && d.leak?.active);
+
 // ---- formatting ----
 export const fmt1 = (v: number | null | undefined) => (v === null || v === undefined || !Number.isFinite(v) ? "—" : v.toFixed(1));
 

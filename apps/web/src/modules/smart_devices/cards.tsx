@@ -8,7 +8,7 @@ import type { CardProps } from "../control_center/cards";
 import { useAlerts } from "../control_center/data";
 import { BatteryText, DeviceDetail } from "./DeviceViews";
 import { SmartIcon } from "./SmartIcon";
-import { duration, fmt1, humText, isStale, tempText, useSmart } from "./data";
+import { duration, fmt1, humText, isStale, tempText, useSmart, wetLeaks } from "./data";
 import type { SmartDevice, SmartNow } from "./types";
 
 function Head({ title, to, badge }: { title: string; to: string; badge?: React.ReactNode }) {
@@ -117,12 +117,14 @@ const leakAlertKey = (key: string) => `smart:leak:${key}`;
 export function LeakBanner({ kiosk = false }: { kiosk?: boolean }) {
   const on = !!useModules().data?.find((m) => m.id === "smart_devices")?.enabled;
   const q = useSmart(on);
-  const alerts = useAlerts(on && (q.data?.leaks.count ?? 0) > 0).data ?? [];
+  const wetNow = q.data ? wetLeaks(q.data) : [];
+  const alerts = useAlerts(on && wetNow.length > 0).data ?? [];
   const me = useMe().data;
   const qc = useQueryClient();
   const data: SmartNow | undefined = q.data;
-  if (!on || !data || data.leaks.count === 0) return null;
-  const wet = data.devices.filter((d) => d.leak?.active);
+  // leaks.count is how many leak sensors there are; only an active (wet or wet-then-offline) leak shows the banner.
+  if (!on || !data || wetNow.length === 0) return null;
+  const wet = wetNow;
   return (
     <div className={`sd-banner ${kiosk ? "sd-banner-kiosk" : ""}`} role="alert">
       <SmartIcon name="leak" size={kiosk ? 40 : 30} />
