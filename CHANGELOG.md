@@ -19,6 +19,14 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - Migration 0020 adds `smart_devices`, `smart_events`, `smart_samples`, seeds the five IKEA sensors and adds the desk lamp to the lighting registry (existing lights and placements are untouched).
 - New sensors are not on the floor plan until placed with *Place icons*.
 - Tested against a simulated Home Assistant only.
+## [0.26.1] - 2026-12-18
+
+### Fixed
+- **An empty propane tank no longer alerts over and over.** With no liquid left, a Mopeka sensor's reading jumps around (0 %, then about 20 %, then 0 % again), which cleared the critical alert and raised it again, and announced it again. Now, once a tank has gone critical, RVCC keeps that one critical alert (acknowledged stays acknowledged, nothing is spoken again) until the tank reads **80 %** or more after a refill. Then it clears and the next drain alerts from the start (low, then critical). The alert's detail shows the latest reading.
+- New setting under Modules › Propane: *After a critical alert, alert again only once refilled to (%)*, default 80. A freshly filled 30 lb cylinder holds about 80 % liquid, so set it a little below what your full tanks actually read.
+
+### Upgrade notes
+- No migration. If a tank's critical alert is open when you update, it is held from then on.
 
 ## [0.26.0] - 2026-12-18
 

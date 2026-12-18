@@ -21,6 +21,7 @@ const ENTITY_FIELDS: { key: keyof Tank; label: string; hint: string }[] = [
 const NUMBERS: { key: string; label: string; step?: string }[] = [
   { key: "low_pct", label: "Low propane (%)" },
   { key: "critical_pct", label: "Critical propane (%)" },
+  { key: "rearm_pct", label: "After a critical alert, alert again only once refilled to (%)" },
   { key: "battery_low_pct", label: "Low sensor battery (%)" },
   { key: "battery_critical_pct", label: "Critical sensor battery (%)" },
   { key: "quality_poor_pct", label: "Poor reading quality below (%)" },
