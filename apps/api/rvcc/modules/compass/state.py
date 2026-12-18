@@ -110,13 +110,15 @@ def device_view(d: Any, c: Cached, *, last_brightness: int | None = None) -> dic
     }
     if kind.domain in ("light", "switch", "binary_sensor"):
         view["is_on"] = on_off(c)
-    if d.kind == "dimmable_light":
+    if d.kind in ("dimmable_light", "color_light"):
         b = brightness_pct(c) if view["is_on"] else None
         view["brightness_pct"] = b
         view["last_brightness_pct"] = b if b is not None else last_brightness
         view["effect"] = c.attributes.get("effect") if view["is_on"] else None
         effects = c.attributes.get("effect_list")
         view["effect_list"] = [str(e) for e in effects] if isinstance(effects, list) else []
+    if d.kind == "color_light":
+        view["color"] = color_view(c, view["is_on"])
     if kind.domain == "sensor":
         view["value"] = to_number(c.state) if c.available else None
     if d.kind == "holding_tank":
@@ -132,6 +134,41 @@ def device_view(d: Any, c: Cached, *, last_brightness: int | None = None) -> dic
             "estimated_gal": round(d.capacity_gal * pct / 100, 1) if d.capacity_gal and pct is not None else None,
         })
     return view
+
+
+COLOR_MODES = ("hs", "xy", "rgb", "rgbw", "rgbww")
+TRANSITION_FEATURE = 32  # LightEntityFeature.TRANSITION
+
+
+def _pair(v: Any) -> list[float] | None:
+    if isinstance(v, (list, tuple)) and len(v) >= 2 and all(isinstance(x, (int, float)) for x in v[:2]):
+        return [round(float(v[0]), 2), round(float(v[1]), 2)]
+    return None
+
+
+def color_view(c: Cached, is_on: bool | None) -> dict:
+    """What a color light can do and shows now, from Home Assistant's attributes only (never assumed).
+
+    Capabilities (supported modes, kelvin range, transitions) are reported while the light is off too;
+    the current color only while it is on."""
+    a = c.attributes
+    modes = [str(m) for m in a.get("supported_color_modes") or []]
+    lo, hi = a.get("min_color_temp_kelvin"), a.get("max_color_temp_kelvin")
+    feats = a.get("supported_features")
+    on = bool(is_on)
+    rgb = a.get("rgb_color") if on else None
+    return {
+        "supported_modes": modes,
+        "supports_color": any(m in COLOR_MODES for m in modes),
+        "supports_color_temp": "color_temp" in modes,
+        "min_kelvin": int(lo) if isinstance(lo, (int, float)) else None,
+        "max_kelvin": int(hi) if isinstance(hi, (int, float)) else None,
+        "supports_transition": isinstance(feats, int) and bool(feats & TRANSITION_FEATURE),
+        "mode": a.get("color_mode") if on else None,
+        "hs_color": _pair(a.get("hs_color")) if on else None,
+        "rgb_color": [int(x) for x in rgb[:3]] if isinstance(rgb, (list, tuple)) and len(rgb) >= 3 else None,
+        "color_temp_kelvin": int(a["color_temp_kelvin"]) if on and isinstance(a.get("color_temp_kelvin"), (int, float)) else None,
+    }
 
 
 HEALTH_LABEL = {
@@ -207,6 +244,19 @@ def device_info(firmware: Cached | None, firmware_entity: str | None, power_on: 
             "update_available": (f.state or "").lower() == "on" if f.available else None,
             "title": a.get("title") if f.available else None,
         }
+    if power_on_entity and power_on_entity.startswith("number."):
+        # A color light's power-on color temperature (Matter StartUpColorTemperature, in kelvin). Home Assistant's
+        # Matter integration uses 0 for "previous": the light comes back at the color temperature it last had.
+        p = power_on or MISSING
+        a = p.attributes
+        val = to_number(p.state) if p.available else None
+        out["power_on"] = {
+            "entity_id": power_on_entity, "found": p.found, "available": p.available, "kind": "color_temperature",
+            "value": int(val) if val is not None and val.is_integer() else val,
+            "min": a.get("min"), "max": a.get("max"), "step": a.get("step"), "unit": a.get("unit_of_measurement") or "K",
+            "zero_means": "previous", "options": [], "option": None,
+        }
+        return out
     if power_on_entity:
         p = power_on or MISSING
         opts = p.attributes.get("options")

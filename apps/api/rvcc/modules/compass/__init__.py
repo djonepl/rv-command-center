@@ -45,8 +45,8 @@ from . import history as hist
 from . import state as st
 from . import events as ev
 from .models import CompassEvent, CompassFloorplan
-from .kinds import (DEFAULT_GATEWAY, GATEWAY, KINDS, LIGHT_SOURCES, ROLES, SUBMODULES, SUBMODULES_OFF_BY_DEFAULT,
-                    TANK_TYPES, default_devices, entity_domain)
+from .kinds import (DEFAULT_GATEWAY, DEFAULT_LIGHT_PRESETS, GATEWAY, KINDS, LIGHT_SOURCES, ROLES, SUBMODULES,
+                    SUBMODULES_OFF_BY_DEFAULT, TANK_TYPES, default_devices, entity_domain)
 
 log = logging.getLogger("rvcc.compass")
 
@@ -102,7 +102,9 @@ class DeviceConfig(BaseModel):
     include_in_all: bool = Field(True, title="Include in All lights commands")
     # Read-only device details shown in settings (never changed by RV Central).
     firmware_entity: str | None = Field(None, max_length=255, title="Firmware entity (update.…)")
-    power_on_entity: str | None = Field(None, max_length=255, title="Power-on behaviour entity (select.…)")
+    power_on_entity: str | None = Field(None, max_length=255, title="Power-on entity (select.… or number.…)",
+                                        description="A relay's power-on behaviour (select, read-only) or a color "
+                                                    "light's power-on color temperature (number, admin setting).")
 
     @field_validator("entity_id")
     @classmethod
@@ -116,9 +118,9 @@ class DeviceConfig(BaseModel):
     @classmethod
     def _extra_entity(cls, v: str | None, info) -> str | None:
         v = (v or "").strip() or None
-        need = "update" if info.field_name == "firmware_entity" else "select"
-        if v is not None and (not v.startswith(need + ".") or " " in v):
-            raise ValueError(f"{v!r} is not a {need}.… entity.")
+        need = ("update",) if info.field_name == "firmware_entity" else ("select", "number")
+        if v is not None and (not v.startswith(tuple(n + "." for n in need)) or " " in v):
+            raise ValueError(f"{v!r} is not a {' or '.join(n + '.…' for n in need)} entity.")
         return v
 
     @model_validator(mode="after")
@@ -157,6 +159,32 @@ class SceneAction(BaseModel):
                                        description="Dimmable lights only. Empty = previous brightness.")
 
 
+class LightPreset(BaseModel):
+    """A saved light setting: a white temperature (kelvin) or a color (hue 0-360, saturation 0-100)."""
+
+    key: str = Field(min_length=1, max_length=32, pattern=r"^[a-z0-9_-]+$")
+    name: str = Field(min_length=1, max_length=30)
+    kelvin: int | None = Field(None, ge=1000, le=10000)
+    hs: tuple[float, float] | None = None
+    brightness_pct: int | None = Field(None, ge=1, le=100)
+    favorite: bool = False
+
+    @model_validator(mode="after")
+    def _one(self):
+        if (self.kelvin is None) == (self.hs is None):
+            raise ValueError(f"Preset {self.name}: give either a white temperature or a color.")
+        if self.hs is not None:
+            h, sat = self.hs
+            if not (0 <= h <= 360 and 0 <= sat <= 100):
+                raise ValueError(f"Preset {self.name}: hue 0-360 and saturation 0-100.")
+            self.hs = (round(h, 1), round(sat, 1))
+        return self
+
+
+def default_presets() -> list[LightPreset]:
+    return [LightPreset(**p) for p in DEFAULT_LIGHT_PRESETS]
+
+
 class Scene(BaseModel):
     key: str = Field(min_length=1, max_length=32, pattern=r"^[a-z0-9_-]+$", title="Short id")
     name: str = Field(min_length=1, max_length=40, title="Name")
@@ -176,6 +204,8 @@ class CompassSettings(BaseModel):
     gateway: dict[str, str | None] = Field(default_factory=lambda: dict(DEFAULT_GATEWAY),
                                            title="Gateway health entities")
     scenes: list[Scene] = Field(default_factory=list, max_length=30, title="Lighting scenes")
+    light_presets: list[LightPreset] = Field(default_factory=default_presets, max_length=60,
+                                             title="Color light presets and favorites")
     require_healthy_gateway: bool = Field(True, title="Only allow commands while the gateway is healthy")
     command_timeout_seconds: int = Field(15, ge=3, le=120, title="Command: wait for Home Assistant (seconds)")
     detect_events: bool = Field(True, title="Infer tank dumps and fresh-water refills from the level history")
@@ -204,6 +234,9 @@ class CompassSettings(BaseModel):
             if d.entity_id in seen_lights:
                 raise ValueError(f"{d.entity_id} is already the light {seen_lights[d.entity_id]}.")
             seen_lights[d.entity_id] = d.name
+        pkeys = [p.key for p in self.light_presets]
+        if len(pkeys) != len(set(pkeys)):
+            raise ValueError("Each light preset needs its own short id.")
         devices = {d.key: d for d in self.devices}
         scene_keys = [sc.key for sc in self.scenes]
         if len(scene_keys) != len(set(scene_keys)):
@@ -312,7 +345,21 @@ def _matches(view: dict, p: dict) -> bool:
     if view.get("is_on") is not True:
         return False
     target = p.get("brightness_pct")
-    return target is None or (view.get("brightness_pct") is not None and abs(view["brightness_pct"] - target) <= 1)
+    if target is not None and (view.get("brightness_pct") is None or abs(view["brightness_pct"] - target) > 1):
+        return False
+    color = view.get("color") or {}
+    if p.get("hs_color") is not None:
+        hs = color.get("hs_color")
+        if not hs or color.get("mode") not in ("hs", "xy", "rgb", "rgbw", "rgbww"):
+            return False
+        dh = abs(hs[0] - p["hs_color"][0]) % 360
+        if min(dh, 360 - dh) > 4 or abs(hs[1] - p["hs_color"][1]) > 4:
+            return False
+    if p.get("color_temp_kelvin") is not None:
+        k = color.get("color_temp_kelvin")
+        if k is None or color.get("mode") != "color_temp" or abs(k - p["color_temp_kelvin"]) > 60:
+            return False
+    return True
 
 
 def _reconcile(view: dict, timeout: int, now: datetime) -> dict | None:
@@ -329,7 +376,7 @@ def _reconcile(view: dict, timeout: int, now: datetime) -> dict | None:
     if p["status"] != "sent" and age > timeout + 30:
         _pending.pop(view["key"], None)
         return None
-    return {k: p.get(k) for k in ("action", "brightness_pct", "sent_at", "status", "error")}
+    return {k: p.get(k) for k in ("action", "brightness_pct", "sent_at", "status", "error", "hs_color", "color_temp_kelvin")}
 
 
 def blocked_reason(s: CompassSettings, d: DeviceConfig, view: dict, role: str, health: dict) -> tuple[str, str] | None:
@@ -403,6 +450,7 @@ async def snapshot(session: AsyncSession, registry, role: str, *, include_hidden
         "scenes": [sc.model_dump() for sc in sorted(s.scenes, key=lambda x: (x.order, x.name))]
         if s.submodule_on("lighting") else [],
         "require_healthy_gateway": s.require_healthy_gateway,
+        "light_presets": [p.model_dump(mode="json") for p in s.light_presets],
     }
 
 
@@ -412,9 +460,28 @@ class Command(BaseModel):
     brightness_pct: int | None = Field(None, ge=1, le=100)
     # Advanced: one of the light's own effects (Blink/Swell...). Never applied automatically.
     effect: str | None = Field(None, min_length=1, max_length=40)
+    # Color lights: one color mode per command, never both.
+    hs_color: tuple[float, float] | None = None
+    color_temp_kelvin: int | None = Field(None, ge=1000, le=10000)
+    transition: float | None = Field(None, ge=0, le=30)
+
+    @model_validator(mode="after")
+    def _modes(self):
+        if self.hs_color is not None and self.color_temp_kelvin is not None:
+            raise ValueError("Send either a color or a white temperature, not both.")
+        if (self.hs_color is not None or self.color_temp_kelvin is not None or self.effect) and self.action != "on":
+            raise ValueError("Colors and effects only go with turning on.")
+        if self.effect and (self.hs_color is not None or self.color_temp_kelvin is not None):
+            raise ValueError("An effect cannot be combined with a color.")
+        if self.hs_color is not None:
+            h, sat = self.hs_color
+            if not (0 <= h <= 360 and 0 <= sat <= 100):
+                raise ValueError("hs_color is [hue 0-360, saturation 0-100].")
+            self.hs_color = (round(h, 2), round(sat, 2))
+        return self
 
 
-def _service_for(d: DeviceConfig, cmd: Command, effects: list[str] | None = None) -> tuple[str, str, dict]:
+def _service_for(d: DeviceConfig, cmd: Command, effects: list[str] | None = None, view: dict | None = None) -> tuple[str, str, dict]:
     kind = KINDS[d.kind]
     if cmd.action not in kind.controls:
         raise HTTPException(409, detail={"code": "not_supported", "message": f"{kind.label} cannot be turned {cmd.action}."})
@@ -424,8 +491,24 @@ def _service_for(d: DeviceConfig, cmd: Command, effects: list[str] | None = None
         if cmd.action != "on" or "brightness" not in kind.controls or domain != "light":
             raise HTTPException(409, detail={"code": "not_supported", "message": f"{d.name} is not dimmable."})
         data["brightness_pct"] = cmd.brightness_pct
+    caps = (view or {}).get("color") or {}
+    if cmd.hs_color is not None:
+        if d.kind != "color_light" or not caps.get("supports_color"):
+            raise HTTPException(409, detail={"code": "not_supported", "message": f"{d.name} has no color."})
+        data["hs_color"] = list(cmd.hs_color)
+    if cmd.color_temp_kelvin is not None:
+        if d.kind != "color_light" or not caps.get("supports_color_temp"):
+            raise HTTPException(409, detail={"code": "not_supported", "message": f"{d.name} has no white temperature."})
+        lo, hi = caps.get("min_kelvin"), caps.get("max_kelvin")
+        if (lo and cmd.color_temp_kelvin < lo) or (hi and cmd.color_temp_kelvin > hi):
+            raise HTTPException(409, detail={"code": "out_of_range",
+                                             "message": f"{d.name} takes {lo}–{hi} K, not {cmd.color_temp_kelvin} K."})
+        data["color_temp_kelvin"] = cmd.color_temp_kelvin
+    if cmd.transition is not None:
+        if cmd.action == "on" and d.kind == "color_light" and caps.get("supports_transition"):
+            data["transition"] = cmd.transition  # only where the light says it can fade
     if cmd.effect is not None:
-        if cmd.action != "on" or d.kind != "dimmable_light":
+        if cmd.action != "on" or d.kind not in ("dimmable_light", "color_light"):
             raise HTTPException(409, detail={"code": "not_supported", "message": f"{d.name} has no effects."})
         if cmd.effect not in (effects or []):
             raise HTTPException(409, detail={"code": "not_supported",
@@ -456,13 +539,13 @@ async def send_command(db: AsyncSession, reg, user: User, key: str, cmd: Command
     reason = blocked_reason(s, d, view, user.role, health)
     if reason is not None:
         raise HTTPException(409, detail={"code": reason[0], "message": reason[1]})
-    domain, service, data = _service_for(d, cmd, view.get("effect_list"))
+    domain, service, data = _service_for(d, cmd, view.get("effect_list"), view)
     now_m = time.monotonic()
     if now_m - _last_command.get(key, 0.0) < 0.3:
         raise HTTPException(429, detail={"code": "too_fast", "message": "Commands are coming too fast. Send the final value."})
     _last_command[key] = now_m
     _pending[key] = {"action": cmd.action, "brightness_pct": cmd.brightness_pct, "sent_at": ha_cache.now(),
-                     "status": "sent", "error": None}
+                     "status": "sent", "error": None, "hs_color": cmd.hs_color, "color_temp_kelvin": cmd.color_temp_kelvin}
     audit.record(db, "compass.command", actor_id=user.id, target=d.entity_id,
                  detail={"device": key, "service": f"{domain}.{service}",
                          **{k: v for k, v in data.items() if k != "entity_id"}})
@@ -559,7 +642,7 @@ async def activate_scene(db: AsyncSession, reg, user: User, key: str) -> dict:
         if not v["can_control"]:
             skipped.append(_skip(v))
             continue
-        pct = a.brightness_pct if a.on and d.kind == "dimmable_light" else None
+        pct = a.brightness_pct if a.on and "brightness" in KINDS[d.kind].controls else None
         if not a.on and v.get("is_on") is False:
             continue  # already off
         if a.on and v.get("is_on") is True and (pct is None or v.get("brightness_pct") == pct):
@@ -982,6 +1065,7 @@ class LightIn(BaseModel):
     name: str = Field(min_length=1, max_length=60)
     room: str = Field("", max_length=40)
     dimmable: bool = False
+    color: bool = Field(False, description="Color and/or white-tunable light (light.… only).")
     icon: str = Field("bulb", max_length=32)
     manufacturer: str = Field("", max_length=40)
     model: str = Field("", max_length=40)
@@ -1006,6 +1090,7 @@ class LightPatch(BaseModel):
     name: str | None = Field(None, min_length=1, max_length=60)
     room: str | None = Field(None, max_length=40)
     dimmable: bool | None = None
+    color: bool | None = None
     icon: str | None = Field(None, max_length=32)
     manufacturer: str | None = Field(None, max_length=40)
     model: str | None = Field(None, max_length=40)
@@ -1035,16 +1120,16 @@ def _bad(code: str, message: str, status: int = 422) -> HTTPException:
     return HTTPException(status, detail={"code": code, "message": message})
 
 
-def _light_kind(entity_id: str, dimmable: bool, confirmed: bool, was_switch_light: bool = False) -> str:
+def _light_kind(entity_id: str, dimmable: bool, confirmed: bool, was_switch_light: bool = False, color: bool = False) -> str:
     domain = entity_domain(entity_id)
     if domain not in ("light", "switch"):
         raise _bad("bad_domain", "A light must be a light.… or switch.… entity in Home Assistant.")
     if domain == "switch" and not (confirmed or was_switch_light):
         raise _bad("confirm_required", f"{entity_id} is a switch. Switches also run pumps, heaters and equipment: "
                                        "confirm that this one controls a light.")
-    if dimmable and domain != "light":
-        raise _bad("not_dimmable", "Only light.… entities can be dimmed. A switch is on/off.")
-    return "dimmable_light" if dimmable else "switched_light"
+    if (dimmable or color) and domain != "light":
+        raise _bad("not_dimmable", "Only light.… entities can be dimmed or colored. A switch is on/off.")
+    return "color_light" if color else "dimmable_light" if dimmable else "switched_light"
 
 
 def _new_key(s: CompassSettings, name: str) -> str:
@@ -1092,7 +1177,8 @@ async def lighting_registry(request: Request, _: User = Depends(require_role(Rol
     reg = request.app.state.registry
     snap = await snapshot(db, reg, "admin", include_hidden=True)
     s = settings_from(reg)
-    lights = [v | {"dimmable": v["kind"] == "dimmable_light", "domain": entity_domain(v["entity_id"]),
+    lights = [v | {"dimmable": v["kind"] in ("dimmable_light", "color_light"), "color": v["kind"] == "color_light",
+                   "domain": entity_domain(v["entity_id"]),
                    "also_used_by": _other_uses(s, reg, v["entity_id"], v["key"])}
               for v in snap["devices"] if v["submodule"] == "lighting"]
     return {"lights": lights, "sources": LIGHT_SOURCES, "lighting_enabled": s.submodule_on("lighting"),
@@ -1109,7 +1195,7 @@ async def lighting_discover(request: Request, _: User = Depends(require_role(Rol
     rows = (await db.execute(select(HAEntity).where(HAEntity.domain.in_(["light", "switch"]), HAEntity.present.is_(True))
                              .order_by(HAEntity.entity_id))).scalars().all()
     known = {r.entity_id for r in (await db.execute(select(HAEntity.entity_id).where(
-        HAEntity.domain.in_(["update", "select"]), HAEntity.present.is_(True)))).all()}
+        HAEntity.domain.in_(["update", "select", "number"]), HAEntity.present.is_(True)))).all()}
     out = []
     for r in rows:
         obj = r.entity_id.split(".", 1)[1]
@@ -1117,11 +1203,15 @@ async def lighting_discover(request: Request, _: User = Depends(require_role(Rol
         lightish = r.domain == "light" or any(w in text_ for w in _LIGHTISH)
         firmware = f"update.{obj}_firmware"
         power_on = f"select.{obj}_power_on_behavior"
+        if power_on not in known and f"number.{obj}_power_on_color_temperature" in known:
+            power_on = f"number.{obj}_power_on_color_temperature"
         attrs = r.attributes or {}
         out.append({
             "entity_id": r.entity_id, "name": r.friendly_name, "domain": r.domain, "state": r.state,
             "device_class": r.device_class, "available": (r.state or "").lower() not in ha_cache.UNAVAILABLE,
             "dimmable_possible": r.domain == "light" and any(m != "onoff" for m in attrs.get("supported_color_modes") or []),
+            "color_possible": r.domain == "light" and any(m in ("hs", "xy", "rgb", "rgbw", "rgbww", "color_temp")
+                                                          for m in attrs.get("supported_color_modes") or []),
             "suggestion": "light" if r.domain == "light" else "possible_light" if lightish else "switch",
             "needs_confirmation": r.domain == "switch",
             "used_by": _other_uses(s, reg, r.entity_id),
@@ -1139,7 +1229,7 @@ async def lighting_add(body: LightIn, request: Request, user: User = Depends(req
     reg = request.app.state.registry
     s = settings_from(reg)
     eid = body.entity_id.strip()
-    kind = _light_kind(eid, body.dimmable, body.confirm_switch_is_light)
+    kind = _light_kind(eid, body.dimmable, body.confirm_switch_is_light, color=body.color)
     used = _other_uses(s, reg, eid)
     if used and used.startswith("Compass"):
         raise _bad("duplicate", f"{eid} is already set up ({used}).", 409)
@@ -1168,11 +1258,13 @@ async def lighting_edit(key: str, body: LightPatch, request: Request, user: User
         raise _bad("not_found", f"No light {key!r}.", 404)
     changes = body.model_dump(exclude_unset=True)
     eid = (changes.pop("entity_id", None) or d.entity_id).strip()
-    dimmable = changes.pop("dimmable", d.kind == "dimmable_light")
+    color = changes.pop("color", None)
+    color = (d.kind == "color_light") if color is None else color
+    dimmable = changes.pop("dimmable", d.kind in ("dimmable_light", "color_light"))
     confirmed = changes.pop("confirm_switch_is_light", False)
     clear_fp = changes.pop("clear_floorplan", False)
     was_switch_light = eid == d.entity_id and entity_domain(d.entity_id) == "switch"
-    kind = _light_kind(eid, dimmable, confirmed, was_switch_light)
+    kind = _light_kind(eid, dimmable, confirmed, was_switch_light, color=color)
     if eid != d.entity_id:
         used = _other_uses(s, reg, eid, key)
         if used and used.startswith("Compass"):
@@ -1187,7 +1279,7 @@ async def lighting_edit(key: str, body: LightPatch, request: Request, user: User
     except ValueError as exc:
         raise _bad("invalid", _vmsg(exc)) from exc
     scenes = s.scenes
-    if kind != "dimmable_light":  # an on/off light keeps its scene entries, without brightness
+    if kind == "switched_light":  # an on/off light keeps its scene entries, without brightness
         scenes = [sc.model_copy(update={"actions": [a.model_copy(update={"brightness_pct": None}) if a.device == key else a
                                                     for a in sc.actions]}) for sc in s.scenes]
     await _save_devices(db, reg, user, [new if x.key == key else x for x in s.devices], scenes, "changed", key)
@@ -1207,6 +1299,81 @@ async def lighting_remove(key: str, request: Request, user: User = Depends(requi
     await _save_devices(db, reg, user, [x for x in s.devices if x.key != key], scenes, "removed", key)
     _pending.pop(key, None)
     return {"removed": key}
+
+
+# ---- color lights: presets, favorites, power-on color temperature ------------------------------------------------
+class PresetIn(BaseModel):
+    name: str = Field(min_length=1, max_length=30)
+    kelvin: int | None = Field(None, ge=1000, le=10000)
+    hs: tuple[float, float] | None = None
+    brightness_pct: int | None = Field(None, ge=1, le=100)
+    favorite: bool = True
+
+
+@router.post("/lighting/presets", status_code=201)
+async def add_preset(body: PresetIn, request: Request, user: User = Depends(require_role(Role.member)),
+                     db: AsyncSession = Depends(get_db)) -> dict:
+    """Save a color or white temperature as a preset (favorites show first on color lights)."""
+    reg = request.app.state.registry
+    s = settings_from(reg)
+    base = "".join(ch if ch.isalnum() else "_" for ch in body.name.lower()).strip("_")[:24] or "preset"
+    key, n, keys = base, 2, {p.key for p in s.light_presets}
+    while key in keys:
+        key, n = f"{base}_{n}", n + 1
+    try:
+        preset = LightPreset(key=key, **body.model_dump())
+    except ValueError as exc:
+        raise _bad("invalid", _vmsg(exc)) from exc
+    presets = [*s.light_presets, preset]
+    audit.record(db, "compass.preset_added", actor_id=user.id, target=key)
+    await reg.update_settings(db, MODULE, {"light_presets": [p.model_dump(mode="json") for p in presets]}, user.id)
+    await _broadcast(ha_cache.now())
+    return preset.model_dump(mode="json")
+
+
+@router.delete("/lighting/presets/{key}")
+async def remove_preset(key: str, request: Request, user: User = Depends(require_role(Role.member)),
+                        db: AsyncSession = Depends(get_db)) -> dict:
+    reg = request.app.state.registry
+    s = settings_from(reg)
+    if not any(p.key == key for p in s.light_presets):
+        raise _bad("not_found", f"No preset {key!r}.", 404)
+    presets = [p for p in s.light_presets if p.key != key]
+    audit.record(db, "compass.preset_removed", actor_id=user.id, target=key)
+    await reg.update_settings(db, MODULE, {"light_presets": [p.model_dump(mode="json") for p in presets]}, user.id)
+    await _broadcast(ha_cache.now())
+    return {"removed": key}
+
+
+class PowerOnIn(BaseModel):
+    value: int = Field(ge=0, le=10000, description="Kelvin. 0 = previous (the color temperature it last had).")
+
+
+@router.post("/devices/{key}/power-on")
+async def set_power_on(key: str, body: PowerOnIn, request: Request, user: User = Depends(require_role(Role.admin)),
+                       db: AsyncSession = Depends(get_db)) -> dict:
+    """A color light's power-on color temperature (number.set_value on its power-on entity). Separate from the
+    light's current color temperature. Admin only (advanced device settings)."""
+    reg = request.app.state.registry
+    s = settings_from(reg)
+    d = s.device(key)
+    if d is None or d.kind != "color_light" or not (d.power_on_entity or "").startswith("number."):
+        raise _bad("not_supported", "This light has no power-on color temperature setting.", 409)
+    row = await db.get(HAEntity, d.power_on_entity)
+    if row is None or not row.present or (row.state or "").lower() in ha_cache.UNAVAILABLE:
+        raise _bad("unavailable", f"{d.power_on_entity} is unavailable in Home Assistant.", 409)
+    a = row.attributes or {}
+    lo, hi = a.get("min"), a.get("max")
+    if (isinstance(lo, (int, float)) and body.value < lo) or (isinstance(hi, (int, float)) and body.value > hi):
+        raise _bad("out_of_range", f"Home Assistant accepts {lo}–{hi} K for this setting.", 409)
+    audit.record(db, "compass.power_on_set", actor_id=user.id, target=d.power_on_entity, detail={"value": body.value})
+    await db.commit()
+    try:
+        await ha.call_service(db, reg, "number", "set_value", {"entity_id": d.power_on_entity, "value": body.value})
+    except (ha.NotAllowed, ha.NotSetUp, AdapterError) as exc:
+        raise _http_error(exc) from exc
+    await _broadcast(ha_cache.now())
+    return (await _view_for(db, reg, user, key))[0] or {}
 
 
 # ---- read-only status for the travel checklist -------------------------------------------------------

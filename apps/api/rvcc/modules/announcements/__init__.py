@@ -27,6 +27,7 @@ import logging
 import time as _time
 import uuid
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo
@@ -34,6 +35,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from rvcc.adapters import AdapterError
@@ -234,6 +236,43 @@ async def _changed() -> None:
         log.debug("broadcast failed", exc_info=True)
 
 
+# ---- overrides: modules and alert rules that speak their own alerts ---------------------------------------
+@dataclass
+class Override:
+    """How one alert is announced, decided by the module or rule that owns it.
+
+    skip: never through the destination filters (the owner announces it itself, or it is set to silent).
+    custom: on the given destinations (None = every enabled one) whatever their severity/module filters,
+            with this text. Quiet hours, cool-down and the once-per-severity rule still apply.
+    text: the destinations' own filters decide; only the wording is replaced.
+    """
+
+    mode: str
+    text: str | None = None
+    destinations: list[str] | None = None
+
+
+OverrideFn = Callable[[AsyncSession, Alert], Awaitable[Override | None]]
+_overrides: list[OverrideFn] = []
+
+
+def register_override(fn: OverrideFn) -> None:
+    if fn not in _overrides:
+        _overrides.append(fn)
+
+
+async def override_for(session: AsyncSession, alert: Alert) -> Override | None:
+    for fn in list(_overrides):
+        try:
+            ov = await fn(session, alert)
+        except Exception:  # noqa: BLE001  (a broken hook must not silence alerts)
+            log.exception("announcement override failed for %s", alert.key)
+            continue
+        if ov is not None:
+            return ov
+    return None
+
+
 # ---- queueing ---------------------------------------------------------------------------------------------
 def _values(a: Alert | None, dest: Destination, message: str = "") -> dict:
     return {"title": a.title if a else "", "detail": a.detail if a else "", "severity": a.severity if a else "",
@@ -305,14 +344,23 @@ async def handle_raised(session: AsyncSession, evt: Event, now: datetime | None 
     else:
         tz = await local_tz(session)
         local = now.astimezone(tz)
-        for dest in s.destinations:
-            if not dest.enabled or not logic.wants(dest.severities, dest.modules, alert.severity, alert.module):
+        ov = await override_for(session, alert)
+        for dest in s.destinations if not (ov and ov.mode == "skip") else []:
+            if not dest.enabled:
+                continue
+            if ov and ov.mode == "custom":
+                if ov.destinations is not None and dest.key not in ov.destinations:
+                    continue
+            elif not logic.wants(dest.severities, dest.modules, alert.severity, alert.module):
                 continue
             st = await session.get(AlertState, (alert.id, dest.key))
             if st is not None and SEVERITY_RANK[st.severity] >= SEVERITY_RANK.get(alert.severity, 0):
                 continue  # already announced at this level (duplicate event or a re-report)
             escalated = st is not None
-            text = logic.render(dest.message_template or s.template_for("alert", alert.severity), _values(alert, dest))
+            if ov and ov.text:
+                text = logic.clean_text(ov.text)
+            else:
+                text = logic.render(dest.message_template or s.template_for("alert", alert.severity), _values(alert, dest))
             d = _new("alert", dest, alert.severity, text, now, alert=alert)
             if not escalated:
                 last = (await session.execute(
@@ -333,6 +381,48 @@ async def handle_raised(session: AsyncSession, evt: Event, now: datetime | None 
             out.append(await enqueue(session, s, d, now))
     _mark(session, evt, now)
     await session.commit()
+    return out
+
+
+async def queue_text(session: AsyncSession, text: str, destinations: list[str] | None, *, kind: str = "alert",
+                     alert: Alert | None = None, severity: str | None = None, now: datetime | None = None) -> list[Delivery]:
+    """Queue a message chosen by another module or an alert rule's "announce" action.
+
+    destinations None = every enabled destination. With kind "alert" and an alert, the once-per-severity rule
+    applies (an alert already announced at this level on a destination is not queued again there), so an
+    alert rule and the destination filters never both speak the same alert. Quiet hours apply. Commits.
+    """
+    now = now or ha_cache.now()
+    s = await _settings_db(session)
+    sev = severity or (alert.severity if alert else "info")
+    local = now.astimezone(await local_tz(session))
+    out: list[Delivery] = []
+    text = logic.clean_text(text)
+    if not text:
+        return out
+    for dest in s.destinations:
+        if not dest.enabled or (destinations is not None and dest.key not in destinations):
+            continue
+        if alert is not None and kind == "alert":
+            st = await session.get(AlertState, (alert.id, dest.key))
+            if st is not None and SEVERITY_RANK[st.severity] >= SEVERITY_RANK.get(sev, 0):
+                continue
+            if st is None:
+                st = AlertState(alert_id=alert.id, destination_key=dest.key, alert_key=alert.key, first_at=now, repeats=0)
+                session.add(st)
+            st.severity, st.last_at = sev, now
+        d = _new(kind if kind in ("alert", "repeat") else "manual", dest, sev, text, now, alert=alert)
+        if logic.quiet_blocks(local, dest.quiet_hours, dest.quiet_start, dest.quiet_end, dest.quiet_allow, sev,
+                              "repeat" if kind == "repeat" else "alert"):
+            d.status, d.detail, d.finished_at = "skipped", "Quiet hours.", now
+        out.append(await enqueue(session, s, d, now))
+    try:
+        await session.commit()
+    except IntegrityError:  # the same alert was being announced at the same moment by the destination filters
+        await session.rollback()
+        return []
+    if out:
+        await _changed()
     return out
 
 

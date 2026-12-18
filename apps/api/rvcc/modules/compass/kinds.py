@@ -57,6 +57,10 @@ class Kind:
 
 KINDS: dict[str, Kind] = {k.key: k for k in (
     Kind("dimmable_light", "Dimmable light", "lighting", "light", ("on", "off", "brightness"), "bulb", "member"),
+    # Color and/or white-tunable lights (RGB bulbs, KAJPLATS...). Which of color and white temperature a light
+    # really supports, and its kelvin range, come from Home Assistant's attributes, never from here.
+    Kind("color_light", "Color / white-tunable light", "lighting", "light",
+         ("on", "off", "brightness", "color", "color_temp"), "bulb", "member"),
     Kind("switched_light", "On/off light", "lighting", "switch", ("on", "off"), "bulb", "member",
          also_domains=("light",)),
     Kind("holding_tank", "Holding tank", "tanks", "sensor", (), "tank"),
@@ -126,6 +130,18 @@ MASTER_BATHROOM_LIGHT = {
 }
 
 
+# Lukas's starting set of color presets (editable in the app). kelvin = white temperature; hs = hue/saturation.
+DEFAULT_LIGHT_PRESETS = [
+    {"key": "candlelight", "name": "Candlelight", "kelvin": 1801}, {"key": "relax", "name": "Relax", "kelvin": 2200},
+    {"key": "warm_white", "name": "Warm White", "kelvin": 2700}, {"key": "soft_white", "name": "Soft White", "kelvin": 3000},
+    {"key": "neutral_white", "name": "Neutral White", "kelvin": 4000}, {"key": "daylight", "name": "Daylight", "kelvin": 5000},
+    {"key": "cool_white", "name": "Cool White", "kelvin": 6500},
+    {"key": "red", "name": "Red", "hs": [0, 100]}, {"key": "green", "name": "Green", "hs": [120, 100]},
+    {"key": "blue", "name": "Blue", "hs": [240, 100]}, {"key": "purple", "name": "Purple", "hs": [280, 100]},
+    {"key": "amber", "name": "Amber", "hs": [38, 100]},
+]
+
+
 def default_devices() -> list[dict]:
     """The equipment found on the 2027 Influence 3904BH (ha-onecontrol 1.0.62), as plain dicts."""
     d: list[dict] = []
@@ -147,6 +163,9 @@ def default_devices() -> list[dict]:
     add("slide_ceiling_light", "switched_light", "switch.gd_compass_slide_ceiling_light", "Slide Ceiling Light",
         "Living", installed="unverified", enabled=False, dashboard=False)
     add(**MASTER_BATHROOM_LIGHT)
+    from rvcc.modules.smart_devices.seed import DESK_LAMP
+
+    add(**{k: v for k, v in DESK_LAMP.items() if k != "entity_id"}, entity=DESK_LAMP["entity_id"])
     # Which numbered grey/black tank is which bathroom or kitchen is not known yet. No capacities:
     # individual capacities are unverified and must not be guessed.
     add("fresh", "holding_tank", "sensor.gd_compass_fresh_tank_level", "Fresh Water", tank_type="fresh")
