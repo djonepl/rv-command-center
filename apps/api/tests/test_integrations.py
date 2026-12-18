@@ -1,5 +1,7 @@
 """Phase 4 modules: real providers selected in settings, location sources, secrets reaching jobs."""
 
+import asyncio
+
 from rvcc.core.contract import JobContext
 from rvcc.db import db
 from rvcc.modules.control_center import telemetry
@@ -228,3 +230,40 @@ async def test_starlink_history_and_usage(admin, app):
     assert h["usage"]["download"]["day_gb"] > 0
     v = (await admin.get("/api/starlink/current")).json()
     assert v["power_w"] and v["azimuth_deg"] is not None
+
+
+async def test_cellular_gets_measured_latency_and_router_speed(admin, app, monkeypatch):
+    from rvcc.modules import network
+
+    status = {"network": [{"interface": "wan", "up": True, "online": True},
+                          {"interface": "modem_0001_s1", "up": True, "online": True}]}
+    cfg = {"mode": 0, "interfaces": [{"interface": "modem_0001", "metric": 1}, {"interface": "wan", "metric": 2}]}
+
+    async def fake_router(s):
+        return {"status": status, "kmwan": None, "kmwan_config": cfg, "modem": MODEM,
+                "clients": {"clients": [{"online": True, "rx": 2_500_000, "tx": 250_000}]}}
+
+    async def fake_probe(spec, **k):
+        return {"latency_ms": 48, "loss_pct": 0.0}
+
+    monkeypatch.setattr(network, "read_router", fake_router)
+    monkeypatch.setattr(network, "probe", fake_probe)
+    await admin.put("/api/modules/network/settings", json={"provider": "glinet", "glinet_password": "x"})
+    await _run(app, "network")
+    net = (await admin.get("/api/network/current")).json()
+    cell = next(w for w in net["wans"] if w["name"] == "Cellular")
+    assert net["active_wan"] == "Cellular" and cell["carrier"] == "T-Mobile"
+    assert cell["latency_ms"] == 48 and cell["loss_pct"] == 0.0
+    assert cell["down_mbps"] == 20.0 and cell["up_mbps"] == 2.0
+    star = next(w for w in net["wans"] if w["name"] == "Starlink")
+    assert star["latency_ms"] is None  # only the link in use is measured
+
+
+async def test_probe_measures_a_local_listener():
+    from rvcc.modules import network
+
+    server = await asyncio.start_server(lambda r, w: w.close(), "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    async with server:
+        r = await network.measure(f"127.0.0.1:{port}, 127.0.0.1:1", rounds=2, timeout=1)
+    assert r["latency_ms"] is not None and r["loss_pct"] == 50.0

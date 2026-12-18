@@ -90,6 +90,13 @@ def no_internet_lookups(monkeypatch):
             monkeypatch.setattr(mod, name, offline)
     monkeypatch.setattr(location, "_lookup", {"at": -1e9, "failed": False})
 
+    from rvcc.modules import network
+
+    async def no_probe(*a, **k):
+        return None
+
+    monkeypatch.setattr(network, "probe", no_probe)
+
 
 @pytest.fixture
 async def app():

@@ -38,6 +38,8 @@ The speeds are the traffic actually flowing through the dish (what the dish repo
 
 The order and the link in use follow the router's own Multi-WAN settings when it reports them (since 0.24.1): change the priority in the GL.iNet admin page and the card follows on the next poll. *Interface names* is only the fallback order.
 
+Latency and loss for the connection in use come from a check this server runs on every poll (*Latency check* targets, default `1.1.1.1:443, 8.8.8.8:443`); "Down / up now" is the router's current client traffic. Both follow whichever link is in use, cellular included (since 0.25.0).
+
 The Internet card then shows which connection is in use, a **Failover** badge when the backup is active, the carrier, network type and signal bars, and Starlink's latency and speed for the Starlink line. "Using backup internet" also appears under Alerts.
 
 If a value looks wrong, click **Show raw device data** in the module settings and send me the output. SIM, phone and MAC details are hidden from it.

@@ -141,6 +141,8 @@ def summarize(status: dict | None, labels: list[tuple[str, str]], kmwan: Any = N
     configured label order is the fallback.
     """
     ifaces = interfaces_from_status(status)
+    slot = _active_slot(ifaces)
+    cellular = _cellular(modem, slot)
     health = _kmwan_health(kmwan)
     mode, router_order = _kmwan_order(kmwan_config)
     wans = []
@@ -155,7 +157,9 @@ def summarize(status: dict | None, labels: list[tuple[str, str]], kmwan: Any = N
             "name": label, "interface": key, "priority": prio,
             "state": "up" if online else ("no_internet" if up else "down") if matched else "unknown",
             "latency_ms": None, "loss_pct": None, "down_mbps": None, "up_mbps": None,
-            "signal_dbm": _signal(modem) if key.startswith("modem") else None,
+            "signal_dbm": (cellular or {}).get("signal_dbm") if key.startswith("modem") else None,
+            "carrier": _carrier_for(key, modem, slot, cellular),
+            "technology": (cellular or {}).get("technology") if key.startswith("modem") else None,
         })
     if router_order:
         def rank(w: dict) -> tuple[int, int]:
@@ -178,7 +182,7 @@ def summarize(status: dict | None, labels: list[tuple[str, str]], kmwan: Any = N
         "load_balance": load_balance,
         "priority_source": "router" if router_order else "settings",
         "wans": wans,
-        "cellular": _cellular(modem),
+        "cellular": cellular,
     }
 
 
@@ -258,18 +262,88 @@ def _kmwan_active(kmwan: Any) -> str | None:
     return None
 
 
-def _first_sim(modem: Any) -> dict:
+def _active_slot(ifaces: dict[str, dict]) -> int | None:
+    """modem_0001_s2 up and online -> 2 (firmware 4.9+ names one interface per SIM slot)."""
+    best = None
+    for name, n in ifaces.items():
+        if name.startswith("modem") and not name.endswith("6") and "_s" in name and n.get("up"):
+            try:
+                slot = int(name.rsplit("_s", 1)[1])
+            except ValueError:
+                continue
+            if n.get("online") or best is None:
+                best = slot
+    return best
+
+
+def _modems(modem: Any) -> list[dict]:
     if not isinstance(modem, dict):
-        return {}
-    for m in modem.get("modems") or [modem]:
-        for sim in (m or {}).get("simcard") or []:
-            if isinstance(sim, dict) and sim.get("slot") == (m or {}).get("current_sim_slot", sim.get("slot")):
-                return {**sim, **{k: v for k, v in (m or {}).items() if k in ("signal", "network_type")}}
-    return modem.get("signal") if isinstance(modem.get("signal"), dict) else {}
+        return []
+    ms = modem.get("modems")
+    if isinstance(ms, dict):
+        ms = [ms]
+    return [m for m in (ms if isinstance(ms, list) else [modem]) if isinstance(m, dict)]
 
 
-def _signal(modem: Any) -> float | None:
-    sim = _first_sim(modem)
+def _sims(m: dict) -> list[dict]:
+    sims = m.get("simcard") or m.get("simcards") or m.get("sims") or []
+    if isinstance(sims, dict):
+        sims = [{"slot": int(k) if str(k).isdigit() else k, **v} for k, v in sims.items() if isinstance(v, dict)] \
+            if all(isinstance(v, dict) for v in sims.values()) else [sims]
+    return [x for x in sims if isinstance(x, dict)] if isinstance(sims, list) else []
+
+
+def _same_slot(a: Any, b: Any) -> bool:
+    return a is not None and b is not None and str(a).strip() == str(b).strip()
+
+
+def _first_sim(modem: Any, slot: int | None = None) -> dict:
+    """The SIM in use: the slot the router reports (current_sim_slot, or the online modem_..._sN
+    interface), else the only SIM with a carrier name."""
+    for m in _modems(modem):
+        sims = _sims(m)
+        want = m.get("current_sim_slot", m.get("current_sim", slot))
+        if want is None:
+            want = slot
+        pick = next((x for x in sims if _same_slot(x.get("slot", x.get("sim_slot")), want)), None)
+        if pick is None:
+            named = [x for x in sims if x.get("name") or x.get("carrier") or x.get("operator") or x.get("isp")]
+            pick = named[0] if len(named) == 1 else (sims[0] if len(sims) == 1 else None)
+        if pick is not None:
+            return {**{k: v for k, v in m.items() if k in ("signal", "network_type", "technology", "strength")}, **pick}
+    for m in _modems(modem):
+        if isinstance(m.get("signal"), dict):
+            return m["signal"]
+    return {}
+
+
+def _carrier_name(sim: dict) -> str | None:
+    for k in ("name", "carrier", "operator", "isp", "network_name"):
+        v = sim.get(k)
+        if isinstance(v, str) and v.strip():
+            return v.strip()
+    return None
+
+
+def _carrier_for(key: str, modem: Any, slot: int | None, cellular: dict | None) -> str | None:
+    """Carrier for one configured cellular line. A per-slot key (modem_0001_s2) names that SIM."""
+    if not key.startswith("modem"):
+        return None
+    if "_s" in key:
+        try:
+            want = int(key.rsplit("_s", 1)[1])
+        except ValueError:
+            want = None
+        for m in _modems(modem):
+            sim = next((x for x in _sims(m) if _same_slot(x.get("slot", x.get("sim_slot")), want)), None)
+            if sim:
+                return _carrier_name(sim)
+        return None
+    return (cellular or {}).get("carrier")
+
+
+def _signal(modem: Any, slot: int | None = None) -> float | None:
+    sim = _first_sim(modem, slot)
     sig = sim.get("signal") if isinstance(sim.get("signal"), dict) else sim
     for key in ("rsrp", "rssi", "RSRP", "RSSI"):
         v = sig.get(key) if isinstance(sig, dict) else None
@@ -284,15 +358,41 @@ def _signal(modem: Any) -> float | None:
 _TECH = {0: "No service", 1: "2G", 2: "3G", 3: "3G", 4: "4G", 5: "5G", 6: "5G"}
 
 
-def _cellular(modem: Any) -> dict | None:
-    sim = _first_sim(modem)
+def _cellular(modem: Any, slot: int | None = None) -> dict | None:
+    sim = _first_sim(modem, slot)
     if not sim:
         return None
-    tech = sim.get("technology")
+    tech = sim.get("technology", sim.get("network_type"))
+    bars = sim.get("strength")
     return {
-        "carrier": sim.get("name") or sim.get("carrier") or sim.get("operator"),
+        "carrier": _carrier_name(sim),
+        "slot": sim.get("slot", sim.get("sim_slot", slot)),
         "technology": _TECH.get(tech, str(tech)) if isinstance(tech, int) else tech,
-        "bars": sim.get("strength") if isinstance(sim.get("strength"), int) else None,
-        "signal_dbm": _signal(modem),
+        "bars": bars if isinstance(bars, int) else (int(bars) if isinstance(bars, str) and bars.isdigit() else None),
+        "signal_dbm": _signal(modem, slot),
         "traffic_bytes": sim.get("traffic_total"),
     }
+
+
+def _num(v: Any) -> float:
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def throughput(clients: Any) -> tuple[float, float] | None:
+    """clients.get_list -> (down, up) in Mbps right now: the sum of every online client's rate.
+
+    Client "rx"/"tx" are bytes per second (strings on newer firmware). This is what the RV is
+    using at the moment, not what the link could do.
+    """
+    items = (clients or {}).get("clients") if isinstance(clients, dict) else clients
+    if not isinstance(items, list):
+        return None
+    rows = [c for c in items if isinstance(c, dict) and str(c.get("online", True)).lower() not in ("false", "0")]
+    if not any("rx" in c or "tx" in c for c in rows):
+        return None
+    down = sum(_num(c.get("rx")) for c in rows) * 8 / 1e6
+    up = sum(_num(c.get("tx")) for c in rows) * 8 / 1e6
+    return round(down, 1), round(up, 1)

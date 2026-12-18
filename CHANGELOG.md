@@ -4,6 +4,16 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-18
+
+### Added
+- **Stats for every connection on the Internet card**, not only Starlink. Latency and loss come from a quick check this server makes on every poll (TCP connects to 1.1.1.1 and 8.8.8.8, port 443, three rounds), which the router sends out through whichever link is in use, so Cellular gets numbers too. Change or blank the targets in *Latency check* under Modules › Network. Starlink keeps the dish's own numbers when the dish answers.
+- **Down / up now**: current traffic through the router, the sum of every connected device's rate from the GL.iNet client list (`clients.get_list`). It shows what the RV is using, not what the link could do. Turn it off with *show current down/up from the router's client traffic*.
+- **Carrier in use**: the card shows the carrier and network type (for example "T-Mobile · 5G") under the connection name, and on each cellular line. The active SIM comes from the router's `current_sim_slot` or, on firmware 4.9+, from whichever `modem_0001_s1` / `_s2` interface is online. Naming each SIM as its own line (`modem_0001_s1=AT&T, modem_0001_s2=T-Mobile`) still works and shows each carrier.
+
+### Changed
+- Stats with no data are hidden instead of showing dashes.
+
 ## [0.24.1] - 2026-12-18
 
 ### Fixed
