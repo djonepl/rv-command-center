@@ -984,3 +984,24 @@ main:has(.cc-board) { max-width: 1680px; }
 .lr-cands li { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; flex-wrap: wrap; }
 .lr-cand-text { display: flex; flex-direction: column; min-width: 0; }
 .lr-manual { margin-top: 6px; }
+
+/* Internet page: connection priority, data used, per-day chart */
+.net-wans { list-style: none; margin: 0; padding: 0; }
+.net-wans li { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--border); }
+.net-wans li:first-child { border-top: 0; }
+.net-wans li.active strong { color: var(--accent-2); }
+.net-rank { width: 22px; text-align: center; color: var(--muted); font-variant-numeric: tabular-nums; }
+.net-move { display: inline-flex; gap: 6px; }
+.net-move button { min-width: 44px; padding: 8px 10px; }
+.net-usage td, .net-usage th { font-variant-numeric: tabular-nums; }
+.net-usage tfoot th { color: var(--text); font-weight: 650; border-bottom: 0; padding-top: 8px; }
+.net-limit { height: 6px; border-radius: 3px; background: var(--panel-2); margin-top: 6px; overflow: hidden; max-width: 180px; }
+.net-limit i { display: block; height: 100%; background: var(--good); }
+.net-limit.near i { background: var(--warn); } .net-limit.over i { background: var(--bad); }
+.net-bars { display: flex; align-items: flex-end; gap: 2px; height: 160px; margin-top: 8px; border-bottom: 1px solid var(--border); }
+.net-bar { flex: 1; height: 100%; display: flex; align-items: flex-end; min-width: 0; }
+.net-stack { width: 100%; display: flex; flex-direction: column-reverse; border-radius: 3px 3px 0 0; overflow: hidden; min-height: 1px; }
+.net-stack i { display: block; min-height: 1px; }
+.net-axis { margin-top: 4px; }
+.net-legend { gap: 16px; margin-top: 8px; }
+.net-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }

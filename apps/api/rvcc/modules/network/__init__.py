@@ -1,31 +1,40 @@
 """Network: active internet connection (WAN), failover, latency, loss, throughput, signal and data usage.
 
 The active WAN comes from the router's own interface/failover status, never a public IP lookup.
-Providers: simulated (demo) and glinet (GL.iNet firmware 4.x, e.g. GL-X3000), read-only.
+Providers: simulated (demo) and glinet (GL.iNet firmware 4.x, e.g. GL-X3000). Read-only, except
+that an admin can change the failover priority (kmwan.set_config), which settings can turn off.
+Data used per connection is kept in hourly buckets (see usage.py).
 """
 
 import asyncio
+import logging
 import random
 import statistics
 import time
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from rvcc.adapters import AdapterError
 from rvcc.adapters import glinet
-from rvcc.core.contract import CardSpec, JobContext, ModuleManifest, TestResult
+from rvcc.core import audit
+from rvcc.core.contract import CardSpec, JobContext, ModuleManifest, NavEntry, TestResult
 from rvcc.core.deps import current_user, require_role
 from rvcc.core.models import Role, User
 from rvcc.db import get_db
 from rvcc.modules.control_center import telemetry
 from rvcc.modules.control_center.providers import NotConfigured, polling_job
 
+from . import models  # noqa: F401  (registers the usage table)
+from . import usage
+
+log = logging.getLogger("rvcc.network")
 ENTITY = "network.status"
-_usage = {"gb": 0.0}
 _clients: dict[tuple, glinet.GlinetClient] = {}
+_meter = usage.Meter()
+_sim_order: list[str] = []  # demo: priority order an admin picked
 
 
 class NetworkSettings(BaseModel):
@@ -44,16 +53,29 @@ class NetworkSettings(BaseModel):
         "1.1.1.1:443, 8.8.8.8:443",
         title="Latency check: host:port targets reached through the connection in use (blank = off)")
     router_throughput: bool = Field(True, title="GL.iNet: show current down/up from the router's client traffic")
+    allow_priority_change: bool = Field(
+        True, title="Let admins change the connection priority from RV Command Center (writes the router's Multi-WAN order)")
+    usage_cycle_day: int = Field(1, ge=1, le=28, title="Data usage: billing cycle starts on day")
+    usage_limits: str = Field(
+        "", title="Data usage: plan limits in GB per cycle, by connection name (e.g. AT&T=100, T-Mobile=50). "
+                  "SIMs with a data limit set on the router use that when not listed here")
+
+
+def _sim_names(s: NetworkSettings) -> list[str]:
+    names = [n.strip() for n in s.wan_names.split(",") if n.strip()] or ["WAN 1"]
+    if _sim_order and sorted(_sim_order) == sorted(names):
+        return list(_sim_order)
+    return names
 
 
 def _simulated(s: NetworkSettings) -> dict:
-    names = [n.strip() for n in s.wan_names.split(",") if n.strip()] or ["WAN 1"]
+    names = _sim_names(s)
     wans = []
     for i, name in enumerate(names):
         up = not (i == 0 and s.simulate_failover)
         cellular = "cell" in name.lower() or "lte" in name.lower() or "5g" in name.lower()
         wans.append({
-            "name": name, "priority": i + 1, "state": "up" if up else "down",
+            "name": name, "interface": name, "priority": i + 1, "state": "up" if up else "down",
             "latency_ms": round(random.uniform(25, 60) if i == 0 else random.uniform(45, 90)) if up else None,
             "loss_pct": round(random.uniform(0, 1.5), 1) if up else None,
             "down_mbps": round(random.uniform(120, 220) if i == 0 else random.uniform(20, 60)) if up else None,
@@ -61,9 +83,10 @@ def _simulated(s: NetworkSettings) -> dict:
             "signal_dbm": round(random.uniform(-95, -75)) if cellular and up else None,
         })
     active = next((w["name"] for w in wans if w["state"] == "up"), None)
-    _usage["gb"] += random.uniform(0.001, 0.01)
+    for w in wans:
+        w["in_use"] = w["name"] == active
     return {"active_wan": active, "failover_active": active is not None and active != names[0],
-            "wans": wans, "usage_gb_month": round(_usage["gb"], 2)}
+            "wans": wans, "priority_source": "settings", "can_change_priority": s.allow_priority_change}
 
 
 def _client(s: NetworkSettings) -> glinet.GlinetClient:
@@ -82,8 +105,14 @@ async def read_router(s: NetworkSettings) -> dict:
     kmwan = await c.try_call("kmwan", "get_status")
     kmwan_config = await c.try_call("kmwan", "get_config")
     modem = await c.try_call("modem", "get_status")
-    clients = await c.try_call("clients", "get_list") if s.router_throughput else None
-    return {"status": status, "kmwan": kmwan, "kmwan_config": kmwan_config, "modem": modem, "clients": clients}
+    clients = await c.try_call("clients", "get_list")  # current rates and byte totals per device
+    traffic = None
+    for bus in glinet.modem_buses(status, modem):
+        traffic = await c.try_call("modem", "get_traffic_config", {"bus": bus})
+        if isinstance(traffic, dict) and traffic:
+            break
+    return {"status": status, "kmwan": kmwan, "kmwan_config": kmwan_config, "modem": modem, "clients": clients,
+            "traffic": traffic}
 
 
 def _targets(spec: str) -> list[tuple[str, int]]:
@@ -167,18 +196,41 @@ async def _merge_starlink(db: AsyncSession, value: dict) -> None:
 async def poll(ctx: JobContext, db: AsyncSession) -> list[telemetry.Reading]:
     s = NetworkSettings.model_validate(ctx.settings)
     fresh = max(60, s.poll_seconds * 4)
+    now = telemetry.now()
     if s.provider == "simulated":
-        return [telemetry.Reading(ENTITY, _simulated(s), freshness_seconds=fresh)]
+        value = _simulated(s)
+        # Demo traffic: a few hundred kB/s on average.
+        dev = usage.Delta(int(random.uniform(1e5, 6e5) * s.poll_seconds), int(random.uniform(1e4, 6e4) * s.poll_seconds))
+        await usage.record(db, now, usage.attribute(value, [], dev, {}, False, {}, source="demo"))
+        return [telemetry.Reading(ENTITY, value, freshness_seconds=fresh)]
     raw = await read_router(s)
     value = _summarize(s, raw)
+    value["can_change_priority"] = s.allow_priority_change and not value.get("load_balance") \
+        and isinstance((raw.get("kmwan_config") or {}).get("interfaces"), list)
+    try:
+        await _count_usage(db, s, raw, value, now)
+    except Exception:  # usage must never cost the live status
+        log.exception("network usage accounting failed")
+    rates = glinet.throughput(raw.get("clients")) if s.router_throughput else None
     cell = value.get("cellular") or {}
     if isinstance(cell.get("traffic_bytes"), (int, float)):
         value["cellular_gb"] = round(cell["traffic_bytes"] / 1e9, 2)
     await _merge_starlink(db, value)
     measured = await probe(s.probe_targets) if value.get("active_wan") else None
-    _fill_active(value, measured, glinet.throughput(raw.get("clients")))
+    _fill_active(value, measured, rates)
     return [telemetry.Reading(ENTITY, value, source="glinet", freshness_seconds=fresh,
                               raw={"kmwan": raw["kmwan"], "kmwan_config": raw.get("kmwan_config"), "network": (raw["status"] or {}).get("network")})]
+
+
+async def _count_usage(db: AsyncSession, s: NetworkSettings, raw: dict, value: dict, now) -> None:
+    sims = glinet.sim_traffic(raw.get("traffic"), raw.get("modem"))
+    dev, sim_delta = _meter.step(now, glinet.client_totals(raw.get("clients")), sims)
+    labels = glinet.parse_label_map(s.glinet_interfaces)
+    carriers = glinet.sim_carriers(raw.get("modem"))
+    await usage.record(db, now, usage.attribute(value, labels, dev, sim_delta, bool(sims), carriers))
+    limits = glinet.sim_limits(raw.get("traffic"))
+    if limits:
+        value["sim_limits_gb"] = {usage.sim_line(slot, labels, carriers)[0]: gb for slot, gb in limits.items()}
 
 
 async def test_connection(settings: dict) -> TestResult:
@@ -206,8 +258,83 @@ async def current(_=Depends(current_user), db: AsyncSession = Depends(get_db)) -
     return {"status": v.status, "observed_at": v.observed_at, "source": v.source, **(v.value or {})}
 
 
+@router.get("/usage")
+async def usage_summary(request: Request, tz: str = "UTC", days: int = Query(30, ge=7, le=90),
+                        _=Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict:
+    """Data used per connection and in total: today, last 7 days, this billing cycle, and per day."""
+    s = NetworkSettings.model_validate(await request.app.state.registry.full_settings(db, "network"))
+    row = (await telemetry.latest(db, [ENTITY])).get(ENTITY)
+    value = row.value if row is not None and isinstance(row.value, dict) else {}
+    order = [str(w.get("interface") or w.get("name")) for w in value.get("wans", [])]
+    return await usage.summary(db, tz=tz, days=days, cycle_day=s.usage_cycle_day,
+                               limits=usage.parse_limits(s.usage_limits),
+                               router_limits=value.get("sim_limits_gb") or {}, now=telemetry.now(), order=order)
+
+
+class PriorityIn(BaseModel):
+    order: list[str] = Field(min_length=1, max_length=12, title="Connections, best first (their interface keys)")
+
+
+@router.post("/priority")
+async def set_priority(body: PriorityIn, request: Request, user: User = Depends(require_role(Role.admin)),
+                       db: AsyncSession = Depends(get_db)) -> dict:
+    """Change which connection the router prefers (failover order). Admins only.
+
+    GL.iNet: rewrites the Multi-WAN priority with kmwan.set_config, exactly as the router's admin page
+    does. The router restarts its multi-WAN service, which can drop connections for a few seconds.
+    """
+    reg = request.app.state.registry
+    s = NetworkSettings.model_validate(await reg.full_settings(db, "network"))
+    if not s.allow_priority_change:
+        raise HTTPException(403, detail={"code": "priority_locked",
+                                         "message": "Changing the priority from RV Command Center is turned off in Modules › Network."})
+    if s.provider == "simulated":
+        names = [n.strip() for n in s.wan_names.split(",") if n.strip()]
+        if sorted(body.order) != sorted(names):
+            raise HTTPException(422, detail={"code": "bad_order", "message": "List every connection once."})
+        _sim_order[:] = body.order
+        applied = body.order
+    else:
+        row = (await telemetry.latest(db, [ENTITY])).get(ENTITY)
+        wans = (row.value or {}).get("wans", []) if row is not None and isinstance(row.value, dict) else []
+        labels = {str(w.get("interface")): str(w.get("name")) for w in wans}
+        clash = glinet.sim_order_conflict(body.order, [str(w.get("interface")) for w in wans])
+        if clash:
+            first, second = (labels.get(k, k) for k in clash)
+            raise HTTPException(409, detail={"code": "same_modem", "message": (
+                f"{first} and {second} are two SIMs in the same modem. The router's Multi-WAN treats them as one "
+                f"Cellular link, so this order can move Cellular as a whole but cannot put {first} ahead of {second}. "
+                "Which SIM the modem uses is set in the router under Cellular › SIM switching.")})
+        try:
+            c = _client(s)
+            cfg = await c.call("kmwan", "get_config")
+            payload = glinet.failover_payload(cfg, body.order)
+            await c.call("kmwan", "set_config", payload)
+        except NotConfigured as exc:
+            raise HTTPException(409, detail={"code": "not_configured", "message": str(exc)}) from exc
+        except AdapterError as exc:
+            raise HTTPException(502, detail={"code": "router_error", "message": str(exc)}) from exc
+        applied = [i["interface"] for i in payload["interfaces"]]
+    audit.record(db, "network.priority_changed", actor_id=user.id, target=s.provider,
+                 detail={"order": body.order, "router_order": applied})
+    await db.commit()
+    asyncio.get_running_loop().create_task(_refresh(reg, 0 if s.provider == "simulated" else 4))
+    return {"ok": True, "order": body.order, "router_order": applied,
+            "detail": "Saved. The router is switching over; the card updates in a few seconds."}
+
+
+async def _refresh(registry, delay: float) -> None:
+    """Re-read the router soon after a change, so the card does not wait for the next poll."""
+    for wait in ((delay, 8) if delay else (0,)):
+        await asyncio.sleep(wait)
+        try:
+            await polling_job("network", poll).run(JobContext("network", registry.settings_for("network"), registry=registry))
+        except Exception:
+            log.exception("network refresh after priority change failed")
+
+
 DIAGNOSTIC_CALLS = [("system", "get_info"), ("system", "get_status"), ("kmwan", "get_config"), ("kmwan", "get_status"),
-                    ("modem", "get_status"), ("modem", "get_info"), ("clients", "get_status")]
+                    ("modem", "get_status"), ("modem", "get_info"), ("clients", "get_status"), ("kmwan", "get_sensitivity")]
 
 
 @router.get("/diagnostics")
@@ -223,6 +350,11 @@ async def diagnostics(request: Request, _: User = Depends(require_role(Role.admi
                 out[f"{module}.{method}"] = await c.try_call(module, method)
             except AdapterError as exc:
                 out[f"{module}.{method}"] = {"error": str(exc)}
+        for bus in glinet.modem_buses(out.get("system.get_status"), out.get("modem.get_status")):
+            try:
+                out[f"modem.get_traffic_config ({bus})"] = await c.try_call("modem", "get_traffic_config", {"bus": bus})
+            except AdapterError as exc:
+                out[f"modem.get_traffic_config ({bus})"] = {"error": str(exc)}
     except NotConfigured as exc:
         out["error"] = str(exc)
     return _redact(out)
@@ -240,9 +372,19 @@ def _redact(v):
 
 
 manifest = ModuleManifest(
-    id="network", name="Network / internet", version="0.4.1",
-    description="Active connection, failover, latency, loss, speed, signal and data usage.",
+    id="network", name="Network / internet", version="0.5.0",
+    description="Active connection, failover, latency, loss, speed, signal, data used per connection, "
+                "and the connection priority (admins can change it).",
     depends_on=("control_center",), settings_model=NetworkSettings,
+    nav=[NavEntry(id="network.page", label="Internet", path="/internet", icon="globe")],
     cards=[CardSpec(id="network.card", title="Internet", default_order=40)],
     router=router, jobs=[polling_job("network", poll, 15)], test_connection=test_connection,
 )
+
+
+def _reset() -> None:
+    """Tests: forget in-memory state."""
+    global _meter
+    _meter = usage.Meter()
+    _sim_order.clear()
+    _clients.clear()

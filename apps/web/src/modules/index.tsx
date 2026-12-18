@@ -13,6 +13,7 @@ import { PropanePage } from "./propane/PropanePage";
 import { StaysPage } from "./reservations/StaysPage";
 import { TbbPowerPage } from "./tbb_power/TbbPowerPage";
 import { TripsPage } from "./trips/TripsPage";
+import { InternetPage } from "./network/InternetPage";
 
 /**
  * Front-end half of the module contract: which pages each module id provides.
@@ -33,5 +34,6 @@ export const modulePages: Record<string, { path: string; element: ReactNode }[]>
   cameras: [{ path: "/cameras", element: <CamerasPage /> }],
   outlets: [{ path: "/outlets", element: <OutletsPage /> }],
   announcements: [{ path: "/announcements", element: <AnnouncementsPage /> }],
+  network: [{ path: "/internet", element: <InternetPage /> }],
   tbb_power: [{ path: "/tbb-power", element: <TbbPowerPage /> }, { path: "/solar", element: <TbbPowerPage /> }],
 };

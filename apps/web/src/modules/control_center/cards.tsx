@@ -23,6 +23,7 @@ import { OutletsCard } from "../outlets/OutletsCard";
 import { NowPlayingCard } from "../sonos/NowPlayingCard";
 import { LastSpoken } from "../announcements/SpokenLog";
 import { WeatherIcon, WxGlyph } from "./WeatherIcon";
+import { gb, useNetworkUsage } from "../network/data";
 
 export interface CardProps {
   units: Units;
@@ -357,8 +358,9 @@ export function NetworkCard(_: CardProps) {
   // When the Starlink card is showing and Starlink carries the traffic, its speeds are on that card already.
   const starlinkCard = useModules().data?.find((m) => m.id === "starlink")?.enabled ?? false;
   const viaStarlink = starlinkCard && /starlink|satellite/i.test(d?.active_wan ?? "");
+  const used = useNetworkUsage(7, !!ok).data;
   return (
-    <Card title="Internet" status={d?.status} observedAt={d?.observed_at}>
+    <Card title="Internet" status={d?.status} observedAt={d?.observed_at} to="/internet">
       {!ok ? <Empty>No network data.</Empty> : (
         <>
           <div className="row">
@@ -377,7 +379,6 @@ export function NetworkCard(_: CardProps) {
                 <div><span className="muted small">Down / up now</span><strong>{active.down_mbps} / {active.up_mbps ?? "—"} Mbps</strong></div>
               )}
               {active.signal_dbm !== null && <div><span className="muted small">Signal</span><strong>{active.signal_dbm} dBm</strong></div>}
-              {d.usage_gb_month !== undefined && <div><span className="muted small">This month</span><strong>{d.usage_gb_month} GB</strong></div>}
             </div>
           )}
           <ul className="cc-sensors cc-wans">
@@ -397,7 +398,14 @@ export function NetworkCard(_: CardProps) {
               Cellular: {d.cellular.carrier ?? "unknown carrier"}{d.cellular.technology ? ` ${d.cellular.technology}` : ""}
               {d.cellular.bars !== null && <> · <SignalBars bars={d.cellular.bars} /></>}
               {d.cellular.signal_dbm !== null && ` · ${d.cellular.signal_dbm} dBm`}
-              {d.cellular_gb !== undefined && ` · ${d.cellular_gb} GB used`}
+            </p>
+          )}
+          {used && used.connections.length > 0 && (
+            <p className="small cc-usage">
+              <Link to="/internet">Data used</Link>: today {gb(used.total.today_gb)} · this cycle {gb(used.total.cycle_gb)}
+              {used.connections.filter((c) => c.limit_pct !== null && c.limit_pct >= 80).map((c) => (
+                <span key={c.key} className={c.limit_pct! >= 100 ? "lvl-critical" : "lvl-warning"}> · {c.name} {c.limit_pct}% of plan</span>
+              ))}
             </p>
           )}
         </>

@@ -100,6 +100,8 @@ export interface WeatherNow extends Envelope {
 
 export interface Wan {
   name: string;
+  /** The router interface key ("wan", "modem", "modem_0001_s1"); the name in demo mode. */
+  interface?: string;
   priority: number;
   state: "up" | "down" | "no_internet" | "unknown";
   latency_ms: number | null;
@@ -117,8 +119,9 @@ export interface NetworkNow extends Envelope {
   failover_active?: boolean;
   load_balance?: boolean;
   priority_source?: "router" | "settings";
+  /** Admins may reorder the connections from RVCC (failover mode, router answered, not turned off). */
+  can_change_priority?: boolean;
   wans?: Wan[];
-  usage_gb_month?: number;
   cellular_gb?: number;
   cellular?: { carrier: string | null; technology: string | null; bars: number | null; signal_dbm: number | null } | null;
 }
