@@ -401,9 +401,47 @@ async def test_device_announce_off_silences_it(admin, app, argus):
     assert not [c for c in argus.calls if c[1] == "play_media"]
 
 
+async def test_open_hatch_and_offline_sensor_are_not_announced_by_default(admin, app, argus):
+    await setup(admin, app)
+    from .test_announcements import dest, drain, play
+
+    await admin.post("/api/modules/announcements/enable")
+    await admin.put("/api/modules/announcements/settings", json={"destinations": [dest(modules=["smart_devices"])]})
+    ann._reset()
+    await drain()
+    # The hatch opens and stays open; no left-open alert is configured by default.
+    set_state(argus, HATCH, "on")
+    await poll(app)
+    async with db.session() as s:
+        d = (await s.execute(select(SmartDevice).where(SmartDevice.key == "outside_kitchen_hatch"))).scalar_one()
+        d.runtime = {**d.runtime, "contact": {**d.runtime["contact"],
+                                              "open_since": (ha_cache.now() - timedelta(hours=2)).isoformat()}}
+        await s.commit()
+    assert "smart:open:outside_kitchen_hatch" not in await alerts(admin)
+    # A leak sensor drops off the network and comes back, twice: its offline alert is not spoken.
+    for _ in range(2):
+        set_state(argus, SINK_LEAK, "unavailable")
+        await poll(app)
+        assert "smart:offline:master_bathroom_sink_leak" in await alerts(admin)
+        await drain()
+        set_state(argus, SINK_LEAK, "off")
+        await poll(app)
+        await alerts(admin)
+        await drain()
+    # Even with a left-open time set, the open alert stays silent unless the device is set to "Always".
+    await admin.patch("/api/smart-devices/devices/outside_kitchen_hatch", json={"config": {"left_open_minutes": 10}})
+    assert "smart:open:outside_kitchen_hatch" in await alerts(admin)
+    await drain()
+    await play(app)
+    assert not [c for c in argus.calls if c[1] == "play_media"]
+
+
 # ---- acceptance: hatch and travel readiness ------------------------------------------------------------------
 async def test_hatch_open_closed_left_open_and_readiness(admin, app, argus):
     await setup(admin, app)
+    # No automatic left-open alert since 0.27.2; an admin can still set one per device.
+    r = await admin.patch("/api/smart-devices/devices/outside_kitchen_hatch", json={"config": {"left_open_minutes": 10}})
+    assert r.status_code == 200, r.text
     snap = await current(admin)
     h = by_key(snap)["outside_kitchen_hatch"]
     assert h["contact"]["state"] == "closed" and snap["readiness"]["status"] == "ready"

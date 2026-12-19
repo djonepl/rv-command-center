@@ -80,11 +80,11 @@ TYPES: dict[str, DeviceType] = {t.key: t for t in (
     DeviceType("window", "Window contact", "contact", ("contact", *_BATT), "window", (("contact",),), "contact",
                {"travel_readiness": True}),
     DeviceType("hatch", "Exterior hatch / compartment", "contact", ("contact", *_BATT), "hatch", (("contact",),),
-               "contact", {"travel_readiness": True, "left_open_minutes": 10}),
+               "contact", {"travel_readiness": True}),
     DeviceType("compartment", "Storage compartment", "contact", ("contact", *_BATT), "hatch", (("contact",),),
                "contact", {"travel_readiness": True}),
     DeviceType("refrigerator", "Refrigerator door", "contact", ("contact", *_BATT), "fridge", (("contact",),),
-               "contact", {"travel_readiness": False, "left_open_minutes": 2}),
+               "contact", {"travel_readiness": False}),
     DeviceType("battery", "Battery sensor", "battery", _BATT, "battery", (("battery", "battery_low"),), "battery"),
 )}
 

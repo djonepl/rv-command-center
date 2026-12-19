@@ -17,7 +17,7 @@ fallback); this module never polls Home Assistant on its own. When one of its en
 Alerts (through the Alerts module): a leak is critical and stays while wet; it also stays when a wet
 sensor goes offline, until a confirmed dry reading. Acknowledging never clears a leak. Leak sensors
 going offline, doors left open, low batteries and temperature/humidity thresholds are warnings.
-Spoken announcements: per device "default" (the announcement destinations' own filters), "on" (always,
+Spoken announcements: per device "default" (leaks only, through the destinations' filters), "on" (always,
 with the device's own message, on chosen speakers, optionally repeated until acknowledged) or "off".
 
 Commands: only Identify (button.press on the device's identify entities). Firmware is shown, never
@@ -122,7 +122,7 @@ class DeviceConfig(BaseModel):
     left_open_minutes: float | None = Field(None, ge=0, le=1440)
     travel_readiness: bool = False
     spoken_location: str = Field("", max_length=80)
-    # announcements: default = the speakers' own filters; on = always here, with this message; off = never
+    # announcements: default = leaks only (speakers' own filters); on = always here, with this message; off = never
     announce: Literal["default", "on", "off"] = "default"
     announce_destinations: list[str] = Field(default_factory=list, max_length=20)
     announce_message: str = Field("", max_length=200)
@@ -603,8 +603,8 @@ async def _spoken_text(session: AsyncSession, kind: str, d: SmartDevice, alert) 
 
 
 async def announcement_override(session: AsyncSession, alert):
-    """How a smart-device alert is spoken: the destinations' filters (default), always with the device's own
-    message on its speakers (on), or never (off)."""
+    """How a smart-device alert is spoken: by default only leaks (through the destinations' filters), always
+    with the device's own message on its speakers (on), or never (off)."""
     from rvcc.modules.announcements import Override
 
     found = await _device_for_alert(session, alert.key or "")
@@ -617,9 +617,11 @@ async def announcement_override(session: AsyncSession, alert):
     if cfg.announce == "on":
         return Override("custom", text=await _spoken_text(session, kind, d, alert),
                         destinations=cfg.announce_destinations or None)
-    if kind == "leak" or cfg.spoken_location:  # default: the destinations decide, with the device's wording
+    if kind == "leak":  # default: only a leak is spoken (the destinations decide), with the device's wording
         return Override("text", text=await _spoken_text(session, kind, d, alert))
-    return None
+    # Lukas, 2026-12-19: doors, hatches, offline sensors and batteries are not announced by themselves. To hear
+    # about them, set the device to "Always" or make a custom alert rule with "Say it on the speakers".
+    return Override("skip")
 
 
 async def repeat_announcements(session: AsyncSession, registry, now: datetime) -> int:

@@ -6,7 +6,18 @@ import type { SmartDevice } from "./types";
 
 const ICON_SIZE = { s: 16, m: 20, l: 28 } as const;
 
-/** Short reading shown next to a marker: "74.6°F / 39.5% RH", "Dry", "Open 4 min". */
+/** The marker's reading, one line each: temperature above humidity, or "Dry", "Open 4 min". */
+export function markerLines(d: SmartDevice): string[] {
+  if (d.climate) {
+    const lines = [];
+    if (d.capabilities.includes("temperature")) lines.push(tempText(d));
+    if (d.capabilities.includes("humidity")) lines.push(humText(d));
+    if (lines.length) return lines;
+  }
+  return [markerValue(d)];
+}
+
+/** Short reading in one line (titles, screen readers): "74.6°F / 39.5% RH", "Dry", "Open 4 min". */
 export function markerValue(d: SmartDevice): string {
   if (d.leak) return d.leak.active ? "WATER" : d.leak.label;
   if (d.contact) return d.contact.state === "open" ? `Open${d.contact.open_seconds ? ` ${duration(d.contact.open_seconds)}` : ""}` : d.contact.label;
@@ -43,7 +54,7 @@ export function SmartMarker({ d, editing = false, onClick }: { d: SmartDevice; e
       {(disp.show_label || disp.show_value) && (
         <span className="sdm-text">
           {disp.show_label && (disp.mode === "expanded" || !disp.show_value) && <span className="sdm-name">{d.name}</span>}
-          {disp.show_value && <span className="sdm-value">{value}</span>}
+          {disp.show_value && markerLines(d).map((line, i) => <span key={i} className="sdm-value">{line}</span>)}
         </span>
       )}
     </>
