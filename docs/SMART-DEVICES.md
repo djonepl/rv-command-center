@@ -36,7 +36,7 @@ new `color_light` kind, next to the Compass and SONOFF lights.
   dry reading. A sensor that goes offline while wet keeps the leak open (shown as "sensor offline, last reading was
   wet"). Unavailable is never treated as dry. The critical alert persists while wet; acknowledging marks it seen and
   stops repeated announcements, it does not clear it. No pump or valve automation.
-- **Doors and hatches**: open/closed, last opened/closed, open duration, events, left-open alert after N minutes. Offline
+- **Doors and hatches**: open/closed, last opened/closed, open duration, events, optional left-open alert after N minutes (empty by default since 0.27.2). Offline
   never counts as closed. *Travel readiness*: closed = OK, open = warning, offline/unknown = unable to verify; each
   sensor can be in or out.
 - **Batteries**: > 30 % normal, 16–30 % warning, ≤ 15 % critical (configurable). The device's own low-battery flag wins.
@@ -48,8 +48,9 @@ Alert keys: `smart:leak:<key>` (critical), `smart:open:<key>` (warning, after th
 `smart:offline:<key>`, `smart:battery:<key>`, `smart:temperature_above:<key>` and friends. They are raised once per
 transition, so a refresh never repeats them.
 
-Per device, *Announce on speakers* is Default / Always / Never, with its own speakers and message. Leaks announce by
-default ("Warning. Water leak detected under the master bathroom sink."). Repeats: every N minutes until acknowledged,
+Per device, *Speak this device's alerts* is Leaks only (default) / Always / Never, with its own speakers and message.
+Only leaks are spoken by default (since 0.27.2 doors, hatches, offline sensors and batteries are not; use a custom
+rule for those). Leaks announce ("Warning. Water leak detected under the master bathroom sink."). Repeats: every N minutes until acknowledged,
 at most M times. Quiet hours and speaker filters of the Announcements module apply.
 
 **Custom alert rules** (Alerts › Rules) gained the action **Say it on the speakers**: pick speakers and a message (or

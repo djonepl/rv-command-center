@@ -158,11 +158,11 @@ function DeviceForm({ types, draft, setDraft, candidate, tempUnit }: {
               <div className="seg">
                 {(["default", "on", "off"] as const).map((m) => (
                   <button key={m} type="button" className={(val("announce") ?? "default") === m ? "primary" : ""} onClick={() => setCfg({ announce: m })}>
-                    {m === "default" ? "Like other alerts" : m === "on" ? "Always" : "Never"}
+                    {m === "default" ? "Leaks only" : m === "on" ? "Always" : "Never"}
                   </button>
                 ))}
               </div>
-              <small className="muted">"Like other alerts" follows each speaker's own severity filter. "Always" speaks on the speakers picked below.</small>
+              <small className="muted">"Leaks only" speaks a water leak (each speaker's own filters apply) and nothing else. "Always" speaks every alert of this device on the speakers picked below. For anything else, such as a door open for a while, make a custom rule under Alerts › Rules with "Say it on the speakers".</small>
             </div>
             {(t.category === "leak" || t.category === "contact") && (
               <label className="field"><span>Where it is, spoken</span>

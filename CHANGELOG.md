@@ -4,6 +4,15 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.27.2] - 2026-12-19
+
+### Changed
+- **No automatic "left open" alert or announcement for doors and hatches.** The Outside Kitchen Hatch was raising (and speaking) an open alert by itself, again each time the sensor came back online. Smart devices now speak only water leaks by default; doors, hatches, offline sensors and batteries stay quiet unless the device is set to *Always* or a custom rule under Alerts › Rules uses *Say it on the speakers*. A left-open time can still be set per device (empty by default).
+- Floor plan: temperature and humidity markers show the two values on two lines.
+
+### Upgrade notes
+- Migration 0021 clears any stored left-open time on smart devices.
+
 ## [0.27.1] - 2026-12-18
 
 ### Fixed

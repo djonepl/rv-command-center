@@ -1081,13 +1081,13 @@ main:has(.cc-board) { max-width: 1680px; }
 .sd-kv { display: grid; } .sd-kv span { font-size: 12px; color: var(--muted); }
 .sd-table td { vertical-align: top; }
 /* Markers on the floor plan: one per device, legible on any image */
-.sdm { display: inline-flex; align-items: center; gap: 4px; padding: 3px 7px 3px 4px; min-height: 0; border-radius: 999px; font: inherit;
+.sdm { display: inline-flex; align-items: center; gap: 4px; padding: 3px 7px 3px 4px; min-height: 0; border-radius: 12px; font: inherit;
   font-size: calc(clamp(10px, 1cqw, 16px) * var(--sdm-scale, 1)); font-weight: 800; line-height: 1.2; color: #fff; background: rgba(10, 16, 26, .88);
   border: 1.5px solid rgba(255, 255, 255, .85); box-shadow: 0 1px 6px rgba(0, 0, 0, .6); text-shadow: 0 1px 2px rgba(0, 0, 0, .8); white-space: nowrap; font-variant-numeric: tabular-nums; cursor: pointer; }
 .sdm-icon { display: grid; place-items: center; }
 .sdm-text { display: inline-flex; flex-direction: column; align-items: flex-start; }
 .sdm-name { font-size: .85em; font-weight: 700; opacity: .9; }
-.sdm-compact { padding: 3px; } .sdm-compact .sdm-text { flex-direction: row; }
+.sdm-compact { padding: 3px 6px 3px 3px; }
 .sdm-dry { opacity: .72; color: #cfe7ff; }
 .sdm-wet { background: #c4141e; border-color: #fff; animation: sd-pulse 1.6s ease-in-out infinite; }
 .sdm-open { background: #a86400; border-color: #ffd27a; }
