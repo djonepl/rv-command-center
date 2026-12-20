@@ -1,8 +1,8 @@
 export interface UsageConnection {
   key: string;
   name: string;
-  /** sim = the router's per-SIM counter; clients = device traffic while this link was in use; demo. */
-  source: "sim" | "clients" | "demo";
+  /** clients = device byte totals while this link was in use; estimate = device rates × time; sim (0.26.0 only); demo. */
+  source: "clients" | "estimate" | "sim" | "demo";
   today_gb: number;
   week_gb: number;
   cycle_gb: number;

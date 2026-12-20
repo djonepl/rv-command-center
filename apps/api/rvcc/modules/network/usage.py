@@ -1,15 +1,16 @@
 """Data usage per connection: turning router counters into hourly buckets, and summing them.
 
-Two counters, best first:
-- the router's per-SIM traffic counter (modem.get_traffic_config), the same number its own data
-  limit uses, so a SIM's usage is counted even while it is not the RV's main link;
-- every connected device's byte totals (clients.get_list), whose growth is credited to the link in
-  use at the time. This misses traffic of the router itself (updates, health checks) and can
-  undercount when hardware acceleration bypasses the router's counters.
+Every connected device's byte totals (clients.get_list total_rx/total_tx) are compared between
+polls, and the growth is credited to the link in use at the time; on cellular, to the SIM in use,
+so AT&T and T-Mobile get their own lines. Firmware without totals falls back to the devices'
+current rates times the time since the last poll (an estimate).
 
-Counters are compared between polls in memory. After a restart the first poll only takes a
-baseline, so nothing is counted twice. A counter that goes backwards (router reboot, monthly reset,
-device forgotten) counts from zero.
+The router's per-SIM counter is not used for counting: on the GL-X3000 it can sit still while the
+SIM carries traffic (0.26.0 relied on it and counted nothing on cellular). This misses traffic of
+the router itself and can undercount when hardware acceleration bypasses the per-device counters.
+
+Counters are compared in memory. After a restart the first poll only takes a baseline, so nothing
+is counted twice. A counter that goes backwards (router reboot, device forgotten) counts from zero.
 """
 
 from collections import defaultdict
@@ -40,36 +41,43 @@ class Delta:
 @dataclass
 class Meter:
     clients: dict[str, tuple[int, int]] | None = None
-    sims: dict[int, int] = field(default_factory=dict)
     at: datetime | None = None
+    method: str = "none"  # device totals | device rates | none
 
     def step(self, now: datetime, clients: dict[str, tuple[int, int]] | None,
-             sims: dict[int, int]) -> tuple[Delta, dict[int, int]]:
-        """New counter readings -> (device traffic since the last poll, {slot: SIM bytes since then})."""
-        first = self.at is None
-        cap = max(1.0, (now - self.at).total_seconds() if self.at else 1.0) * MAX_BITS_PER_SECOND / 8
+             rates: tuple[float, float] | None = None) -> Delta:
+        """New readings -> device traffic since the last poll.
+
+        clients: {device: (total_rx, total_tx)} bytes. rates: (down, up) bytes per second for all
+        devices together, used only when the router gives no totals.
+        """
+        seconds = (now - self.at).total_seconds() if self.at else 0.0
+        cap = max(1.0, seconds) * MAX_BITS_PER_SECOND / 8
         dev = Delta()
-        if clients is not None and self.clients is not None:
-            for key, (rx, tx) in clients.items():
-                before = self.clients.get(key)
-                if before is None:
-                    continue  # a device seen for the first time: its old total is not this poll's traffic
-                drx, dtx = _grow(before[0], rx), _grow(before[1], tx)
-                if drx + dtx <= cap:
-                    dev.rx += drx
-                    dev.tx += dtx
-        sim_delta: dict[int, int] = {}
-        if not first:
-            for slot, total in sims.items():
-                if slot in self.sims:
-                    d = _grow(self.sims[slot], total)
-                    if 0 < d <= cap:
-                        sim_delta[slot] = d
         if clients is not None:
+            self.method = "device totals"
+            if self.clients is not None:
+                for key, (rx, tx) in clients.items():
+                    before = self.clients.get(key)
+                    if before is None:
+                        continue  # a device seen for the first time: its old total is not this poll's traffic
+                    drx, dtx = _grow(before[0], rx), _grow(before[1], tx)
+                    if drx + dtx <= cap:
+                        dev.rx += drx
+                        dev.tx += dtx
             self.clients = clients
-        self.sims = {**self.sims, **sims}
+        elif rates is not None:
+            self.method = "device rates"
+            if 0 < seconds <= MAX_RATE_GAP:  # a long gap (restart, outage) is not filled with a guess
+                dev = Delta(int(rates[0] * seconds), int(rates[1] * seconds))
+        else:
+            self.method = "none"
         self.at = now
-        return dev, sim_delta
+        return dev
+
+
+# Longest gap between polls that rate estimates may cover.
+MAX_RATE_GAP = 300
 
 
 def _grow(before: int, now: int) -> int:
@@ -97,27 +105,21 @@ def sim_line(slot: int, labels: list[tuple[str, str]], carriers: dict[int, str])
     return f"modem:s{slot}", carriers.get(slot) or f"SIM {slot}"
 
 
-def attribute(value: dict, labels: list[tuple[str, str]], dev: Delta, sim_delta: dict[int, int],
-              have_sim_counters: bool, carriers: dict[int, str], source: str = "clients") -> list[Credit]:
-    """Who used what since the last poll."""
-    out: list[Credit] = []
-    for slot, n in sim_delta.items():
-        key, name = sim_line(slot, labels, carriers)
-        out.append(Credit(key, name, n, 0, "sim"))  # the SIM counter has no down/up split
+def attribute(value: dict, labels: list[tuple[str, str]], dev: Delta, carriers: dict[int, str],
+              active_slot: int | None = None, source: str = "clients") -> list[Credit]:
+    """Credit the device traffic since the last poll to the link in use."""
     if dev.total <= 0:
-        return out
+        return []
     in_use = [w for w in value.get("wans", []) if w.get("in_use")]
     if not in_use:
-        return out
+        return []
     if len(in_use) > 1:
-        out.append(Credit("balanced", "Load balanced (split unknown)", dev.rx, dev.tx, source))
-        return out
+        return [Credit("balanced", "Load balanced (split unknown)", dev.rx, dev.tx, source)]
     w = in_use[0]
-    key = str(w.get("interface") or w.get("name"))
-    if key.startswith("modem") and have_sim_counters:
-        return out  # the SIM counter already has it, router traffic included
-    out.append(Credit(key, str(w.get("name") or key), dev.rx, dev.tx, source))
-    return out
+    key, name = str(w.get("interface") or w.get("name")), str(w.get("name") or w.get("interface"))
+    if key.startswith("modem") and "_s" not in key and active_slot is not None:
+        key, name = sim_line(active_slot, labels, carriers)  # one Cellular line: split by the SIM in use
+    return [Credit(key, name, dev.rx, dev.tx, source)]
 
 
 async def record(db: AsyncSession, now: datetime, credits: list[Credit]) -> None:

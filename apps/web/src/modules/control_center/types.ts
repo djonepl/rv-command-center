@@ -121,6 +121,8 @@ export interface NetworkNow extends Envelope {
   priority_source?: "router" | "settings";
   /** Admins may reorder the connections from RVCC (failover mode, router answered, not turned off). */
   can_change_priority?: boolean;
+  /** How data used is counted right now. */
+  usage_meter?: { method: "device totals" | "device rates" | "none"; devices: number; last_poll_bytes: number };
   wans?: Wan[];
   cellular_gb?: number;
   cellular?: { carrier: string | null; technology: string | null; bars: number | null; signal_dbm: number | null } | null;
