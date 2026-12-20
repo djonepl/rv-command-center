@@ -201,7 +201,7 @@ async def poll(ctx: JobContext, db: AsyncSession) -> list[telemetry.Reading]:
         value = _simulated(s)
         # Demo traffic: a few hundred kB/s on average.
         dev = usage.Delta(int(random.uniform(1e5, 6e5) * s.poll_seconds), int(random.uniform(1e4, 6e4) * s.poll_seconds))
-        await usage.record(db, now, usage.attribute(value, [], dev, {}, False, {}, source="demo"))
+        await usage.record(db, now, usage.attribute(value, [], dev, {}, source="demo"))
         return [telemetry.Reading(ENTITY, value, freshness_seconds=fresh)]
     raw = await read_router(s)
     value = _summarize(s, raw)
@@ -223,14 +223,27 @@ async def poll(ctx: JobContext, db: AsyncSession) -> list[telemetry.Reading]:
 
 
 async def _count_usage(db: AsyncSession, s: NetworkSettings, raw: dict, value: dict, now) -> None:
-    sims = glinet.sim_traffic(raw.get("traffic"), raw.get("modem"))
-    dev, sim_delta = _meter.step(now, glinet.client_totals(raw.get("clients")), sims)
+    clients = glinet.client_totals(raw.get("clients"))
+    rates = glinet.throughput(raw.get("clients"))  # Mbps
+    dev = _meter.step(now, clients, (rates[0] * 1e6 / 8, rates[1] * 1e6 / 8) if rates else None)
     labels = glinet.parse_label_map(s.glinet_interfaces)
     carriers = glinet.sim_carriers(raw.get("modem"))
-    await usage.record(db, now, usage.attribute(value, labels, dev, sim_delta, bool(sims), carriers))
+    slot = _int_or_none((value.get("cellular") or {}).get("slot"))
+    credits = usage.attribute(value, labels, dev, carriers, slot,
+                              source="clients" if _meter.method == "device totals" else "estimate")
+    await usage.record(db, now, credits)
+    value["usage_meter"] = {"method": _meter.method, "devices": len(clients or {}),
+                            "last_poll_bytes": dev.total}
     limits = glinet.sim_limits(raw.get("traffic"))
     if limits:
-        value["sim_limits_gb"] = {usage.sim_line(slot, labels, carriers)[0]: gb for slot, gb in limits.items()}
+        value["sim_limits_gb"] = {usage.sim_line(slot_, labels, carriers)[0]: gb for slot_, gb in limits.items()}
+
+
+def _int_or_none(v) -> int | None:
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
 
 
 async def test_connection(settings: dict) -> TestResult:
@@ -334,7 +347,7 @@ async def _refresh(registry, delay: float) -> None:
 
 
 DIAGNOSTIC_CALLS = [("system", "get_info"), ("system", "get_status"), ("kmwan", "get_config"), ("kmwan", "get_status"),
-                    ("modem", "get_status"), ("modem", "get_info"), ("clients", "get_status"), ("kmwan", "get_sensitivity")]
+                    ("modem", "get_status"), ("modem", "get_info"), ("clients", "get_status"), ("clients", "get_list"), ("kmwan", "get_sensitivity")]
 
 
 @router.get("/diagnostics")

@@ -19,6 +19,7 @@ export function InternetPage() {
   const admin = atLeast(me.role, "admin");
   const [days, setDays] = useState(30);
   const usage = useNetworkUsage(days).data;
+  const net = useNetwork().data;
 
   return (
     <section className="net-page">
@@ -26,7 +27,7 @@ export function InternetPage() {
         {admin && <SettingsButton to="/settings/modules#network" />}
       </PageHeader>
       <Connections admin={admin} />
-      <UsageTable usage={usage} />
+      <UsageTable usage={usage} meter={net?.usage_meter} />
       <DailyChart usage={usage} days={days} setDays={setDays} colorOf={colorMap(usage)} />
     </section>
   );
@@ -111,7 +112,7 @@ function Connections({ admin }: { admin: boolean }) {
   );
 }
 
-function UsageTable({ usage }: { usage: NetworkUsage | undefined }) {
+function UsageTable({ usage, meter }: { usage: NetworkUsage | undefined; meter?: { method: string; devices: number } }) {
   if (!usage) return <div className="tile"><h3>DATA USED</h3><p className="muted">Loading…</p></div>;
   const conns = usage.connections;
   return (
@@ -129,7 +130,7 @@ function UsageTable({ usage }: { usage: NetworkUsage | undefined }) {
               <tr key={c.key}>
                 <td>
                   {c.name}
-                  {c.source === "sim" && <span className="muted small"> · SIM counter</span>}
+                  {c.source === "estimate" && <span className="muted small"> · estimated</span>}
                 </td>
                 <td>{gb(c.today_gb)}</td>
                 <td>{gb(c.week_gb)}</td>
@@ -155,9 +156,13 @@ function UsageTable({ usage }: { usage: NetworkUsage | undefined }) {
           )}
         </table>
       )}
+      {meter?.method === "none" && (
+        <p className="notice small">The router is not reporting device traffic, so nothing can be counted. Send the output of Show raw device data (Modules › Network).</p>
+      )}
       <p className="muted small">
-        Cellular lines use the router's own per-SIM counter (the one its data limit uses). Other links count every device's traffic
-        while that link was in use, so the router's own traffic is not included.
+        Counted from every connected device's traffic and credited to the connection in use at the time; on cellular, to the SIM in use.
+        {meter?.method === "device rates" && " This router gives no byte totals, so amounts are estimated from current speeds."}
+        {" "}The router's own traffic (updates, health checks) is not included, so the carrier's number will be a little higher.
         {usage.tracking_since && ` Counting since ${new Date(usage.tracking_since).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })}.`}
       </p>
     </div>
