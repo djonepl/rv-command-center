@@ -1,6 +1,6 @@
 [project]
 name = "rvcc"
-version = "0.27.3"
+version = "0.28.0"
 description = "RV Command Center API"
 requires-python = ">=3.12"
 dependencies = [

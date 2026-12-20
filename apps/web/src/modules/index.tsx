@@ -16,6 +16,7 @@ import { TripsPage } from "./trips/TripsPage";
 import { InternetPage } from "./network/InternetPage";
 import { SensorsPage } from "./smart_devices/SensorsPage";
 import { DeviceHealthPage } from "./smart_devices/DeviceHealthPage";
+import { AutomationsPage } from "./automations/AutomationsPage";
 
 /**
  * Front-end half of the module contract: which pages each module id provides.
@@ -38,5 +39,6 @@ export const modulePages: Record<string, { path: string; element: ReactNode }[]>
   announcements: [{ path: "/announcements", element: <AnnouncementsPage /> }],
   network: [{ path: "/internet", element: <InternetPage /> }],
   smart_devices: [{ path: "/sensors", element: <SensorsPage /> }, { path: "/device-health", element: <DeviceHealthPage /> }],
+  automations: [{ path: "/automations", element: <AutomationsPage /> }],
   tbb_power: [{ path: "/tbb-power", element: <TbbPowerPage /> }, { path: "/solar", element: <TbbPowerPage /> }],
 };

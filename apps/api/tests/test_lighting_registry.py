@@ -157,7 +157,8 @@ async def test_add_edit_remove_without_restart(admin, app, sonoff):
     r = await admin.patch(f"/api/compass/lighting/lights/{key}", json={"dimmable": False, "name": "Lamp", "show_floorplan": False})
     assert r.status_code == 200, r.text
     s = (await admin.get("/api/modules/compass/settings")).json()["values"]
-    assert s["scenes"][0]["actions"][0] == {"device": key, "on": True, "brightness_pct": None}
+    assert s["scenes"][0]["actions"][0] == {"device": key, "on": True, "brightness_pct": None,
+                                                  "hs_color": None, "color_temp_kelvin": None}
     d = by_key((await admin.get("/api/compass/current")).json())[key]
     assert d["kind"] == "switched_light" and d["name"] == "Lamp" and d["show_floorplan"] is False
     # Registry lists Compass and other lights together.

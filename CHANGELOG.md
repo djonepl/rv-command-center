@@ -4,6 +4,17 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-20
+
+### Added
+- **Automations** (new module, sidebar › Automations, admins): build your own rules in the app. *When* a sensor changes (a hatch opens, water is detected, a temperature goes above a value), at sunset or sunrise (with an offset), at a time of day or when an alert is raised; *only if* it's dark, it's daylight, it's between two times or a sensor is in a state; *do* turn lights on or off with brightness and color, flash a light (a number of times or until it ends, optionally in a color), run a scene, switch a plug, say something on the speakers, start a Home Assistant script or wait; *afterwards* (when the hatch closes, or after N minutes) put the lights back as they were, leave them, or run other actions. Sunset and sunrise come from the RV's own GPS position, worked out locally. *Try it* and *Stop* buttons, last result per automation. See docs/AUTOMATIONS.md.
+- **Scenes with colors**: a new Scenes editor (Automations › Scenes) where color lights get a color (presets or any color) or a white temperature, next to on/off and brightness.
+
+### Upgrade notes
+- Migration 0022 adds the `automations` table. Existing scenes need no change.
+- The Automations module is on by default and does nothing until you add an automation.
+- Tested against a simulated Home Assistant only.
+
 ## [0.27.3] - 2026-12-20
 
 ### Fixed
