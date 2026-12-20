@@ -12,7 +12,7 @@ interface Device {
   tank_type: string | null; capacity_gal: number | null; low_pct: number | null; approaching_pct: number | null; full_pct: number | null;
   keep_days: number; alerts: boolean;
 }
-interface SceneAction { device: string; on: boolean; brightness_pct: number | null }
+interface SceneAction { device: string; on: boolean; brightness_pct: number | null; hs_color?: [number, number] | null; color_temp_kelvin?: number | null }
 interface Scene { key: string; name: string; icon: string; order: number; actions: SceneAction[] }
 interface Values {
   submodules: Record<string, { enabled: boolean }>;
@@ -199,7 +199,7 @@ export function CompassSettings() {
       <h3>FLOORPLAN</h3>
       <FloorplanUpload current={live?.floorplan ?? null} onDone={(m) => { setMsg(m); qc.invalidateQueries({ queryKey: ["compass"] }); }} />
       <h3>LIGHTING SCENES ({scenes.length})</h3>
-      <p className="muted small">A scene only switches the lights it lists. Pumps, heaters, the generator and everything else can never be part of one.</p>
+      <p className="muted small">A scene only switches the lights it lists. Pumps, heaters, the generator and everything else can never be part of one. Colors for color lights, and automations that run scenes, are under <a href="/automations">Automations</a>.</p>
       {scenes.map((sc, i) => (
         <details key={i} className="pt-tank-edit cp-dev">
           <summary><strong>{sc.name}</strong> <span className="muted small">· {sc.actions.length} light{sc.actions.length === 1 ? "" : "s"}</span></summary>

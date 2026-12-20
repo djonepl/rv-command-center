@@ -157,6 +157,22 @@ class SceneAction(BaseModel):
     on: bool = Field(True, title="On")
     brightness_pct: int | None = Field(None, ge=1, le=100, title="Brightness (%)",
                                        description="Dimmable lights only. Empty = previous brightness.")
+    # Color lights only (0.28.0): a color (hue 0-360, saturation 0-100) or a white temperature, never both.
+    hs_color: tuple[float, float] | None = Field(None, title="Color")
+    color_temp_kelvin: int | None = Field(None, ge=1000, le=10000, title="White temperature (K)")
+
+    @model_validator(mode="after")
+    def _color(self):
+        if self.hs_color is not None and self.color_temp_kelvin is not None:
+            raise ValueError("A scene light takes a color or a white temperature, not both.")
+        if self.hs_color is not None:
+            h, sat = self.hs_color
+            if not (0 <= h <= 360 and 0 <= sat <= 100):
+                raise ValueError("Color is hue 0-360 and saturation 0-100.")
+            self.hs_color = (round(h, 1), round(sat, 1))
+        if not self.on:
+            self.hs_color = self.color_temp_kelvin = None
+        return self
 
 
 class LightPreset(BaseModel):
@@ -253,6 +269,8 @@ class CompassSettings(BaseModel):
                 seen.add(a.device)
                 if a.brightness_pct is not None and (not a.on or "brightness" not in KINDS[d.kind].controls):
                     raise ValueError(f"Scene {sc.name}: {d.name} cannot take a brightness here.")
+                if (a.hs_color is not None or a.color_temp_kelvin is not None) and d.kind != "color_light":
+                    raise ValueError(f"Scene {sc.name}: {d.name} is not a color light.")
         return self
 
     def submodule_on(self, key: str) -> bool:
@@ -526,7 +544,11 @@ def _http_error(exc: Exception) -> HTTPException:
 
 
 async def _view_for(db: AsyncSession, reg, user: User, key: str, s: CompassSettings | None = None) -> tuple[dict | None, dict]:
-    snap = await snapshot(db, reg, user.role, include_hidden=True, s=s)
+    return await _view_for_role(db, reg, user.role, key, s)
+
+
+async def _view_for_role(db: AsyncSession, reg, role: str, key: str, s: CompassSettings | None = None) -> tuple[dict | None, dict]:
+    snap = await snapshot(db, reg, role, include_hidden=True, s=s)
     return next((v for v in snap["devices"] if v["key"] == key), None), snap["health"]
 
 
@@ -564,26 +586,37 @@ class GroupCommand(BaseModel):
     room: str | None = Field(None, max_length=40)
 
 
-async def _send_batch(db: AsyncSession, reg, user: User, s: CompassSettings, items: list[tuple[DeviceConfig, str, int | None]],
-                      target: str) -> list[str]:
+async def _send_batch(db: AsyncSession, reg, user: User | None, s: CompassSettings,
+                      items: list[tuple[DeviceConfig, str, int | None]], target: str,
+                      colors: dict[str, dict] | None = None, actor: str | None = None) -> list[str]:
     """Send (device, "on"/"off", brightness) commands with as few service calls as possible.
 
-    Devices with the same domain, action and brightness share one call. Returns error messages.
+    Devices with the same domain, action and brightness share one call. A light with a color or white
+    temperature in `colors` (device key -> {"hs_color": ...} or {"color_temp_kelvin": ...}) gets its own call.
+    `user` None = RV Central itself (an automation, named in `actor`). Returns error messages.
     """
-    groups: dict[tuple[str, str, int | None], list[DeviceConfig]] = {}
+    colors = colors or {}
+    groups: dict[tuple, list[DeviceConfig]] = {}
     for d, action, pct in items:
-        groups.setdefault((entity_domain(d.entity_id), action, pct if entity_domain(d.entity_id) == "light" else None),
-                          []).append(d)
+        domain = entity_domain(d.entity_id)
+        color = colors.get(d.key) if action == "on" and domain == "light" else None
+        key = (domain, action, pct if domain == "light" else None, tuple(sorted((color or {}).items())) or None,
+               d.key if color else None)
+        groups.setdefault(key, []).append(d)
         _pending[d.key] = {"action": action, "brightness_pct": pct, "sent_at": ha_cache.now(), "status": "sent",
-                           "error": None}
-    audit.record(db, "compass.command", actor_id=user.id, target=target,
-                 detail={"devices": {d.key: action + (f" {pct}%" if pct else "") for d, action, pct in items}})
+                           "error": None, **(color or {})}
+    audit.record(db, "compass.command", actor_id=user.id if user else None, target=target,
+                 detail={**({"by": actor} if actor else {}),
+                         "devices": {d.key: action + (f" {pct}%" if pct else "") + (f" {colors[d.key]}" if d.key in colors and action == "on" else "")
+                                     for d, action, pct in items}})
     await db.commit()
     errors = []
-    for (domain, action, pct), devs in groups.items():
+    for (domain, action, pct, color, _), devs in groups.items():
         data: dict = {"entity_id": [d.entity_id for d in devs]}
         if pct is not None:
             data["brightness_pct"] = pct
+        for k, v in color or ():
+            data[k] = list(v) if isinstance(v, (list, tuple)) else v
         try:
             await ha.call_service(db, reg, domain, "turn_on" if action == "on" else "turn_off", data)
         except (ha.NotAllowed, ha.NotSetUp, AdapterError) as exc:
@@ -591,7 +624,7 @@ async def _send_batch(db: AsyncSession, reg, user: User, s: CompassSettings, ite
             for d in devs:
                 _pending[d.key].update(status="failed", error=str(exc)[:300])
     await _broadcast(ha_cache.now())
-    if errors and len(errors) == len(groups):
+    if errors and len(errors) == len(groups) and user is not None:
         raise HTTPException(502, detail={"code": "homeassistant_error", "message": "; ".join(errors)})
     return errors
 
@@ -625,15 +658,37 @@ async def group_command(db: AsyncSession, reg, user: User, action: Literal["on",
     return {"sent": [d.key for d, _, _ in items], "skipped": skipped, "errors": errors}
 
 
-async def activate_scene(db: AsyncSession, reg, user: User, key: str) -> dict:
-    """Run a scene: only the lights it lists, each to its own state. Lights you may not control are skipped."""
+def _scene_color(d: DeviceConfig, a: SceneAction, view: dict) -> dict | None:
+    """The color part of a scene light, if this light can show it (else the light just turns on)."""
+    if d.kind != "color_light" or not a.on:
+        return None
+    caps = view.get("color") or {}
+    if a.hs_color is not None and caps.get("supports_color"):
+        return {"hs_color": tuple(a.hs_color)}
+    if a.color_temp_kelvin is not None and caps.get("supports_color_temp"):
+        lo, hi = caps.get("min_kelvin") or 1000, caps.get("max_kelvin") or 10000
+        return {"color_temp_kelvin": int(max(lo, min(hi, a.color_temp_kelvin)))}
+    return None
+
+
+def _color_matches(view: dict, color: dict | None) -> bool:
+    if not color:
+        return True
+    return _matches(view, {"action": "on", **color})
+
+
+async def run_scene(db: AsyncSession, reg, key: str, role: str, user: User | None = None,
+                    actor: str | None = None) -> dict:
+    """Run a scene: only the lights it lists, each to its own state (and color). Lights `role` may not control
+    are skipped. user None = RV Central itself (automations), which controls as an admin would."""
     s = settings_from(reg)
     scene = next((sc for sc in s.scenes if sc.key == key), None)
     if scene is None:
         raise HTTPException(404, detail={"code": "not_found", "message": f"No scene {key!r}."})
-    snap = await snapshot(db, reg, user.role, include_hidden=True, s=s)
+    snap = await snapshot(db, reg, role, include_hidden=True, s=s)
     views = {v["key"]: v for v in snap["devices"]}
     items: list[tuple[DeviceConfig, str, int | None]] = []
+    colors: dict[str, dict] = {}
     skipped: list[dict] = []
     for a in scene.actions:
         d, v = s.device(a.device), views.get(a.device)
@@ -643,13 +698,81 @@ async def activate_scene(db: AsyncSession, reg, user: User, key: str) -> dict:
             skipped.append(_skip(v))
             continue
         pct = a.brightness_pct if a.on and "brightness" in KINDS[d.kind].controls else None
+        color = _scene_color(d, a, v)
         if not a.on and v.get("is_on") is False:
             continue  # already off
-        if a.on and v.get("is_on") is True and (pct is None or v.get("brightness_pct") == pct):
+        if a.on and v.get("is_on") is True and (pct is None or v.get("brightness_pct") == pct) and _color_matches(v, color):
             continue  # already as wanted
         items.append((d, "on" if a.on else "off", pct))
-    errors = await _send_batch(db, reg, user, s, items, f"scene:{scene.key}") if items else []
-    return {"scene": scene.key, "sent": [d.key for d, _, _ in items], "skipped": skipped, "errors": errors}
+        if color:
+            colors[d.key] = color
+    errors = await _send_batch(db, reg, user, s, items, f"scene:{scene.key}", colors, actor) if items else []
+    return {"scene": scene.key, "name": scene.name, "sent": [d.key for d, _, _ in items], "skipped": skipped,
+            "errors": errors}
+
+
+async def activate_scene(db: AsyncSession, reg, user: User, key: str) -> dict:
+    return await run_scene(db, reg, key, user.role, user)
+
+
+async def automation_command(db: AsyncSession, reg, key: str, cmd: "Command", actor: str) -> None:
+    """One light from the lighting registry, commanded by RV Central itself (an automation).
+
+    Same checks as a person's command with admin rights: the light must be enabled and controllable
+    (control not set to nobody), Home Assistant up, and a Compass light needs a healthy gateway.
+    Raises RuntimeError with a plain message when it can't be done.
+    """
+    s = settings_from(reg)
+    d = s.device(key)
+    if d is None or KINDS[d.kind].submodule != "lighting":
+        raise RuntimeError(f"no light {key!r} in the lighting registry")
+    view, health = await _view_for_role(db, reg, "admin", key, s)
+    if view is None:
+        raise RuntimeError(f"{d.name} is not available")
+    reason = blocked_reason(s, d, view, "admin", health)
+    if reason is not None:
+        raise RuntimeError(reason[1])
+    caps = view.get("color") or {}
+    if cmd.color_temp_kelvin is not None and caps.get("supports_color_temp"):
+        lo, hi = caps.get("min_kelvin") or 1000, caps.get("max_kelvin") or 10000
+        cmd = cmd.model_copy(update={"color_temp_kelvin": int(max(lo, min(hi, cmd.color_temp_kelvin)))})
+    if cmd.brightness_pct is not None and "brightness" not in KINDS[d.kind].controls:
+        cmd = cmd.model_copy(update={"brightness_pct": None})
+    try:
+        domain, service, data = _service_for(d, cmd, view.get("effect_list"), view)
+    except HTTPException as exc:
+        raise RuntimeError((exc.detail or {}).get("message") if isinstance(exc.detail, dict) else str(exc.detail)) from None
+    _pending[key] = {"action": cmd.action, "brightness_pct": cmd.brightness_pct, "sent_at": ha_cache.now(),
+                     "status": "sent", "error": None, "hs_color": cmd.hs_color, "color_temp_kelvin": cmd.color_temp_kelvin}
+    audit.record(db, "compass.command", actor_id=None, target=d.entity_id,
+                 detail={"device": key, "by": actor, "service": f"{domain}.{service}",
+                         **{k: v for k, v in data.items() if k != "entity_id"}})
+    await db.commit()
+    try:
+        await ha.call_service(db, reg, domain, service, data)
+    except (ha.NotAllowed, ha.NotSetUp, AdapterError) as exc:
+        _pending[key].update(status="failed", error=str(exc)[:300])
+        await _broadcast(ha_cache.now())
+        raise RuntimeError(str(exc)[:300]) from exc
+    await _broadcast(ha_cache.now())
+
+
+async def light_states(db: AsyncSession, reg, keys: list[str]) -> dict[str, dict]:
+    """What lights look like now (on, brightness, color), so an automation can put them back afterwards."""
+    snap = await snapshot(db, reg, "admin", include_hidden=True)
+    out = {}
+    for v in snap["devices"]:
+        if v["key"] not in keys:
+            continue
+        color = v.get("color") or {}
+        mode = color.get("mode")
+        out[v["key"]] = {
+            "available": bool(v.get("available")), "is_on": v.get("is_on"), "brightness_pct": v.get("brightness_pct"),
+            "hs_color": list(color["hs_color"]) if mode in ("hs", "xy", "rgb", "rgbw", "rgbww") and color.get("hs_color") else None,
+            "color_temp_kelvin": color.get("color_temp_kelvin") if mode == "color_temp" else None,
+            "name": v.get("name"),
+        }
+    return out
 
 
 # ---- API ---------------------------------------------------------------------------------------
@@ -1308,6 +1431,27 @@ class PresetIn(BaseModel):
     hs: tuple[float, float] | None = None
     brightness_pct: int | None = Field(None, ge=1, le=100)
     favorite: bool = True
+
+
+class ScenesIn(BaseModel):
+    scenes: list[Scene] = Field(default_factory=list, max_length=30)
+
+
+@router.put("/scenes")
+async def save_scenes(body: ScenesIn, request: Request, user: User = Depends(require_role(Role.admin)),
+                      db: AsyncSession = Depends(get_db)) -> dict:
+    """Replace the lighting scenes (Automations › Scenes). Only lights from the lighting registry."""
+    reg = request.app.state.registry
+    values = {"scenes": [sc.model_dump(mode="json") for sc in body.scenes]}
+    try:
+        CompassSettings.model_validate({**settings_from(reg).model_dump(mode="json"), **values})
+    except ValueError as exc:
+        raise _bad("invalid", _vmsg(exc)) from exc
+    audit.record(db, "compass.scenes_saved", actor_id=user.id, target="scenes",
+                 detail={"scenes": [sc.key for sc in body.scenes]})
+    await reg.update_settings(db, MODULE, values, user.id)
+    await _broadcast(ha_cache.now())
+    return {"scenes": values["scenes"]}
 
 
 @router.post("/lighting/presets", status_code=201)

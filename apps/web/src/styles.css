@@ -596,6 +596,24 @@ a.tk-col:hover { background: var(--panel-2); }
 .rule-times { max-width: 220px; }
 .rule-row .small { margin-top: 2px; }
 
+/* Automations */
+.au-sun { margin: 4px 0 0; }
+.au-editor h3 { margin: 18px 0 6px; }
+.au-block { padding: 8px 0; border-bottom: 1px dashed var(--border); display: grid; gap: 6px; }
+.au-block > .row { flex-wrap: wrap; align-items: center; gap: 8px; }
+.au-block.au-off { opacity: .65; }
+.au-sensor { display: grid; gap: 6px; min-width: 220px; }
+.au-sensor .row { flex-wrap: wrap; gap: 8px; }
+.au-num { width: 80px; }
+.au-days .chip { padding: 4px 10px; }
+.au-color { display: grid; gap: 6px; }
+.au-color-custom { flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+.au-color-custom input[type="color"] { width: 64px; height: 36px; padding: 2px; }
+.au-swatch { display: inline-block; width: 12px; height: 12px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; border: 1px solid var(--border); }
+.au-row.au-active { border-left: 3px solid var(--accent-2); padding-left: 10px; }
+.au-running { color: var(--accent-2); border-color: var(--accent-2); }
+.au-scene-lights { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+
 /* Maintenance card: a service schedule, not a list of alerts */
 .mt-list { list-style: none; padding: 0; margin: 0; }
 .mt-row { display: flex; gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--border); }

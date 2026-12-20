@@ -121,7 +121,7 @@ export interface LightCandidate {
   gd_compass: boolean;
 }
 
-export interface SceneAction { device: string; on: boolean; brightness_pct: number | null }
+export interface SceneAction { device: string; on: boolean; brightness_pct: number | null; hs_color?: [number, number] | null; color_temp_kelvin?: number | null }
 export interface Scene { key: string; name: string; icon: string; order: number; actions: SceneAction[] }
 
 export interface HistorySeries {

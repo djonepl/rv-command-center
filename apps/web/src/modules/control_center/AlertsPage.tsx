@@ -215,7 +215,7 @@ function RulesPanel() {
 interface Entity { entity_id: string; name: string | null; state: string | null; unit: string | null }
 
 /** Text box with suggestions from Home Assistant's entities. */
-function EntityInput({ value, onChange, domains, placeholder }: { value: string; onChange: (v: string) => void; domains?: string[]; placeholder?: string }) {
+export function EntityInput({ value, onChange, domains, placeholder }: { value: string; onChange: (v: string) => void; domains?: string[]; placeholder?: string }) {
   const id = `ents-${(domains ?? ["all"]).join("-")}-${Math.random().toString(36).slice(2, 7)}`;
   const [listId] = useState(id);
   const q = useQuery<{ items: Entity[] }>({
