@@ -15,6 +15,15 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - The Automations module is on by default and does nothing until you add an automation.
 - Tested against a simulated Home Assistant only.
 
+## [0.27.3] - 2026-12-20
+
+### Fixed
+- **Data used stayed empty while on cellular.** 0.26.0 waited for the router's per-SIM counter to grow and ignored device traffic on cellular, and on the GL-X3000 that counter did not move, so nothing was counted. Usage now always comes from the connected devices' traffic counters, credited to the link in use and, on cellular, to the SIM in use (AT&T or T-Mobile). Routers that give no byte totals get an estimate from current speeds, marked *estimated*. The Internet page says so if the router reports no device traffic at all.
+- **Show raw device data** now includes `clients.get_list`, so the counters can be checked.
+
+### Upgrade notes
+- Counting starts after the update; the missed days cannot be filled in.
+
 ## [0.27.2] - 2026-12-19
 
 ### Changed
