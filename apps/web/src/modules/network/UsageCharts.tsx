@@ -33,9 +33,11 @@ export interface StackSeries { key: string; name: string; color: string }
  * Stacked daily bars (one bar per day, one segment per series), with a 2px surface gap between
  * segments, a rounded top, and a hover tooltip. Values are bytes.
  */
-export function StackedDays({ days, series, label, height = 200 }: {
-  days: { date: string; values: Record<string, number> }[]; series: StackSeries[]; label: string; height?: number;
+export function StackedDays({ days, series, label, height = 200, tickLabel }: {
+  days: { date: string; values: Record<string, number>; missing?: boolean; coverage?: number }[]; series: StackSeries[]; label: string;
+  height?: number; tickLabel?: (date: string) => string;
 }) {
+  const fmt = tickLabel ?? dayLabel;
   const [box, W] = useWidth();
   const [hover, setHover] = useState<number | null>(null);
   const H = height;
@@ -52,9 +54,14 @@ export function StackedDays({ days, series, label, height = 200 }: {
         <strong className="grow">{label}</strong>
         {series.map((s) => <span key={s.key} className="pt-legend"><i style={{ background: s.color, height: 10, width: 10 }} />{s.name}</span>)}
       </figcaption>
-      {totals.every((t) => t === 0) ? <p className="muted small pt-chart-empty" style={{ height: H }}>No usage in this period.</p> : (
+      {totals.every((t) => t === 0) && !days.some((d) => d.missing) ? <p className="muted small pt-chart-empty" style={{ height: H }}>No usage in this period.</p> : (
         <div className="pt-chart-wrap" ref={box}>
           <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label} style={{ height: H }} onPointerLeave={() => setHover(null)}>
+            <defs>
+              <pattern id="net-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                <line x1="0" y1="0" x2="0" y2="6" className="net-hatch-line" />
+              </pattern>
+            </defs>
             {ticks.map((v) => (
               <g key={v}>
                 <line x1={PAD.l} x2={W - PAD.r} y1={y(v)} y2={y(v)} className="pt-grid" />
@@ -69,6 +76,9 @@ export function StackedDays({ days, series, label, height = 200 }: {
               return (
                 <g key={d.date} onPointerEnter={() => setHover(i)}>
                   <rect x={PAD.l + i * bw} y={PAD.t} width={bw} height={H - PAD.t - PAD.b} fill="transparent" />
+                  {d.missing && totals[i] === 0 && (
+                    <rect x={x0} y={PAD.t} width={width} height={H - PAD.t - PAD.b} className="net-missing" fill="url(#net-hatch)" />
+                  )}
                   {segs.map((s, j) => {
                     const v = d.values[s.key];
                     const top = y(acc + v);
@@ -82,16 +92,19 @@ export function StackedDays({ days, series, label, height = 200 }: {
                       ? <path key={s.key} fill={s.color} d={`M${x0},${top + hgt} V${top + r} Q${x0},${top} ${x0 + r},${top} H${x0 + width - r} Q${x0 + width},${top} ${x0 + width},${top + r} V${top + hgt} Z`} />
                       : <rect key={s.key} x={x0} y={top} width={width} height={hgt} fill={s.color} />;
                   })}
-                  {i % every === 0 && <text x={PAD.l + (i + 0.5) * bw} y={H - 6} textAnchor="middle" className="pt-axis">{dayLabel(d.date)}</text>}
+                  {i % every === 0 && <text x={PAD.l + (i + 0.5) * bw} y={H - 6} textAnchor="middle" className="pt-axis">{fmt(d.date)}</text>}
                 </g>
               );
             })}
           </svg>
           {h && (
             <div className="pt-tip small" style={{ left: `${((PAD.l + (hover! + 0.5) * bw) / W) * 100}%` }}>
-              <div className="muted">{dayLabel(h.date)}</div>
-              {series.map((s) => <div key={s.key}><i style={{ background: s.color }} />{s.name}: <strong>{bytes(h.values[s.key] ?? 0)}</strong></div>)}
-              <div>Total: <strong>{bytes(totals[hover!])}</strong></div>
+              <div className="muted">{fmt(h.date)}</div>
+              {h.missing && totals[hover!] === 0 ? <div>Not monitored</div> : <>
+                {series.map((s) => <div key={s.key}><i style={{ background: s.color }} />{s.name}: <strong>{bytes(h.values[s.key] ?? 0)}</strong></div>)}
+                <div>Total: <strong>{bytes(totals[hover!])}</strong></div>
+                {h.coverage != null && h.coverage < 100 && <div className="muted">Monitored {h.coverage}%</div>}
+              </>}
             </div>
           )}
         </div>

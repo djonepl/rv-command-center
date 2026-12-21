@@ -22,9 +22,9 @@ from rvcc.db import get_db
 from ..settings import NetworkSettings
 from . import devices as dev_logic
 from . import report as r
-from .models import DataPlan, NetDevice
 from . import timeline
-from .zones import day_bounds, local_day
+from .models import DataPlan, NetDevice
+from .zones import cycle_start, day_bounds, local_day
 
 router = APIRouter(prefix="/tracking", tags=["network usage"])
 Adult = Depends(require_role(Role.adult))
@@ -39,9 +39,47 @@ async def _settings(request: Request, db: AsyncSession) -> NetworkSettings:
         return NetworkSettings()
 
 
+async def _stay_windows(db: AsyncSession, now: datetime) -> list[tuple]:
+    """[(id, name, check_in_at, check_out_at)] of current and past stays, newest first."""
+    try:
+        from rvcc.modules.reservations import timing
+        from rvcc.modules.reservations.models import Stay
+    except ImportError:  # pragma: no cover
+        return []
+    out = []
+    for st in (await db.execute(select(Stay).where(Stay.cancelled_at.is_(None)).order_by(Stay.arrival_date.desc())
+                                .limit(200))).scalars():
+        try:
+            tm = timing.timing(st.arrival_date, st.departure_date, st.timezone, st.check_in_time, st.check_out_time, now)
+        except Exception:  # noqa: BLE001  (bad time zone on an old stay)
+            continue
+        if tm.phase != "upcoming":
+            out.append((st.id, st.name, tm.check_in_at.astimezone(UTC), tm.check_out_at.astimezone(UTC)))
+    out.sort(key=lambda x: x[2], reverse=True)
+    return out
+
+
 async def _period(db: AsyncSession, s: NetworkSettings, period: str, start: date | None, end: date | None,
                   cycle_of: str) -> r.Period:
-    today = local_day(r.utcnow(), await timeline.load(db, s))
+    z = await timeline.load(db, s)
+    now = r.utcnow()
+    if period in r.WINDOW_HOURS:
+        h = r.WINDOW_HOURS[period]
+        a = now - timedelta(hours=h)
+        label = "Last hour" if h == 1 else f"Last {h} hours"
+        return r.Period(period, label, local_day(a, z), local_day(now, z), a, now)
+    if period in ("stay", "prev_stay"):
+        stays = await _stay_windows(db, now)
+        current = [x for x in stays if x[2] <= now < x[3]]
+        past = [x for x in stays if x[3] <= now]
+        pick = (current[0] if current else None) if period == "stay" else (past[0] if past else None)
+        if pick is None:
+            what = "a current stay" if period == "stay" else "a previous stay"
+            raise HTTPException(422, detail={"code": "no_stay", "message": f"There is no {what} under Stays."})
+        a, b = pick[2], min(pick[3], now)
+        return r.Period(period, f"{'Current' if period == 'stay' else 'Previous'} stay: {pick[1]}", local_day(a, z),
+                        local_day(b, z), a, b)
+    today = local_day(now, z)
     plans = await r.plans(db, s)
     cycle_day = plans[cycle_of].cycle_day if cycle_of in plans else s.usage_cycle_day
     try:
@@ -52,7 +90,8 @@ async def _period(db: AsyncSession, s: NetworkSettings, period: str, start: date
 
 def _period_dict(p: r.Period) -> dict:
     return {"key": p.key, "label": p.label, "start": p.start.isoformat(), "end": p.end.isoformat(),
-            "days": (p.end - p.start).days + 1}
+            "days": (p.end - p.start).days + 1,
+            "start_at": p.start_at.isoformat() if p.start_at else None, "end_at": p.end_at.isoformat() if p.end_at else None}
 
 
 async def _owners(db: AsyncSession) -> dict:
@@ -62,6 +101,13 @@ async def _owners(db: AsyncSession) -> dict:
 def _devices_ok(st: dict, now: datetime) -> bool:
     d = st.get("devices")
     return d is not None and d.last_success_at is not None and (now - d.last_success_at).total_seconds() < 300
+
+
+def _sources(st: dict, now: datetime, s: NetworkSettings):
+    from . import presence
+
+    router = st.get("router")
+    return presence.Sources(router.last_success_at if router else None, _devices_ok(st, now), s.bandwidthd_interval_seconds)
 
 
 # ---- overview -------------------------------------------------------------------------------
@@ -112,8 +158,40 @@ async def overview(request: Request, _: User = Depends(current_user), db: AsyncS
         "info": [{"interface": i, "name": n, "today_down": t.get(i, [0, 0])[0], "today_up": t.get(i, [0, 0])[1]} for i, n in info],
         "router_uptime_s": round(uptime) if uptime is not None else None,
         "health": r.health(st, now, s),
+        "health_summary": r.health_summary(r.health(st, now, s)),
         "has_data": bool(st),
+        **await _overview_extras(db, s, now, z, today, st, value),
     }
+
+
+async def _overview_extras(db: AsyncSession, s: NetworkSettings, now: datetime, z, today: date, st: dict, value: dict) -> dict:
+    """Live graph, top devices, connected count, current stay, connection uptime and recent changes."""
+    from . import connections
+
+    ifaces = r.interfaces(s)
+    live = await r.live_series(db, ifaces, now - timedelta(minutes=15), now)
+    src = _sources(st, now, s)
+    totals = await r.device_totals(db, today, today, z)
+    rows = await r.device_rows(db, totals, now, include_hidden=False, devices_ok=src.devices_ok, owners={}, src=src)
+    top = [{"id": x["id"], "name": x["name"], "icon": x["icon"], "category": x["category"], "status": x["status"],
+            "total_bytes": x["total_bytes"]} for x in rows if x["total_bytes"] > 0][:5]
+    router_meta = (st["router"].meta or {}) if "router" in st and src.router_fresh(now) else None
+    connected = {"count": router_meta.get("online") if router_meta else sum(1 for x in rows if x["status"] == "online"),
+                 "source": "router" if router_meta else "traffic",
+                 "recent": sum(1 for x in rows if x["status"] == "recent")}
+    stays = await _stay_windows(db, now)
+    cur = next((x for x in stays if x[2] <= now < x[3]), None)
+    stay = None
+    if cur:
+        stay = {"id": str(cur[0]), "name": cur[1], **await stay_usage(db, s, cur[2], cur[3], top=3)}
+    changes = await connections.history(db, now - timedelta(days=7), now, now, stays)
+    last = changes[-1] if changes else None
+    recent = [c for c in reversed(changes) if c["kind"] != "start"][:5]
+    return {"live": live, "top_devices": top, "connected": connected, "current_stay": stay,
+            "connection": {"active": value.get("active_wan"), "since": last["at"] if last and last["kind"] != "start" else None,
+                           "observed_since": last["at"] if last else None,
+                           "uptime_s": last["duration_s"] if last and last["kind"] != "start" else None},
+            "recent_changes": recent}
 
 
 def _link_status(value: dict, prov: str, name: str) -> dict | None:
@@ -138,36 +216,62 @@ async def history(request: Request, period: str = "7d", start: date | None = Non
 
 
 async def _history(db: AsyncSession, s: NetworkSettings, p: r.Period) -> dict:
+    """Per-provider usage in buckets: local days, or (for exact windows) minutes / hours chosen by the span.
+    Each bucket says how much of it was monitored (coverage_pct), so missing history is not zero use."""
     z = await timeline.load(db, s)
     ifaces = r.interfaces(s)
     info = r.info_interfaces(s)
-    by = await r.wan_by_day(db, [*ifaces.values(), *(i for i, _ in info)], p.start, p.end, z)
+    now = r.utcnow()
+    all_ifaces = [*ifaces.values(), *(i for i, _ in info)]
+    if p.start_at is not None:
+        span = (p.end_at - p.start_at).total_seconds()
+        step = r.bucket_seconds(span)
+        buckets = await r.wan_buckets(db, all_ifaces, p.start_at, p.end_at, step, z)
+        rows = [(b["start"], b["end"], b["bytes"], b["coverage_pct"]) for b in buckets]
+        resolution = {60: "1 min", 300: "5 min", 900: "15 min", 3600: "1 hour", 86400: "1 day"}[step]
+        tp_start, tp_end = p.start_at, p.end_at
+    else:
+        by = await r.wan_by_day(db, all_ifaces, p.start, p.end, z)
+        cov = await r.day_coverage(db, p.start, p.end, z)
+        rows = []
+        for d in r.days_in(p):
+            a, b = day_bounds(d, z)
+            rows.append((a, b, {i: by.get(d, {}).get(i, [0, 0]) for i in all_ifaces}, cov.get(d, 0.0)))
+        resolution = "1 day"
+        tp_start, _ = day_bounds(p.start, z)
+        _, tp_end = day_bounds(p.end, z)
+    mon = await r.monitoring_start(db)
     days = []
     totals = {prov: {"down": 0, "up": 0} for prov in ifaces}
     info_tot = {i: {"name": n, "down": 0, "up": 0} for i, n in info}
-    for d in r.days_in(p):
-        row = {"date": d.isoformat()}
+    for a, b, by_iface, cov in rows:
+        row = {"date": local_day(a, z).isoformat() if resolution == "1 day" else a.isoformat(), "start": a.isoformat(),
+               "end": b.isoformat(), "coverage_pct": cov,
+               "missing": cov == 0 and (mon is None or b <= mon or a >= now) and not any(sum(v) for v in by_iface.values())}
         comb = 0
         for prov, iface in ifaces.items():
-            rx, tx = by.get(d, {}).get(iface, [0, 0])
+            rx, tx = by_iface.get(iface, [0, 0])
             row[prov] = {"down": rx, "up": tx, "total": rx + tx}
             totals[prov]["down"] += rx
             totals[prov]["up"] += tx
             comb += rx + tx
         row["combined"] = comb
         for i in info_tot:
-            rx, tx = by.get(d, {}).get(i, [0, 0])
+            rx, tx = by_iface.get(i, [0, 0])
             info_tot[i]["down"] += rx
             info_tot[i]["up"] += tx
         days.append(row)
     for v in totals.values():
         v["total"] = v["down"] + v["up"]
-    start_dt, _ = day_bounds(p.start, z)
-    _, end_dt = day_bounds(p.end, z)
-    tp = await r.throughput(db, ifaces, start_dt, min(end_dt, r.utcnow() + timedelta(minutes=1)))
+    tp = await r.throughput(db, ifaces, tp_start, min(tp_end, now + timedelta(minutes=1)))
     combined = {k: sum(v[k] for v in totals.values()) for k in ("down", "up", "total")}
-    return {"period": _period_dict(p), "tz": (await timeline.load(db, s)).key, "days": days, "totals": totals,
+    period_s = max(((p.end_at or tp_end) - (p.start_at or tp_start)).total_seconds(), 1.0)
+    covered = await r.covered_seconds(db, p.start_at or tp_start, min(p.end_at or tp_end, now))
+    elapsed = max((min(p.end_at or tp_end, now) - (p.start_at or tp_start)).total_seconds(), 1.0)
+    return {"period": _period_dict(p), "tz": z.key, "days": days, "resolution": resolution, "totals": totals,
             "combined": combined, "info": list(info_tot.values()), "throughput": tp,
+            "coverage_pct": round(min(100.0, 100 * covered / elapsed), 1), "period_seconds": round(period_s),
+            "monitoring_start": mon, "partial": (mon is not None and mon > (p.start_at or tp_start)) or covered < 0.95 * elapsed,
             "names": {prov: pl.display_name for prov, pl in (await r.plans(db, s)).items()}}
 
 
@@ -179,10 +283,12 @@ async def export_history(request: Request, period: str = "30d", start: date | No
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(["date", "starlink_download_bytes", "starlink_upload_bytes", "starlink_total_bytes",
-                "cellular_download_bytes", "cellular_upload_bytes", "cellular_total_bytes", "combined_bytes"])
+                "cellular_download_bytes", "cellular_upload_bytes", "cellular_total_bytes", "combined_bytes",
+                "monitored_pct"])
     for d in h["days"]:
         w.writerow([d["date"], d["starlink"]["down"], d["starlink"]["up"], d["starlink"]["total"],
-                    d["cellular"]["down"], d["cellular"]["up"], d["cellular"]["total"], d["combined"]])
+                    d["cellular"]["down"], d["cellular"]["up"], d["cellular"]["total"], d["combined"],
+                    d["coverage_pct"]])
     return _csv(buf, f"internet-usage-{h['period']['start']}-to-{h['period']['end']}.csv")
 
 
@@ -203,17 +309,26 @@ async def devices(request: Request, period: str = "today", start: date | None = 
 async def _devices(db: AsyncSession, s: NetworkSettings, p: r.Period, include_hidden: bool, q: str) -> dict:
     now = r.utcnow()
     z = await timeline.load(db, s)
-    totals = await r.device_totals(db, p.start, p.end, z)
+    if p.start_at is not None and (p.end_at - p.start_at) <= timedelta(days=2):
+        totals = await r.device_intervals_window(db, p.start_at, p.end_at)
+    elif p.start_at is not None:
+        totals = await r.device_window(db, p.start_at, p.end_at, open_end=p.end_at >= now - timedelta(minutes=1))
+    else:
+        totals = await r.device_totals(db, p.start, p.end, z)
     st = await r.collector_status(db)
-    rows = await r.device_rows(db, totals, now, include_hidden=include_hidden, devices_ok=_devices_ok(st, now),
-                               owners=await _owners(db))
+    src = _sources(st, now, s)
+    rows = await r.device_rows(db, totals, now, include_hidden=include_hidden, devices_ok=src.devices_ok,
+                               owners=await _owners(db), src=src)
     if q.strip():
         needle = q.strip().lower()
         rows = [x for x in rows if any(needle in str(x.get(k) or "").lower()
-                                       for k in ("name", "hostname", "router_name", "ip", "mac", "category", "owner", "group"))]
+                                       for k in ("name", "hostname", "router_name", "ip", "mac", "category", "owner", "group",
+                                                 "vendor", "notes"))]
     hidden = (await db.execute(select(NetDevice.id).where(NetDevice.hidden.is_(True)))).scalars().all()
     return {"period": _period_dict(p), "devices": rows, "tracked_bytes": sum(x["total_bytes"] for x in rows),
             "hidden_count": len(hidden), "categories": r.CATEGORIES,
+            "status_counts": {k: sum(1 for x in rows if x["status"] == k) for k in ("online", "recent", "offline", "unknown")},
+            "presence": {"router_at": src.router_at, "router_fresh": src.router_fresh(now), "devices_ok": src.devices_ok},
             "groups": sorted({x["group"] for x in rows if x.get("group")}),
             "people": [{"id": str(u.id), "name": u.display_name} for u in
                        (await db.execute(select(User).where(User.is_active.is_(True)).order_by(User.display_name))).scalars()],
@@ -229,12 +344,13 @@ async def export_devices(request: Request, period: str = "30d", start: date | No
     d = await _devices(db, s, p, include_hidden, "")
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["name", "mac", "ip", "category", "owner", "group", "download_bytes", "upload_bytes", "total_bytes",
-                "pct_of_tracked", "last_seen", "hidden", "unattributed"])
+    w.writerow(["name", "mac", "vendor", "ip", "category", "owner", "group", "status", "download_bytes", "upload_bytes",
+                "total_bytes", "pct_of_tracked", "last_activity", "last_identity_seen", "hidden", "unattributed"])
     for x in d["devices"]:
-        w.writerow([x["name"], x["mac"] or "", x["ip"] or "", x["category"] or "", x["owner"] or "", x["group"] or "",
-                    x["download_bytes"], x["upload_bytes"], x["total_bytes"], x["pct"],
-                    x["last_seen"].isoformat() if x["last_seen"] else "", x["hidden"], x["unattributed"]])
+        w.writerow([x["name"], x["mac"] or "", x["vendor"] or "", x["ip"] or "", x["category"] or "", x["owner"] or "",
+                    x["group"] or "", x["status"], x["download_bytes"], x["upload_bytes"], x["total_bytes"], x["pct"],
+                    x["last_activity_at"].isoformat() if x["last_activity_at"] else "",
+                    x["last_identity_at"].isoformat() if x["last_identity_at"] else "", x["hidden"], x["unattributed"]])
     return _csv(buf, f"device-usage-{p.start}-to-{p.end}.csv")
 
 
@@ -258,12 +374,16 @@ async def device_detail(request: Request, device_id: int, period: str = "30d", s
     st = await r.collector_status(db)
     owners = await _owners(db)
     hist = await r.device_history(db, device_id, p.start, p.end, await timeline.load(db, s))
+    from . import vendor
+
+    members = [d, *(await db.execute(select(NetDevice).where(NetDevice.merged_into_id == d.id))).scalars()]
     return {"period": _period_dict(p), "device": {
         "id": d.id, "name": r.display_name(d), "custom_name": d.name, "hostname": d.hostname, "router_name": d.router_name,
         "icon": d.icon, "category": d.category, "owner_id": str(d.owner_id) if d.owner_id else None,
         "owner": owners.get(d.owner_id), "group": d.group_name, "hidden": d.hidden, "mac": d.mac, "ip": d.last_ip,
         "notes": d.notes, "first_seen": d.first_seen, "last_seen": d.last_seen,
-        "status": r.online_state(d, now, _devices_ok(st, now))}, **hist}
+        "vendor": vendor.vendor(d.mac), "randomized_mac": vendor.randomized(d.mac),
+        **r.presence_of(members, now, _sources(st, now, s))}, **hist}
 
 
 @router.get("/export/devices/{device_id}.csv")
@@ -339,6 +459,26 @@ async def unmerge_device(device_id: int, user: User = Adult, db: AsyncSession = 
 
 
 # ---- plans ----------------------------------------------------------------------------------
+@router.get("/connections")
+async def connection_history(request: Request, period: str = "30d", start: date | None = None, end: date | None = None,
+                             _: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict:
+    """Changes of the connection in use, with durations, reasons and the stay they happened in."""
+    from . import connections
+
+    s = await _settings(request, db)
+    p = await _period(db, s, period, start, end, "starlink")
+    z = await timeline.load(db, s)
+    now = r.utcnow()
+    a = p.start_at or day_bounds(p.start, z)[0]
+    b = min(p.end_at or day_bounds(p.end, z)[1], now)
+    rows = await connections.history(db, a, b, now, await _stay_windows(db, now))
+    share = connections.active_share(rows, a, b)
+    tracked = sum(share.values())
+    return {"period": _period_dict(p), "changes": list(reversed(rows)),
+            "active_share": {k: {"seconds": round(v), "pct": round(100 * v / tracked, 1)} for k, v in share.items()} if tracked else {},
+            "counts": {k: sum(1 for c in rows if c["kind"] == k and c["at"] >= a) for k in ("automatic", "manual", "unknown")}}
+
+
 @router.get("/plans")
 async def get_plans(request: Request, _: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict:
     s = await _settings(request, db)
@@ -355,6 +495,22 @@ class PlanIn(BaseModel):
     overage_cost_per_gb: float | None = Field(None, ge=0, le=10_000)
     overage_note: str = Field("", max_length=200)
     daily_alert_gb: float | None = Field(None, gt=0, le=100_000)
+    # Usage the provider already counted this cycle before monitoring began (applies to that cycle only)
+    initial_used_gb: float | None = Field(None, ge=0, le=1_000_000)
+    initial_used_cycle: date | None = None  # set by the server to the current cycle's start when omitted
+    billing_tz: str = Field("", max_length=64)  # blank = the RV's time zone
+
+    @field_validator("billing_tz")
+    @classmethod
+    def _tz(cls, v: str) -> str:
+        v = v.strip()
+        if v:
+            from zoneinfo import ZoneInfo
+            try:
+                ZoneInfo(v)
+            except Exception:
+                raise ValueError("Use an IANA time zone name, for example America/Chicago.") from None
+        return v
 
     @field_validator("warn_pcts")
     @classmethod
@@ -370,13 +526,20 @@ async def put_plan(request: Request, provider: str, body: PlanIn, user: User = A
         raise HTTPException(404, detail={"code": "not_found", "message": "Unknown provider."})
     if not body.unlimited and not body.allowance_gb:
         raise HTTPException(422, detail={"code": "no_allowance", "message": "Enter the monthly allowance, or choose Unlimited."})
+    data = body.model_dump()
+    if data["initial_used_gb"] and data["initial_used_cycle"] is None:
+        s0 = await _settings(request, db)
+        bz = r.billing_zone(DataPlan(provider=provider, billing_tz=data["billing_tz"]), await timeline.load(db, s0))
+        data["initial_used_cycle"] = cycle_start(local_day(r.utcnow(), bz), data["cycle_day"])
+    if not data["initial_used_gb"]:
+        data["initial_used_cycle"] = None
     row = await db.get(DataPlan, provider)
     if row is None:
         row = DataPlan(provider=provider)
         db.add(row)
-    for k, v in body.model_dump().items():
+    for k, v in data.items():
         setattr(row, k, v)
-    audit.record(db, "network.plan_changed", actor_id=user.id, target=f"plan:{provider}", detail=body.model_dump())
+    audit.record(db, "network.plan_changed", actor_id=user.id, target=f"plan:{provider}", detail=body.model_dump(mode="json"))
     await db.commit()
     s = await _settings(request, db)
     return {"plans": await r.plan_status(db, s, r.utcnow())}

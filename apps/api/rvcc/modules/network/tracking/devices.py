@@ -29,6 +29,9 @@ from .parse import Identity, Interval
 from .zones import Timeline, as_zone, day_bounds, day_label, local_day
 
 
+ACTIVE_MIN_BYTES = 1000  # an interval with less than this (broadcasts, ARP) is not activity
+
+
 @dataclass
 class DeviceOptions:
     tz: "str | Timeline" = "UTC"
@@ -98,8 +101,10 @@ async def apply_identities(session: AsyncSession, router_id: str, rows: list[Ide
             dev.last_ip = idn.ip
         if idn.name and not dev.hostname:
             dev.hostname = idn.name
-        if idn.source == "neighbor" and (dev.online_at is None or idn.last_seen > dev.online_at):
-            dev.online_at, dev.online_source = idn.last_seen, "neighbor"
+        # An identity sighting (DHCP lease, neighbor cache) is polled every minute whether or not the device
+        # is there: it is recorded, but never taken as proof that the device is online (see presence.py).
+        if dev.last_identity_at is None or idn.last_seen > dev.last_identity_at:
+            dev.last_identity_at = idn.last_seen
         h = (await session.execute(select(IpHistory).where(
             IpHistory.router_id == router_id, IpHistory.ip == idn.ip, IpHistory.mac == idn.mac))).scalar_one_or_none()
         if h is None:
@@ -124,12 +129,24 @@ async def _reattribute(session: AsyncSession, router_id: str, ip: str, first_see
         DeviceInterval.router_id == router_id, DeviceInterval.ip == ip, DeviceInterval.device_id.is_(None),
         DeviceInterval.interval_ts >= first_seen - opt.backfill))).scalars().all()
     hours = set()
+    active: dict[int, datetime] = {}
     for iv in orphans:
         dev = attribute(list(rows), iv.interval_ts, opt)
         if dev is not None:
             iv.device_id = dev
             hours.add(_hour(iv.interval_ts))
+            if iv.sent_bytes + iv.received_bytes >= ACTIVE_MIN_BYTES:
+                active[dev] = max(active.get(dev, iv.interval_ts), iv.interval_ts)
+    await mark_active(session, active)
     return hours
+
+
+async def mark_active(session: AsyncSession, active: dict[int, datetime]) -> None:
+    """Newest interval with real traffic per device (last network activity)."""
+    for dev_id, t in active.items():
+        dev = await session.get(NetDevice, dev_id)
+        if dev is not None and (dev.last_activity_at is None or t > dev.last_activity_at):
+            dev.last_activity_at = t
 
 
 def _hour(ts: datetime) -> datetime:
@@ -150,6 +167,7 @@ async def ingest(session: AsyncSession, router_id: str, intervals: list[Interval
                                                                 IpHistory.ip.in_(ips)))).scalars():
             history[r.ip].append(r)
     new_ts: set[datetime] = set()
+    active: dict[int, datetime] = {}
     rows: dict[tuple[str, datetime], dict] = {}
     for iv in intervals:
         if iv.ts < cutoff or iv.ts > now + timedelta(minutes=10):  # too old to rebuild safely / from the future
@@ -165,9 +183,12 @@ async def ingest(session: AsyncSession, router_id: str, intervals: list[Interval
         chunk = values[i:i + 1000]
         inserted = (await session.execute(insert(DeviceInterval).values(chunk).on_conflict_do_nothing(
             constraint="uq_net_device_intervals_interval").returning(DeviceInterval.ip, DeviceInterval.interval_ts,
-                                                                     DeviceInterval.device_id))).all()
+                                                                     DeviceInterval.device_id, DeviceInterval.sent_bytes,
+                                                                     DeviceInterval.received_bytes))).all()
         res.duplicates += len(chunk) - len(inserted)  # already stored: skipped by the unique constraint
-        for ip, t, dev in inserted:
+        for ip, t, dev, sent, received in inserted:
+            if dev is not None and sent + received >= ACTIVE_MIN_BYTES:
+                active[dev] = max(active.get(dev, t), t)
             res.imported += 1
             res.unattributed += dev is None
             hours.add(_hour(t))
@@ -183,6 +204,7 @@ async def ingest(session: AsyncSession, router_id: str, intervals: list[Interval
         gap = (b - a).total_seconds()
         if gap > 1.5 * opt.period_s:
             res.missing_intervals += max(0, round(gap / opt.period_s) - 1)
+    await mark_active(session, active)
     await session.flush()
     await rebuild_hours(session, router_id, hours, opt.tz)
     res.hours = hours

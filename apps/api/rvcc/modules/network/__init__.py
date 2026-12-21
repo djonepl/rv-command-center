@@ -183,6 +183,7 @@ async def poll(ctx: JobContext, db: AsyncSession) -> list[telemetry.Reading]:
         return [telemetry.Reading(ENTITY, value, freshness_seconds=fresh)]
     raw = await read_router(s)
     value = _summarize(s, raw)
+    value["connected_devices"] = await _presence(raw.get("clients"), now)
     value["can_change_priority"] = s.allow_priority_change and not value.get("load_balance") \
         and isinstance((raw.get("kmwan_config") or {}).get("interfaces"), list)
     try:
@@ -196,8 +197,37 @@ async def poll(ctx: JobContext, db: AsyncSession) -> list[telemetry.Reading]:
     await _merge_starlink(db, value)
     measured = await probe(s.probe_targets) if value.get("active_wan") else None
     _fill_active(value, measured, rates)
+    await _connections(value, now)
     return [telemetry.Reading(ENTITY, value, source="glinet", freshness_seconds=fresh,
                               raw={"kmwan": raw["kmwan"], "kmwan_config": raw.get("kmwan_config"), "network": (raw["status"] or {}).get("network")})]
+
+
+async def _connections(value: dict, now) -> None:
+    """Record a change of the connection in use (connection history). Never costs the live status."""
+    try:
+        from rvcc.db import db as database
+
+        from .tracking import connections, importer
+        async with database.session() as session:
+            await connections.observe(session, value, now, importer.router_id())
+    except Exception:
+        log.exception("connection history update failed")
+
+
+async def _presence(clients, now) -> int | None:
+    """Device presence from the router's client list (usage tracking). Never costs the live status."""
+    if clients is None:
+        return None
+    try:
+        from rvcc.db import db as database
+
+        from .tracking import importer, presence
+        async with database.session() as session:
+            res = await presence.update_from_router(session, clients, now, importer.router_id())
+        return res["online"] if res else None
+    except Exception:
+        log.exception("device presence update failed")
+        return None
 
 
 async def _count_usage(db: AsyncSession, s: NetworkSettings, raw: dict, value: dict, now) -> None:

@@ -44,19 +44,49 @@ export interface Overview {
   info: { interface: string; name: string; today_down: number; today_up: number }[];
   router_uptime_s: number | null;
   health: Health;
+  health_summary: { state: "ok" | "warning" | "error" | "unknown"; problems: { key: string; name: string; state: string; detail: string | null }[] };
   has_data: boolean;
+  live: { series: Record<Provider, [number, number, number][]>; from: string; to: string };
+  top_devices: { id: number | null; name: string; icon: string | null; category: string | null; status: Presence; total_bytes: number }[];
+  connected: { count: number | null; source: "router" | "traffic"; recent: number };
+  current_stay: (StayUsage & { id: string; name: string }) | null;
+  connection: { active: string | null; since: string | null; observed_since: string | null; uptime_s: number | null };
+  recent_changes: ConnectionChange[];
 }
 
-export interface Period { key: string; label: string; start: string; end: string; days: number }
+export type Presence = "online" | "recent" | "offline" | "unknown";
+export const PRESENCE_LABEL: Record<Presence, string> = { online: "Online", recent: "Recently active", offline: "Offline", unknown: "Unknown" };
+
+export interface ConnectionChange {
+  id: number;
+  at: string;
+  from: string | null;
+  from_provider: string | null;
+  to: string | null;
+  to_provider: string | null;
+  kind: "automatic" | "manual" | "start" | "unknown";
+  reason: string;
+  carrier: string | null;
+  until: string | null;
+  duration_s: number;
+  ongoing: boolean;
+  stay: { id: string; name: string } | null;
+}
+
+export interface Period { key: string; label: string; start: string; end: string; days: number; start_at?: string | null; end_at?: string | null }
 export interface Bytes3 { down: number; up: number; total: number }
 export interface History {
   period: Period;
   tz: string;
-  days: ({ date: string; combined: number } & Record<Provider, Bytes3>)[];
+  days: ({ date: string; start: string; end: string; combined: number; coverage_pct: number; missing: boolean } & Record<Provider, Bytes3>)[];
+  resolution: string;
   totals: Record<Provider, Bytes3>;
   combined: Bytes3;
   info: { name: string; down: number; up: number }[];
   throughput: { resolution: string; series: Record<Provider, [number, number, number, number][]> };
+  coverage_pct: number;
+  monitoring_start: string | null;
+  partial: boolean;
   names: Record<Provider, string>;
 }
 
@@ -76,8 +106,17 @@ export interface DeviceRow {
   mac: string | null;
   macs: string[];
   ip: string | null;
-  status: "online" | "offline" | "unknown";
+  status: Presence;
+  status_label: string;
+  status_reason: string;
   last_seen: string | null;
+  last_activity_at: string | null;
+  last_identity_at: string | null;
+  router_seen_at: string | null;
+  router_online: boolean | null;
+  vendor: string | null;
+  randomized_mac: boolean;
+  notes: string;
   download_bytes: number;
   upload_bytes: number;
   total_bytes: number;
@@ -94,6 +133,8 @@ export interface DeviceList {
   groups: string[];
   people: { id: string; name: string }[];
   estimate_note: string;
+  status_counts: Record<Presence, number>;
+  presence: { router_at: string | null; router_fresh: boolean; devices_ok: boolean };
 }
 
 export interface DeviceDetail {
@@ -101,7 +142,9 @@ export interface DeviceDetail {
   device: {
     id: number; name: string; custom_name: string | null; hostname: string | null; router_name: string | null; icon: string | null;
     category: string | null; owner_id: string | null; owner: string | null; group: string | null; hidden: boolean; mac: string | null;
-    ip: string | null; notes: string; first_seen: string; last_seen: string; status: string;
+    ip: string | null; notes: string; first_seen: string; last_seen: string; status: Presence; status_label: string;
+    status_reason: string; last_activity_at: string | null; last_identity_at: string | null; router_seen_at: string | null;
+    vendor: string | null; randomized_mac: boolean;
   };
   days: { date: string; download_bytes: number; upload_bytes: number; total_bytes: number }[];
   total_bytes: number;
@@ -132,8 +175,25 @@ export interface Plan {
   days_in_cycle: number;
   days_remaining: number;
   used_gb: number;
-  daily_avg_gb: number;
-  projected_gb: number;
+  measured_gb: number;
+  offset_gb: number;
+  initial_used_gb: number | null;
+  initial_used_cycle: string | null;
+  billing_tz: string;
+  billing_tz_effective: string;
+  daily_avg_gb: number | null;
+  rolling7_avg_gb: number | null;
+  projected_gb: number | null;
+  insufficient_history: boolean;
+  monitored_hours: number;
+  coverage_pct: number;
+  monitoring_start: string;
+  partial: boolean;
+  cost_per_gb: number | null;
+  projected_cost_per_gb: number | null;
+  peak_day: { date: string; gb: number } | null;
+  active_pct: number | null;
+  active_hours: number | null;
   remaining_gb: number | null;
   pct: number | null;
   recommended_daily_gb: number | null;
@@ -172,6 +232,10 @@ export const useDevice = (id: number | null, p: PeriodSel) =>
 export const usePlans = () => useQuery<{ plans: Plan[]; tz: string }>({ queryKey: ["net-usage", "plans"], queryFn: () => api(`${T}/plans`), refetchInterval: 60_000 });
 export const useStayUsage = (enabled: boolean) =>
   useQuery<{ stays: Record<string, StayUsage> }>({ queryKey: ["net-usage", "stays"], queryFn: () => api(`${T}/stays`), refetchInterval: 120_000, enabled, retry: false });
+export const useConnections = (p: PeriodSel) =>
+  useQuery<{ period: Period; changes: ConnectionChange[]; active_share: Record<string, { seconds: number; pct: number }>;
+    counts: Record<string, number> }>({ queryKey: ["net-usage", "connections", p], queryFn: () => api(`${T}/connections?${periodQuery(p)}`),
+    refetchInterval: 60_000, enabled: p.period !== "custom" || !!(p.start && p.end) });
 export const useDiagnostics = (enabled: boolean) =>
   useQuery<Record<string, unknown>>({ queryKey: ["net-usage", "diagnostics"], queryFn: () => api(`${T}/diagnostics`), refetchInterval: 15_000, enabled });
 
@@ -230,9 +294,12 @@ export function duration(s: number | null | undefined): string {
 }
 
 export const PERIODS: [string, string][] = [
-  ["today", "Today"], ["yesterday", "Yesterday"], ["7d", "7 days"], ["30d", "30 days"], ["month", "This month"],
-  ["prev_month", "Last month"], ["cycle", "Billing cycle"], ["custom", "Custom"],
+  ["1h", "1 hour"], ["6h", "6 hours"], ["24h", "24 hours"], ["today", "Today"], ["yesterday", "Yesterday"], ["7d", "7 days"],
+  ["30d", "30 days"], ["month", "This month"], ["prev_month", "Last month"], ["cycle", "Billing cycle"], ["stay", "This stay"],
+  ["prev_stay", "Last stay"], ["custom", "Custom"],
 ];
+
+export const KIND_LABEL: Record<string, string> = { automatic: "Automatic", manual: "Manual", start: "Started watching", unknown: "Unknown" };
 
 export const DEVICE_ICONS: [string, string][] = [
   ["phone", "📱"], ["tablet", "📲"], ["laptop", "💻"], ["desktop", "🖥️"], ["tv", "📺"], ["game", "🎮"], ["speaker", "🔊"],

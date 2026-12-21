@@ -1154,7 +1154,7 @@ main:has(.cc-board) { max-width: 1680px; }
 .net-health.h-error .dot { background: var(--bad); }
 .net-health.h-ok strong { color: var(--good); } .net-health.h-stale strong { color: var(--warn); } .net-health.h-error strong { color: var(--bad); }
 .net-hbars ul { list-style: none; margin: 6px 0 0; padding: 0; }
-.net-hbar-row { display: grid; grid-template-columns: minmax(90px, 30%) 1fr auto; gap: 10px; align-items: center; width: 100%; background: none; border: 0; padding: 6px 0; min-height: 36px; text-align: left; border-radius: 0; }
+.net-hbar-row { display: grid; grid-template-columns: minmax(110px, 42%) 1fr auto; gap: 10px; align-items: center; width: 100%; background: none; border: 0; padding: 6px 0; min-height: 36px; text-align: left; border-radius: 0; }
 .net-hbar-row:disabled { cursor: default; opacity: 1; }
 .net-hbar-row:not(:disabled):hover .net-hbar-name { color: var(--accent-2); }
 .net-hbar-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1176,3 +1176,23 @@ main:has(.cc-board) { max-width: 1680px; }
 .stay-net-sum { display: flex; gap: 10px; align-items: center; width: 100%; background: var(--panel-2); border: 1px solid var(--border); padding: 8px 12px; min-height: 40px; text-align: left; }
 .stay-net-bar { flex: 1; display: flex; gap: 2px; height: 8px; border-radius: 4px; overflow: hidden; background: var(--panel); }
 .stay-net-bar i { display: block; height: 100%; }
+
+/* Internet: compact monitoring health, overview extras, device groups, connection kinds (0.30.0) */
+.net-monitor { margin-bottom: 12px; }
+.net-monitor-btn { display: inline-flex; align-items: center; gap: 8px; background: var(--panel); border: 1px solid var(--border); border-radius: 999px; padding: 6px 12px; }
+.net-monitor-btn .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+.net-monitor.m-ok .net-monitor-btn .dot { background: var(--good); }
+.net-monitor.m-warning .net-monitor-btn .dot { background: var(--warn); }
+.net-monitor.m-error .net-monitor-btn .dot { background: var(--bad); }
+.net-monitor .net-health-strip { margin-top: 10px; }
+.net-ov-3 { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+.net-changes { list-style: none; padding: 0; margin: 0 0 8px; display: grid; gap: 8px; }
+.net-kind { display: inline-block; font-size: 12px; padding: 0 6px; border-radius: 6px; border: 1px solid var(--border); }
+.net-kind.k-automatic { color: var(--warn); border-color: var(--warn); }
+.net-kind.k-manual { color: var(--accent, var(--good)); border-color: currentColor; }
+.net-st-recent { color: var(--warn); border-color: var(--warn); } .net-st-unknown { color: var(--muted); border-style: dashed; }
+.net-group-row td { background: var(--panel-2, var(--panel)); }
+.net-indent { padding-left: 26px !important; }
+.net-dev-filters { flex-wrap: wrap; gap: 10px; margin-bottom: 8px; }
+.net-hatch-line { stroke: var(--muted); stroke-width: 1.5; opacity: 0.45; }
+.net-missing { opacity: 0.6; }

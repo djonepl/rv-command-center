@@ -26,7 +26,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .models import WanDaily, WanHourly, WanSample, WanState
+from .models import CoverageHourly, WanDaily, WanHourly, WanSample, WanState
 from .parse import WanPayload
 from .zones import Timeline, as_zone, day_bounds, day_label, local_day
 
@@ -123,6 +123,21 @@ class WanResult:
     days: set[date]
 
 
+COVER_GAP_S = 600  # a longer gap between WAN samples is unmonitored time
+
+
+def split_hours(start: datetime, end: datetime) -> list[tuple[datetime, float]]:
+    """[(UTC hour, seconds of start..end in it)]."""
+    out = []
+    t = start
+    while t < end:
+        hour = t.replace(minute=0, second=0, microsecond=0)
+        nxt = min(end, hour + timedelta(hours=1))
+        out.append((hour, (nxt - t).total_seconds()))
+        t = nxt
+    return out
+
+
 async def ingest(session: AsyncSession, router_id: str, p: WanPayload, *, max_bps: float, tz: "str | Timeline",
                  commit: bool = True, rebuild: bool = True) -> WanResult:
     """Apply one router sample (see ingest_batch)."""
@@ -143,6 +158,8 @@ async def ingest_batch(session: AsyncSession, router_id: str, payloads: list[Wan
         select(WanState).where(WanState.router_id == router_id).with_for_update())).scalars()}
     samples: list[dict] = []
     hours: dict[tuple[str, datetime], list[float]] = {}
+    coverage: dict[datetime, float] = {}
+    last_ts = max((st.sample_ts for st in states.values()), default=None)
 
     def add_hour(iface: str, hour: datetime, rx: int, tx: int, secs: float, o: Outcome) -> None:
         h = hours.setdefault((iface, hour), [0, 0, 0.0, 0.0, 0.0])
@@ -153,6 +170,11 @@ async def ingest_batch(session: AsyncSession, router_id: str, payloads: list[Wan
         h[4] = max(h[4], o.tx_bps or 0.0)
 
     for p in payloads:
+        if last_ts is None or p.ts > last_ts:  # monitored time: consecutive samples up to COVER_GAP_S apart
+            if last_ts is not None and (p.ts - last_ts).total_seconds() <= COVER_GAP_S:
+                for hour, secs in split_hours(last_ts, p.ts):
+                    coverage[hour] = coverage.get(hour, 0.0) + secs
+            last_ts = p.ts
         for name, s in sorted(p.interfaces.items()):
             state = states.get(name)
             prev = Prev(state.boot_id, state.sample_ts, state.rx_bytes, state.tx_bytes) if state else None
@@ -194,6 +216,11 @@ async def ingest_batch(session: AsyncSession, router_id: str, payloads: list[Wan
                   "seconds": WanHourly.seconds + ex.seconds,
                   "max_rx_bps": func.greatest(WanHourly.max_rx_bps, ex.max_rx_bps),
                   "max_tx_bps": func.greatest(WanHourly.max_tx_bps, ex.max_tx_bps)}))
+    if coverage:
+        stmt = insert(CoverageHourly).values([dict(router_id=router_id, hour=h, covered_s=v) for h, v in coverage.items()])
+        await session.execute(stmt.on_conflict_do_update(
+            index_elements=[CoverageHourly.router_id, CoverageHourly.hour],
+            set_={"covered_s": func.least(3600.0, CoverageHourly.covered_s + stmt.excluded.covered_s)}))
     await session.flush()
     if rebuild:
         for d in sorted(days):

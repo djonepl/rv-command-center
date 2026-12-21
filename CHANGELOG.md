@@ -4,6 +4,24 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-21
+
+### Added
+- **Device presence**: Online, Recently active, Offline or Unknown, from the router's live client list plus BandwidthD traffic. A DHCP lease or neighbor entry alone no longer counts as online. Last activity is shown separately from the last time the device was seen.
+- **Device list**: MAC vendor (local lookup), randomized MAC detection, notes, group by device / owner / category / group with totals, status filters, *hide zero usage*.
+- **Connections tab**: history of connection changes (from, to, duration, reason, stay, automatic or manual) and the share of time each connection was in use. Recording starts with this version.
+- **Overview**: live 15-minute download/upload graph, today's top 5 devices, connected devices, current stay, connection uptime and recent changes. The six health cards moved to Diagnostics; a compact monitoring line shows warnings only when something is wrong.
+- **History periods**: last hour, 6 hours, 24 hours, this stay and last stay, with resolution that adapts to the period. Unmonitored time is shown as missing, not zero.
+- **Plans**: monitored daily average, 7-day average, peak day, % of time in use, monthly cost and cost per GB (also for unlimited plans), usage entered from before monitoring began, and a billing time zone per provider.
+
+### Fixed
+- Projections and averages divide by monitored time, not calendar days, and say *insufficient history* until 24 hours are monitored. Partial cycles are flagged.
+- The unusual-device alert's 14-day average counts only monitored days.
+- History for periods of 2 days or less failed with a server error (number type mix-up in the speed series).
+
+### Upgrade notes
+- Migration 0025 adds presence fields, hourly monitoring coverage (backfilled from existing WAN samples), the connection history table and plan fields. No data is changed or removed. SQLite retention on the archive is still not enabled by RVCC.
+
 ## [0.29.1] - 2026-12-21
 
 ### Fixed
