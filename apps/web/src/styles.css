@@ -1129,3 +1129,50 @@ main:has(.cc-board) { max-width: 1680px; }
 .sd-picker .row { flex-wrap: wrap; gap: 8px; }
 .sd-history { margin: 12px 0; }
 .sd-chart { margin: 8px 0; }
+
+/* ---- Internet usage tracking ---- */
+:root, [data-theme="dark"] { --net-starlink: #338ced; --net-cellular: #e76624; }
+[data-theme="light"] { --net-starlink: #257de0; --net-cellular: #f47230; }
+.net-tabs { margin-bottom: 14px; overflow-x: auto; }
+.net-tabs a { white-space: nowrap; }
+.net-toolbar { margin-bottom: 12px; }
+.net-period { display: flex; flex-direction: column; gap: 8px; }
+.net-seg { flex-wrap: wrap; }
+.net-seg button { padding: 8px 12px; min-height: 40px; }
+.net-ov { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin-bottom: 14px; }
+.net-ov .tile { margin: 0; }
+.net-big { font-size: 28px; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.2; }
+.net-facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 10px 0; }
+.net-facts dt { color: var(--muted); font-size: 14px; }
+.net-facts dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.net-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: baseline; }
+.net-health-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; margin-bottom: 14px; }
+.net-health { display: flex; gap: 10px; align-items: flex-start; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+.net-health .dot { width: 10px; height: 10px; border-radius: 50%; margin-top: 6px; flex-shrink: 0; background: var(--muted); }
+.net-health.h-ok .dot { background: var(--good); }
+.net-health.h-stale .dot { background: var(--warn); }
+.net-health.h-error .dot { background: var(--bad); }
+.net-health.h-ok strong { color: var(--good); } .net-health.h-stale strong { color: var(--warn); } .net-health.h-error strong { color: var(--bad); }
+.net-hbars ul { list-style: none; margin: 6px 0 0; padding: 0; }
+.net-hbar-row { display: grid; grid-template-columns: minmax(90px, 30%) 1fr auto; gap: 10px; align-items: center; width: 100%; background: none; border: 0; padding: 6px 0; min-height: 36px; text-align: left; border-radius: 0; }
+.net-hbar-row:disabled { cursor: default; opacity: 1; }
+.net-hbar-row:not(:disabled):hover .net-hbar-name { color: var(--accent-2); }
+.net-hbar-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.net-hbar-track { height: 12px; background: var(--panel-2); border-radius: 4px; overflow: hidden; }
+.net-hbar-track i { display: block; height: 100%; border-radius: 0 4px 4px 0; min-width: 2px; }
+.net-hbar-val { font-variant-numeric: tabular-nums; white-space: nowrap; font-size: 14px; }
+.net-table-wrap { overflow-x: auto; }
+.net-devices { min-width: 760px; }
+.net-sort { background: none; border: 0; padding: 0; min-height: 0; color: var(--muted); font: inherit; font-weight: 500; }
+.net-devname { background: none; border: 0; padding: 0; min-height: 0; color: var(--text); font: inherit; text-align: left; font-weight: 600; }
+.net-devname:hover { color: var(--accent-2); }
+.net-devtitle { margin: 0; font-size: 22px; }
+.net-st-online { color: var(--good); border-color: var(--good); } .net-st-offline { color: var(--muted); }
+.net-sub { margin-top: 18px; }
+.net-plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; }
+.net-plans .tile { margin: 0; }
+.net-raw { max-height: 320px; overflow: auto; background: var(--panel-2); border-radius: 8px; padding: 10px; font-size: 12px; white-space: pre-wrap; }
+.stay-net { margin: 8px 0; }
+.stay-net-sum { display: flex; gap: 10px; align-items: center; width: 100%; background: var(--panel-2); border: 1px solid var(--border); padding: 8px 12px; min-height: 40px; text-align: left; }
+.stay-net-bar { flex: 1; display: flex; gap: 2px; height: 8px; border-radius: 4px; overflow: hidden; background: var(--panel); }
+.stay-net-bar i { display: block; height: 100%; }

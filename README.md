@@ -46,6 +46,7 @@ Open `http://<server-ip>:8088`. The first visit asks you to create the admin acc
 - [docs/SMART-OUTLETS.md](docs/SMART-OUTLETS.md): smart plugs of any make (Wyze Outdoor Plug first) through Home Assistant: control, energy, Wi-Fi, schedules, checklist
 - [docs/ANNOUNCEMENTS.md](docs/ANNOUNCEMENTS.md): spoken alerts on Home Assistant speakers (Piper TTS, Sonos announce): filters, quiet hours, repeats, manual and test announcements, history
 - [docs/SONOS.md](docs/SONOS.md): Sonos Now Playing card through Home Assistant: artwork, progress, speaker selector, playback controls
+- [docs/NETWORK-USAGE.md](docs/NETWORK-USAGE.md): Starlink and Cellular data usage, device traffic, data plans and stays, read-only from the rvcc-archive collector (mount, permissions, SELinux)
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the system fits together
 - [docs/MODULES.md](docs/MODULES.md): the module contract and how to add a module
 - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md): installing, updating, backups, HTTPS

@@ -102,14 +102,14 @@ STARLINK_INFO_ALERTS: dict[str, tuple[str, str]] = {
 }
 
 
-def connectivity_conditions(views: dict[str, telemetry.ReadingView]) -> list[Condition]:
+def connectivity_conditions(views: dict[str, telemetry.ReadingView], failover: bool = True) -> list[Condition]:
     """Internet failover, Starlink dish alerts and Wi-Fi access points that dropped off."""
     out: list[Condition] = []
     net = views.get("network.status")
     if net and net.status in ("live", "demo") and isinstance(net.value, dict):
         if net.value.get("active_wan") is None and net.value.get("wans"):
             out.append(Condition("network:offline", "warning", "No internet connection", "", "network", "network.status"))
-        elif net.value.get("failover_active"):
+        elif net.value.get("failover_active") and failover:
             out.append(Condition("network:failover", "info", f"Using backup internet: {net.value.get('active_wan')}",
                                  "The primary connection is down.", "network", "network.status"))
     sl = views.get("starlink.status")
@@ -160,7 +160,7 @@ async def evaluate(session: AsyncSession, registry, settings: AlertSettings) -> 
             found[c.key] = c
     views = {k: telemetry.view(k, rows.get(k), at) for k in extra[1:]
              if registry is None or registry.is_enabled(k.split(".")[0])}
-    for c in connectivity_conditions(views):
+    for c in connectivity_conditions(views, failover=registry is None or registry.settings_for("network").get("alert_failover", True) is not False):
         found[c.key] = c
     if settings.weather_alerts and (registry is None or registry.is_enabled("weather")):
         for c in weather_conditions(telemetry.view("weather.current", rows.get("weather.current"), at)):

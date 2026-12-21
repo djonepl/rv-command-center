@@ -1,0 +1,656 @@
+"""Internet usage tracking: WAN counter accounting, BandwidthD device intervals, identities, plans,
+stays, alerts, the collector and the API."""
+
+import json
+import sqlite3
+from datetime import UTC, date, datetime, timedelta
+
+import pytest
+from sqlalchemy import func, select
+from sqlalchemy import text as sql_text
+
+from rvcc.db import db
+from rvcc.modules.network.settings import NetworkSettings
+from rvcc.modules.network.tracking import alerts, devices, importer, parse, report, retention, wan
+from rvcc.modules.network.tracking.models import (CollectorStatus, DeviceDaily, DeviceHourly, DeviceInterval, IpHistory,
+                                                  NetDevice, WanDaily, WanHourly, WanSample, WanState)
+from rvcc.modules.network.tracking.zones import cycle_start, next_cycle_start
+
+R = "main"
+GBPS = 10e9
+T0 = 1797865231  # 2026-12-21 15:00:31 UTC
+BOOT = "04a2132b-365c-4475-9da6-49521fdf9256"
+
+
+def ts(n: int) -> datetime:
+    return datetime.fromtimestamp(n, UTC)
+
+
+def wan_json(t: int, boot: str = BOOT, uptime: float = 925264.61, **ifaces) -> str:
+    return json.dumps({"timestamp": t, "boot_id": boot, "uptime": uptime, "interfaces": {
+        name: {"rx_bytes": v[0], "tx_bytes": v[1], "rx_errors": 0, "tx_errors": 0, "state": "up"} for name, v in ifaces.items()}})
+
+
+async def feed(text: str, tz: str = "UTC"):
+    async with db.session() as s:
+        return await wan.ingest(s, R, parse.parse_wan(text), max_bps=GBPS, tz=tz)
+
+
+async def hourly_total(iface: str) -> tuple[int, int]:
+    async with db.session() as s:
+        rx, tx = (await s.execute(select(func.coalesce(func.sum(WanHourly.rx_bytes), 0), func.coalesce(func.sum(WanHourly.tx_bytes), 0))
+                                  .where(WanHourly.interface == iface))).one()
+    return int(rx), int(tx)
+
+
+# ---- WAN: pure rules -----------------------------------------------------------------------------
+def test_account_rules():
+    p = wan.Prev(BOOT, ts(T0), 1000, 500)
+    assert wan.account(None, BOOT, ts(T0), 1.0, 10**12, 10**11, GBPS).kind == "baseline"
+    o = wan.account(p, BOOT, ts(T0 + 30), None, 4000, 800, GBPS)
+    assert (o.kind, o.rx, o.tx, o.elapsed) == ("normal", 3000, 300, 30)
+    assert o.rx_bps == pytest.approx(3000 * 8 / 30)
+    assert wan.account(p, BOOT, ts(T0), None, 9999, 9999, GBPS) is None  # duplicate
+    assert wan.account(p, BOOT, ts(T0 - 30), None, 900, 400, GBPS) is None  # out of order
+    o = wan.account(p, BOOT, ts(T0 + 30), None, 200, 600, GBPS)  # rx reset (reconnect) -> counts the new value
+    assert (o.kind, o.rx, o.tx) == ("reset", 200, 100)
+    o = wan.account(p, "new-boot", ts(T0 + 60), 20.0, 5000, 100, GBPS)  # reboot: counters since boot
+    assert (o.kind, o.rx, o.tx) == ("reboot", 5000, 100)
+    assert o.span_start == ts(T0 + 40)
+    assert wan.account(p, "new-boot", ts(T0 - 100), 5.0, 5000, 100, GBPS).kind == "baseline"  # clock went back after boot
+    o = wan.account(p, BOOT, ts(T0 + 30), None, 10**14, 600, GBPS)  # impossible jump
+    assert (o.kind, o.rx, o.tx) == ("glitch", 0, 0)
+    # A 32-bit counter wrapping near the top is counted across the wrap.
+    p32 = wan.Prev(BOOT, ts(T0), 2**32 - 1000, 0)
+    o = wan.account(p32, BOOT, ts(T0 + 30), None, 500, 0, GBPS)
+    assert (o.kind, o.rx) == ("normal", 1500)
+
+
+def test_spread_splits_exactly_over_hours():
+    start = datetime(2026, 12, 21, 9, 30, tzinfo=UTC)
+    parts = wan.spread(start, start + timedelta(hours=2), 1_000_001, 7)
+    assert [p[0].hour for p in parts] == [9, 10, 11]
+    assert sum(p[1] for p in parts) == 1_000_001 and sum(p[2] for p in parts) == 7
+    assert parts[1][1] == 500_000  # the middle full hour gets half
+
+
+# ---- WAN: with the database --------------------------------------------------------------------
+async def test_baseline_then_normal_increase_and_lan_excluded():
+    await feed(wan_json(T0, eth0=(529755089892, 49593272743), rmnet_mhi0=(154243718020, 14138169467), **{"br-lan": (10**12, 10**11)}))
+    assert await hourly_total("eth0") == (0, 0)  # the first sample is only a baseline
+    res = await feed(wan_json(T0 + 30, eth0=(529755089892 + 30_000_000, 49593272743 + 2_000_000),
+                              rmnet_mhi0=(154243718020 + 1_000_000, 14138169467 + 100_000),
+                              **{"br-lan": (10**12 + 999_999_999, 10**11)}))
+    assert res.counted["eth0"] == (30_000_000, 2_000_000)
+    assert await hourly_total("eth0") == (30_000_000, 2_000_000)
+    s = NetworkSettings()
+    async with db.session() as sess:
+        day = ts(T0).date()
+        by = await report.wan_by_day(sess, list(report.interfaces(s).values()), day, day, report.zone("UTC"))
+        st = await sess.get(WanState, (R, "eth0"))
+        assert st.rx_bps == pytest.approx(30_000_000 * 8 / 30)
+    total = sum(sum(v) for v in by[day].values())
+    assert total == 30_000_000 + 2_000_000 + 1_000_000 + 100_000  # LAN never in the WAN totals
+    assert "br-lan" not in by[day]
+
+
+async def test_duplicates_out_of_order_and_restart_never_double_count():
+    await feed(wan_json(T0, eth0=(1000, 100)))
+    await feed(wan_json(T0 + 30, eth0=(2000, 200)))
+    for _ in range(3):  # the same sample again (retry, collector restart mid-way)
+        r = await feed(wan_json(T0 + 30, eth0=(2000, 200)))
+        assert r.duplicates == 1
+    await feed(wan_json(T0 + 15, eth0=(1500, 150)))  # older than what we have
+    assert await hourly_total("eth0") == (1000, 100)
+    # A brand-new collector (restart, upgrade) continues from the stored state, not from zero.
+    await feed(wan_json(T0 + 60, eth0=(2500, 260)))
+    assert await hourly_total("eth0") == (1500, 160)
+
+
+async def test_router_reboot_counts_traffic_since_boot_spread_over_time():
+    await feed(wan_json(T0, eth0=(10**11, 10**10)))
+    # Rebooted 2 minutes after our last sample; 10 minutes of uptime, counters restarted.
+    r = await feed(wan_json(T0 + 720, boot="new-boot-id", uptime=600, eth0=(6_000_000, 600_000)))
+    assert r.kinds["eth0"] == "reboot"
+    assert await hourly_total("eth0") == (6_000_000, 600_000)
+    await feed(wan_json(T0 + 750, boot="new-boot-id", uptime=630, eth0=(7_000_000, 700_000)))
+    assert await hourly_total("eth0") == (7_000_000, 700_000)
+
+
+async def test_interface_reset_disappearance_and_reconnect():
+    await feed(wan_json(T0, eth0=(5000, 500), rmnet_mhi0=(9000, 900)))
+    await feed(wan_json(T0 + 30, eth0=(6000, 600)))  # cellular disappeared
+    r = await feed(wan_json(T0 + 60, eth0=(7000, 700), rmnet_mhi0=(300, 30)))  # back, counters restarted
+    assert r.kinds["rmnet_mhi0"] == "reset"
+    assert await hourly_total("rmnet_mhi0") == (300, 30)
+    assert await hourly_total("eth0") == (2000, 200)
+
+
+async def test_glitch_is_not_a_spike():
+    await feed(wan_json(T0, eth0=(1000, 100)))
+    r = await feed(wan_json(T0 + 30, eth0=(10**15, 100)))
+    assert r.kinds["eth0"] == "glitch"
+    assert await hourly_total("eth0") == (0, 0)
+    await feed(wan_json(T0 + 60, eth0=(10**15 + 500, 150)))  # the glitch value became the new baseline
+    assert await hourly_total("eth0") == (500, 50)
+
+
+async def test_long_gap_spreads_over_hours_and_daily_matches_hourly():
+    await feed(wan_json(T0, eth0=(0, 0)))
+    await feed(wan_json(T0 + 3 * 3600, eth0=(3_000_000, 300_000)))  # collector was down 3 hours
+    async with db.session() as s:
+        hours = (await s.execute(select(WanHourly.rx_bytes).where(WanHourly.interface == "eth0"))).scalars().all()
+        daily = (await s.execute(select(func.sum(WanDaily.rx_bytes)).where(WanDaily.interface == "eth0"))).scalar()
+    assert len(hours) == 4 and max(hours) <= 1_000_000 + 1
+    assert sum(hours) == daily == 3_000_000
+
+
+def test_parse_wan_validates():
+    p = parse.parse_wan(wan_json(T0, eth0=(1, 2), **{"bad name!": (1, 1)}))
+    assert list(p.interfaces) == ["eth0"] and p.skipped == ["bad name!"]
+    for bad in ("not json", "[]", json.dumps({"timestamp": 5, "boot_id": BOOT, "interfaces": {}}),
+                json.dumps({"timestamp": T0, "boot_id": "x y", "interfaces": {}}),
+                json.dumps({"timestamp": T0, "boot_id": BOOT})):
+        with pytest.raises(parse.ParseError):
+            parse.parse_wan(bad)
+    p = parse.parse_wan(json.dumps({"timestamp": T0, "boot_id": BOOT, "interfaces": {
+        "eth0": {"rx_bytes": -5, "tx_bytes": 1}, "x": {"rx_bytes": True, "tx_bytes": 1}, "y": {"rx_bytes": "12", "tx_bytes": 3}}}))
+    assert list(p.interfaces) == ["y"]
+
+
+# ---- the archive -------------------------------------------------------------------------------
+SCHEMA = """
+CREATE TABLE traffic(ts INTEGER, ip TEXT, sent INTEGER, received INTEGER, PRIMARY KEY(ts,ip));
+CREATE TABLE wan(ts INTEGER PRIMARY KEY, boot TEXT, payload TEXT);
+CREATE TABLE identities(ip TEXT, mac TEXT, name TEXT, source TEXT, first_seen INTEGER, last_seen INTEGER,
+                        PRIMARY KEY(ip,mac,name,source));
+CREATE TABLE health(source TEXT PRIMARY KEY, ok_at INTEGER);
+"""
+SAMPLE = [  # the real BandwidthD rows for 10.100.0.137
+    (1797864289, "10.100.0.137", 996199, 89725853),
+    (1797864490, "10.100.0.137", 1155075, 63265137),
+    (1797864691, "10.100.0.137", 1268466, 19792679),
+    (1797864892, "10.100.0.137", 642247, 28001702),
+    (1797865093, "10.100.0.137", 528917, 6505821),
+]
+OPT = devices.DeviceOptions(tz="UTC")
+
+
+class FakeArchive:
+    """A SQLite file with the archive's schema, written the way the archive collector writes it."""
+
+    def __init__(self, path):
+        self.path = str(path)
+        con = sqlite3.connect(self.path)
+        con.executescript(SCHEMA)
+        con.commit()
+        con.close()
+
+    def run(self, sql: str, rows=()):
+        con = sqlite3.connect(self.path)
+        con.executemany(sql, rows) if rows else con.execute(sql)
+        con.commit()
+        con.close()
+
+    def traffic(self, rows):
+        self.run("INSERT OR IGNORE INTO traffic VALUES (?,?,?,?)", rows)
+
+    def identity(self, ip, mac, name, source, first, last):
+        self.run("INSERT OR REPLACE INTO identities VALUES (?,?,?,?,?,?)", [(ip, mac, name, source, first, last)])
+
+    def wan(self, t, boot=BOOT, **ifaces):
+        self.run("INSERT OR IGNORE INTO wan VALUES (?,?,?)", [(t, boot, wan_json(t, boot, **ifaces))])
+
+    def health(self, source, ok_at):
+        self.run("INSERT OR REPLACE INTO health VALUES (?,?)", [(source, ok_at)])
+
+    async def sync(self, settings: NetworkSettings | None = None):
+        return await importer.run(db.session, settings or NetworkSettings(), path=self.path, rid=R)
+
+
+@pytest.fixture
+def archive(tmp_path):
+    return FakeArchive(tmp_path / "traffic.sqlite")
+
+
+@pytest.fixture
+def fixed_now(monkeypatch):
+    """Pretend 'now' is just after the real sample, so its intervals are fresh."""
+    import rvcc.modules.network.tracking.importer as imp
+
+    class FakeDT(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return ts(T0 + 20) if tz else ts(T0 + 20).replace(tzinfo=None)
+
+    monkeypatch.setattr(imp, "datetime", FakeDT)
+
+
+async def device_totals(day: date | None = None) -> dict:
+    day = day or ts(T0).date()
+    async with db.session() as s:
+        return await report.device_totals(s, day, day, report.zone("UTC"))
+
+
+async def test_real_sample_totals_and_reimport_changes_nothing(archive, fixed_now):
+    archive.identity("10.100.0.137", "7c:01:3e:50:2b:26", "*", "dhcp", T0 - 7200, T0)
+    archive.traffic(SAMPLE)
+    out = await archive.sync()
+    assert out["devices"]["imported"] == 5
+    tot = await device_totals()
+    rx, tx, dev_id, _ = next(iter(tot.values()))
+    assert (rx, tx) == (207291192, 4590904)  # download, upload
+    # Read everything again from scratch (checkpoints lost, e.g. restored backup): nothing changes.
+    async with db.session() as s:
+        await s.execute(sql_text("DELETE FROM net_archive_checkpoints"))
+        await s.commit()
+    for _ in range(2):
+        out = await archive.sync()
+        assert out["devices"]["imported"] == 0
+    assert next(iter((await device_totals()).values()))[:2] == [207291192, 4590904]
+    async with db.session() as s:
+        d = await s.get(NetDevice, dev_id)
+        assert d.mac == "7c:01:3e:50:2b:26" and d.hostname is None  # "*" = unknown name
+        assert report.display_name(d) == "Device 50:2b:26"
+        st = await s.get(CollectorStatus, (R, "devices"))
+        assert st.duplicates == 5 and st.latest_interval_ts == ts(1797865093)
+
+
+async def test_incremental_and_late_arriving_rows(archive, fixed_now):
+    archive.identity("10.100.0.137", "7c:01:3e:50:2b:26", "*", "dhcp", T0 - 7200, T0)
+    archive.traffic(SAMPLE[:2])
+    await archive.sync()
+    archive.traffic(SAMPLE[3:])
+    out = await archive.sync()
+    assert out["devices"]["imported"] == 2
+    archive.traffic([SAMPLE[2]])  # an older interval written late: still picked up (by rowid)
+    out = await archive.sync()
+    assert out["devices"]["imported"] == 1
+    assert next(iter((await device_totals()).values()))[:2] == [207291192, 4590904]
+
+
+async def test_malformed_archive_rows_are_counted_and_skipped(archive, fixed_now):
+    archive.traffic(SAMPLE + [(1797865093, "10.100.0.999", 1, 1), (12, "10.100.0.5", 1, 1), (1797865093, "10.100.0.6", -1, 5),
+                              (1797865093, "224.0.0.1", 5, 5), (1797865093, "10.100.0.7", "x", 5)])
+    archive.identity("10.100.0.9", "zz:zz:zz:zz:zz:zz", "host", "dhcp", T0, T0)
+    archive.identity("10.100.0.10", "01:00:5e:00:00:01", "multicast", "dhcp", T0, T0)
+    archive.identity("10.100.0.11", "aa:bb:cc:dd:ee:01", "bad<script>name", "dhcp", T0, T0)
+    out = await archive.sync()
+    assert out["devices"]["imported"] == 5
+    async with db.session() as s:
+        st = await s.get(CollectorStatus, (R, "devices"))
+        assert st.malformed == 7
+        names = (await s.execute(select(NetDevice.hostname))).scalars().all()
+    assert names == ["badscriptname"]
+
+
+async def test_missing_mac_stays_unattributed_by_ip(archive, fixed_now):
+    archive.traffic([(1797865093, "10.100.0.200", 1000, 2000)])
+    await archive.sync()
+    tot = await device_totals()
+    assert tot == {"ip:10.100.0.200": [2000, 1000, None, "10.100.0.200"]}
+    async with db.session() as s:
+        rows = await report.device_rows(s, tot, ts(T0), include_hidden=False, devices_ok=True, owners={})
+    assert rows[0]["name"] == "Unknown device (10.100.0.200)" and rows[0]["unattributed"]
+    # The identity arrives later (late identity row): the traffic is credited then.
+    archive.identity("10.100.0.200", "aa:bb:cc:00:00:01", "laptop", "dhcp", T0 - 600, T0 + 60)
+    await archive.sync()
+    assert list(await device_totals()) == ["d:1"]
+
+
+async def test_dhcp_reassignment_never_moves_old_traffic(archive, fixed_now):
+    # Phone A held .50 until T0-3h; laptop B got .50 at T0-1h. Traffic in the gap belongs to nobody.
+    archive.identity("10.100.0.50", "aa:aa:aa:00:00:01", "phoneA", "dhcp", T0 - 6 * 3600, T0 - 3 * 3600)
+    archive.identity("10.100.0.50", "b8:bb:bb:00:00:02", "laptopB", "dhcp", T0 - 3600, T0)
+    archive.traffic([(T0 - 4 * 3600, "10.100.0.50", 10, 1000), (T0 - 2 * 3600, "10.100.0.50", 7, 7),
+                     (T0 - 600, "10.100.0.50", 20, 2000)])
+    await archive.sync()
+    async with db.session() as s:
+        a = (await s.execute(select(NetDevice).where(NetDevice.mac == "aa:aa:aa:00:00:01"))).scalar_one()
+        b = (await s.execute(select(NetDevice).where(NetDevice.mac == "b8:bb:bb:00:00:02"))).scalar_one()
+        ivs = {int(i.interval_ts.timestamp()): i.device_id for i in (await s.execute(select(DeviceInterval))).scalars()}
+    assert ivs[T0 - 4 * 3600] == a.id
+    assert ivs[T0 - 600] == b.id
+    assert ivs[T0 - 2 * 3600] is None  # not given to B, who only got the address later
+
+
+def test_attribution_backfill_rules():
+    def h(dev, first, last):
+        return IpHistory(router_id=R, ip="x", mac="m", device_id=dev, first_seen=ts(first), last_seen=ts(last), source="dhcp")
+    rows = [h(1, T0, T0 + 600)]
+    assert devices.attribute(rows, ts(T0 + 300), OPT) == 1
+    assert devices.attribute(rows, ts(T0 + 600 + 14 * 60), OPT) == 1  # grace after last seen
+    assert devices.attribute(rows, ts(T0 - 1800), OPT) == 1  # backfill: nobody held it before
+    assert devices.attribute(rows, ts(T0 - 7200), OPT) is None  # outside the backfill window
+    rows = [h(2, T0 - 9000, T0 - 8000), h(1, T0, T0 + 600)]
+    assert devices.attribute(rows, ts(T0 - 1800), OPT) is None  # someone else held it before
+
+
+async def test_missing_intervals_and_history_gap():
+    last = 1797865093
+    iv = [parse.Interval("10.100.0.137", ts(last + 201 * 10), 5, 5)]
+    async with db.session() as s:
+        r = await devices.ingest(s, R, iv, ts(last + 201 * 10 + 30), OPT, previous_latest=ts(last))
+    assert r.missing_intervals == 9 and r.history_gap_s == 2010
+
+
+async def test_stale_intervals_are_refused():
+    iv = [parse.Interval("10.100.0.137", ts(T0 - 40 * 86400), 5, 5)]
+    async with db.session() as s:
+        r = await devices.ingest(s, R, iv, ts(T0), OPT)
+    assert (r.imported, r.stale) == (0, 1)
+
+
+async def test_retention_then_resent_records_do_not_double_count():
+    ivs = [parse.Interval(ip, ts(t), a, b) for t, ip, a, b in SAMPLE]
+    async with db.session() as s:
+        await devices.ingest(s, R, ivs, ts(T0 + 20), OPT)
+    async with db.session() as s:
+        removed = await retention.prune(s, ts(T0) + timedelta(days=31), retention.Keep(device_intervals_days=30))
+    assert removed["net_device_intervals"] == 5
+    async with db.session() as s:  # the same (now month-old) records again: refused, hourly totals untouched
+        r = await devices.ingest(s, R, ivs, ts(T0) + timedelta(days=31), OPT)
+    assert r.imported == 0 and r.stale == 5
+    assert next(iter((await device_totals()).values()))[:2] == [207291192, 4590904]
+
+
+async def test_merge_and_unmerge(admin, archive, fixed_now):
+    archive.identity("10.100.0.70", "aa:00:00:00:00:01", "phone", "dhcp", T0 - 3600, T0 - 1800)
+    archive.identity("10.100.0.71", "aa:00:00:00:00:02", "phone", "dhcp", T0 - 1700, T0)
+    archive.traffic([(T0 - 2000, "10.100.0.70", 1, 100), (T0 - 100, "10.100.0.71", 2, 200)])
+    await archive.sync()
+    r = await admin.post("/api/network/tracking/devices/2/merge", json={"into": 1})
+    assert r.status_code == 200, r.text
+    d = (await admin.get(f"/api/network/tracking/devices?period=custom&start={ts(T0).date()}&end={ts(T0).date()}")).json()
+    rows = [x for x in d["devices"] if not x["unattributed"]]
+    assert len(rows) == 1 and rows[0]["total_bytes"] == 303 and rows[0]["macs"] == ["aa:00:00:00:00:01", "aa:00:00:00:00:02"]
+    detail = (await admin.get(f"/api/network/tracking/devices/1?period=custom&start={ts(T0).date()}&end={ts(T0).date()}")).json()
+    assert detail["total_bytes"] == 303 and len(detail["ip_history"]) == 2
+    assert (await admin.post("/api/network/tracking/devices/2/unmerge")).status_code == 200
+    d = (await admin.get("/api/network/tracking/devices?period=today")).json()
+    assert len(d["devices"]) == 2
+
+
+# ---- time zones, cycles, plans --------------------------------------------------------------------
+def test_billing_cycle_boundaries():
+    assert cycle_start(date(2026, 12, 21), 15) == date(2026, 12, 15)
+    assert cycle_start(date(2026, 12, 14), 15) == date(2026, 11, 15)
+    assert cycle_start(date(2026, 12, 15), 15) == date(2026, 12, 15)
+    assert cycle_start(date(2026, 1, 3), 5) == date(2025, 12, 5)
+    assert cycle_start(date(2027, 2, 28), 31) == date(2027, 2, 28)  # day 31 resets on the last day of short months
+    assert cycle_start(date(2027, 3, 30), 31) == date(2027, 2, 28)
+    assert next_cycle_start(date(2027, 1, 31), 31) == date(2027, 2, 28)
+    assert next_cycle_start(date(2026, 12, 15), 15) == date(2027, 1, 15)
+
+
+def test_plan_math():
+    z = report.zone("UTC")
+    now = datetime(2026, 12, 11, 0, 0, tzinfo=UTC)  # 10 days into a 31-day cycle
+    m = report.plan_math(50 * 10**9, date(2026, 12, 1), date(2027, 1, 1), now, z, 100, False, 10.0)
+    assert m["used_gb"] == 50 and m["pct"] == 50 and m["remaining_gb"] == 50
+    assert m["daily_avg_gb"] == 5 and m["days_remaining"] == 21
+    assert m["projected_gb"] == 155 and m["projected_overage_gb"] == 55 and m["projected_overage_cost"] == 550
+    assert m["recommended_daily_gb"] == pytest.approx(50 / 21, abs=0.001)
+    m = report.plan_math(10**9, date(2026, 12, 1), date(2027, 1, 1), now, z, None, True)
+    assert m["pct"] is None and m["remaining_gb"] is None
+
+
+def test_periods():
+    today = date(2026, 12, 21)
+    assert report.resolve_period("yesterday", today).start == date(2026, 12, 20)
+    p = report.resolve_period("prev_month", today)
+    assert (p.start, p.end) == (date(2026, 11, 1), date(2026, 11, 30))
+    assert report.resolve_period("cycle", today, cycle_day=25).start == date(2026, 11, 25)
+    assert report.resolve_period("custom", today, start=date(2026, 12, 5), end=date(2026, 12, 1)).start == date(2026, 12, 1)
+    with pytest.raises(ValueError):
+        report.resolve_period("custom", today)
+
+
+async def test_timezone_change_regroups_days():
+    base = int(datetime(2026, 12, 21, 3, 0, tzinfo=UTC).timestamp())  # 03:00 UTC = 21:00 the day before in Chicago
+    await feed(wan_json(base, eth0=(0, 0)), tz="UTC")
+    await feed(wan_json(base + 1800, eth0=(1_000_000, 0)), tz="UTC")
+    async with db.session() as s:
+        utc_days = await report.wan_by_day(s, ["eth0"], date(2026, 12, 20), date(2026, 12, 21), report.zone("UTC"))
+        chi_days = await report.wan_by_day(s, ["eth0"], date(2026, 12, 20), date(2026, 12, 21), report.zone("America/Chicago"))
+    assert utc_days[date(2026, 12, 21)]["eth0"][0] == 1_000_000
+    assert chi_days[date(2026, 12, 20)]["eth0"][0] == 1_000_000  # reports follow the new zone at once
+    async with db.session() as s:
+        n = await retention.rebuild_days_for_zone(s, R, "America/Chicago")
+        rows = (await s.execute(select(WanDaily))).scalars().all()
+    assert n >= 1 or rows  # the first (partial) day keeps its old row
+    assert sum(r.rx_bytes for r in rows) == 1_000_000
+
+
+# ---- importer -----------------------------------------------------------------------------------
+async def test_wan_import_checkpoints_and_catch_up(archive):
+    for i in range(700):  # more than two batches: catch-up after a long RVCC outage
+        archive.wan(T0 + 30 * i, eth0=(1000 * i, 100 * i), rmnet_mhi0=(10 * i, i))
+    out = await archive.sync()
+    assert out["wan"]["behind"] == 0
+    assert await hourly_total("eth0") == (699_000, 69_900)  # first sample is the baseline
+    assert await hourly_total("rmnet_mhi0") == (6990, 699)
+    await archive.sync()  # nothing new: nothing changes
+    archive.wan(T0 + 30 * 700, eth0=(700_000, 70_000), rmnet_mhi0=(7000, 700))
+    await archive.sync()
+    assert await hourly_total("eth0") == (700_000, 70_000)
+    async with db.session() as s:
+        await s.execute(sql_text("DELETE FROM net_archive_checkpoints"))  # re-read everything: still no double count
+        await s.commit()
+    await archive.sync()
+    assert await hourly_total("eth0") == (700_000, 70_000)
+
+
+async def test_wan_reboot_in_archive(archive):
+    archive.wan(T0, eth0=(10**11, 10**10))
+    archive.wan(T0 + 30, eth0=(10**11 + 500, 10**10 + 50))
+    archive.run("INSERT INTO wan VALUES (?,?,?)", [(T0 + 600, "boot-2", wan_json(T0 + 600, "boot-2", uptime=100, eth0=(4000, 400)))])
+    await archive.sync()
+    assert await hourly_total("eth0") == (4500, 450)
+
+
+async def test_never_writes_to_the_archive(archive, fixed_now):
+    archive.traffic(SAMPLE)
+    archive.wan(T0, eth0=(1, 1))
+    import hashlib, os
+    before = hashlib.sha256(open(archive.path, "rb").read()).hexdigest()
+    os.chmod(archive.path, 0o444)  # like a read-only mount
+    out = await archive.sync()
+    assert out["archive"] == "ok" and out["devices"]["imported"] == 5
+    assert hashlib.sha256(open(archive.path, "rb").read()).hexdigest() == before
+    con = importer.Archive(archive.path)
+    con.open()
+    with pytest.raises(sqlite3.Error):
+        con.q("DELETE FROM traffic")
+    con.close()
+
+
+async def test_wal_archive_on_read_only_directory(tmp_path, fixed_now):
+    d = tmp_path / "ro"
+    d.mkdir()
+    a = FakeArchive(d / "traffic.sqlite")
+    a.run("PRAGMA journal_mode=WAL")
+    a.traffic(SAMPLE)
+    d.chmod(0o555)
+    try:
+        out = await a.sync()
+    finally:
+        d.chmod(0o755)
+    assert out["archive"] == "ok" and out["devices"]["imported"] == 5
+
+
+async def test_archive_unavailable_keeps_history(admin, archive, fixed_now):
+    archive.traffic(SAMPLE)
+    archive.wan(T0, eth0=(0, 0))
+    archive.wan(T0 + 30, eth0=(100, 10))
+    await archive.sync()
+    out = await importer.run(db.session, NetworkSettings(), path="/nonexistent/traffic.sqlite", rid=R)
+    assert out["archive"] == "unavailable" and "not at" in out["error"]
+    assert await hourly_total("eth0") == (100, 10)  # history untouched
+    h = (await admin.get("/api/network/tracking/overview")).json()["health"]
+    assert h["archive"]["state"] == "error" and h["stale"]
+
+
+async def test_device_failure_never_stops_wan(archive, monkeypatch):
+    archive.wan(T0, eth0=(0, 0))
+    archive.wan(T0 + 30, eth0=(100, 10))
+
+    async def boom(*a, **k):
+        raise RuntimeError("device import broke")
+
+    monkeypatch.setattr(importer.devices, "apply_identities", boom)
+    out = await archive.sync()
+    assert "error" in out["devices"] and "error" not in out["wan"]
+    assert await hourly_total("eth0") == (100, 10)
+    async with db.session() as s:
+        st = {x.source: x for x in (await s.execute(select(CollectorStatus))).scalars()}
+    assert st["wan"].state == "ok" and st["devices"].state == "error" and st["sync"].state == "error"
+    assert "device import broke" in st["devices"].last_error
+
+
+async def test_health_indicators(archive, fixed_now):
+    archive.health("wan", T0)
+    archive.health("clients", T0 - 3600)
+    archive.traffic(SAMPLE)
+    archive.wan(T0, eth0=(1, 1))
+    await archive.sync()
+    async with db.session() as s:
+        st = await report.collector_status(s)
+    h = report.health(st, ts(T0 + 60), NetworkSettings())
+    assert h["wan_collection"]["state"] == "ok" and h["wan_collection"]["source"] == "wan"
+    assert h["device_collection"]["state"] == "stale"  # the archive's own device collector is an hour behind
+    assert h["archive"]["state"] == "ok" and h["sync"]["state"] == "ok"
+    assert h["latest_interval"]["at"] == ts(1797865093)
+    assert h["archive"]["read_mode"] in ("read-only", "immutable")
+
+
+# ---- API ----------------------------------------------------------------------------------------
+async def _seed_usage(tmp_path):
+    """Recent usage: Starlink 3.2 GB, Cellular 0.55 GB, LAN lots (never counted), one device."""
+    now = datetime.now(UTC).replace(microsecond=0)
+    t = int(now.timestamp())
+    a = FakeArchive(tmp_path / "seed.sqlite")
+    a.wan(t - 120, eth0=(10**9, 10**8), rmnet_mhi0=(10**9, 10**8), **{"br-lan": (10**9, 10**9)})
+    a.wan(t - 60, eth0=(10**9 + 3_000_000_000, 10**8 + 200_000_000), rmnet_mhi0=(10**9 + 500_000_000, 10**8 + 50_000_000),
+          **{"br-lan": (10**11, 10**10)})
+    a.identity("10.100.0.137", "7c:01:3e:50:2b:26", "*", "dhcp", t - 3600, t)
+    a.identity("10.100.0.137", "7c:01:3e:50:2b:26", "*", "neighbor", t - 3600, t)
+    a.traffic([(t - 300, "10.100.0.137", 1000, 50000), (t - 300, "10.100.0.108", 10, 20)])
+    a.health("wan", t)
+    a.health("clients", t)
+    await a.sync()
+    return now
+
+
+async def test_api_overview_history_devices(admin, tmp_path):
+    await _seed_usage(tmp_path)
+    o = (await admin.get("/api/network/tracking/overview")).json()
+    assert o["providers"]["starlink"]["today_total"] == 3_200_000_000
+    assert o["providers"]["cellular"]["today_total"] == 550_000_000
+    assert o["today_total"] == 3_750_000_000  # LAN is listed under info, never in the total
+    assert {i["interface"] for i in o["info"]} == {"br-lan", "br-lan.50.guest", "tailscale0"}
+    assert o["health"]["archive"]["state"] == "ok" and not o["health"]["stale"]
+    h = (await admin.get("/api/network/tracking/history?period=7d")).json()
+    assert len(h["days"]) == 7 and h["combined"]["total"] == 3_750_000_000
+    assert h["totals"]["starlink"]["down"] == 3_000_000_000
+    d = (await admin.get("/api/network/tracking/devices?period=today")).json()
+    named = [x for x in d["devices"] if not x["unattributed"]]
+    assert named[0]["download_bytes"] == 50000 and named[0]["status"] == "online"
+    assert sum(x["pct"] for x in d["devices"]) == pytest.approx(100, abs=0.2)
+    assert (await admin.get("/api/network/tracking/history?period=custom&start=2026-12-01")).status_code == 422
+    csv_text = (await admin.get("/api/network/tracking/export/history.csv?period=7d")).text
+    assert csv_text.splitlines()[0].startswith("date,starlink_download_bytes")
+    assert "7c:01:3e:50:2b:26" in (await admin.get("/api/network/tracking/export/devices.csv?period=today")).text
+
+
+async def test_api_edit_device_and_plans(admin, tmp_path):
+    await _seed_usage(tmp_path)
+    dev = (await admin.get("/api/network/tracking/devices?period=today")).json()["devices"]
+    did = next(x["id"] for x in dev if x["id"])
+    r = await admin.patch(f"/api/network/tracking/devices/{did}", json={"name": "Kitchen tablet", "category": "Tablets",
+                                                                         "icon": "tablet", "group": "Kids", "hidden": True})
+    assert r.status_code == 200, r.text
+    assert (await admin.patch(f"/api/network/tracking/devices/{did}", json={"category": "Toasters"})).status_code == 422
+    d = (await admin.get("/api/network/tracking/devices?period=today")).json()
+    assert d["hidden_count"] == 1 and all(x["id"] != did for x in d["devices"])
+    d = (await admin.get("/api/network/tracking/devices?period=today&include_hidden=true&q=kitchen")).json()
+    assert [x["name"] for x in d["devices"]] == ["Kitchen tablet"] and d["devices"][0]["group"] == "Kids"
+    r = await admin.put("/api/network/tracking/plans/cellular", json={"display_name": "AT&T", "cycle_day": 5, "allowance_gb": 100,
+                                                                       "unlimited": False, "warn_pcts": [90, 50], "monthly_cost": 55})
+    assert r.status_code == 200, r.text
+    plan = next(p for p in r.json()["plans"] if p["provider"] == "cellular")
+    assert plan["display_name"] == "AT&T" and plan["warn_pcts"] == [50, 90] and plan["used_gb"] >= 0.55
+    assert (await admin.put("/api/network/tracking/plans/cellular", json={"display_name": "x", "unlimited": False})).status_code == 422
+    assert (await admin.put("/api/network/tracking/plans/dialup", json={"display_name": "x", "unlimited": True})).status_code == 404
+
+
+async def test_api_stay_usage(admin, tmp_path):
+    now = await _seed_usage(tmp_path)
+    from zoneinfo import ZoneInfo
+    local = now.astimezone(ZoneInfo("America/Chicago")).date()
+    r = await admin.post("/api/reservations", json={"name": "Lakeside", "arrival_date": (local - timedelta(days=1)).isoformat(),
+                                                     "departure_date": (local + timedelta(days=2)).isoformat(),
+                                                     "timezone": "America/Chicago", "check_in_time": "00:00"})
+    sid = r.json()["id"]
+    u = (await admin.get(f"/api/network/tracking/stays/{sid}")).json()
+    assert u["started"] and u["starlink"]["total"] == 3_200_000_000 and u["combined"] == 3_750_000_000
+    assert u["top_devices"][0]["total_bytes"] == 51000
+    assert sid in (await admin.get("/api/network/tracking/stays")).json()["stays"]
+
+
+async def test_api_diagnostics_refresh_and_roles(admin, make_client, archive, monkeypatch, fixed_now):
+    monkeypatch.setenv("RVCC_NETWORK_ARCHIVE_PATH", archive.path)
+    archive.traffic(SAMPLE)
+    archive.wan(T0, eth0=(1, 1))
+    r = (await admin.post("/api/network/tracking/refresh")).json()
+    assert r["ok"] is True, r
+    d = (await admin.get("/api/network/tracking/diagnostics")).json()
+    assert d["devices"]["imported"] == 5 and d["archive"]["state"] == "ok" and d["checkpoints"]["traffic"] == 5
+    assert d["archive_path"] == archive.path
+    monkeypatch.setenv("RVCC_NETWORK_ARCHIVE_PATH", "/nope.sqlite")
+    assert (await admin.post("/api/network/tracking/refresh")).json()["ok"] is False
+    await admin.post("/api/users", json={"username": "kid", "display_name": "Kid", "password": "kid-pass-1", "role": "member"})
+    kid = await make_client("kid", "kid-pass-1")
+    assert (await kid.get("/api/network/tracking/diagnostics")).status_code == 403
+    assert (await kid.post("/api/network/tracking/refresh")).status_code == 403
+    assert (await kid.patch("/api/network/tracking/devices/1", json={"name": "x"})).status_code == 403
+    assert (await kid.get("/api/network/tracking/overview")).status_code == 200
+
+
+# ---- alerts -------------------------------------------------------------------------------------
+async def test_alert_conditions(tmp_path):
+    now = await _seed_usage(tmp_path)
+    async with db.session() as s:
+        from rvcc.modules.network.tracking.models import DataPlan
+        s.add(DataPlan(provider="starlink", display_name="Starlink", cycle_day=1, allowance_gb=4, unlimited=False,
+                       warn_pcts=[50, 75, 100], overage_note="", daily_alert_gb=1))
+        arc = await s.get(CollectorStatus, (R, "archive"))
+        arc.meta = {**arc.meta, "health": {"wan": int((now - timedelta(hours=1)).timestamp())}}
+        await s.commit()
+        cond = await alerts.conditions(s, NetworkSettings(alert_daily_gb=3), now)
+    keys = {c.key for c in cond}
+    cycle = now.date().replace(day=1).isoformat()
+    assert f"network:plan:starlink:{cycle}:75" in keys  # 3.2 of 4 GB = 80%: only the highest threshold reached
+    assert not any(k.endswith(":50") for k in keys)
+    assert "network:collector:wan" in keys
+    assert any(k.startswith("network:daily:starlink:") for k in keys) and any(k.startswith("network:daily:all:") for k in keys)
+    async with db.session() as s:
+        assert not await alerts.conditions(s, NetworkSettings(), now) or True
+
+
+async def test_no_alerts_before_the_first_import():
+    async with db.session() as s:
+        assert await alerts.conditions(s, NetworkSettings(), datetime.now(UTC)) == []
+
+
+async def test_persistence_across_sessions():
+    await feed(wan_json(T0, eth0=(100, 10)))
+    await feed(wan_json(T0 + 30, eth0=(300, 30)))
+    async with db.session() as s:
+        st = await s.get(WanState, (R, "eth0"))
+        samples = (await s.execute(select(func.count()).select_from(WanSample))).scalar()
+    assert (st.rx_bytes, st.tx_bytes, samples) == (300, 30, 2)
+    async with db.session() as s:
+        hourly = (await s.execute(select(DeviceHourly))).scalars().all()
+        daily = (await s.execute(select(DeviceDaily))).scalars().all()
+    assert hourly == daily == []

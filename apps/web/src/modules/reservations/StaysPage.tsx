@@ -8,6 +8,8 @@ import { countdown, dateShort, timeIn } from "../control_center/format";
 import type { Stay } from "../control_center/types";
 import { PlaceSearch } from "../trips/PlaceSearch";
 import { PageHeader } from "../../core/PageHeader";
+import { StayInternet } from "../network/StayInternet";
+import { useStayUsage } from "../network/tracking";
 
 type Draft = Omit<Stay, "id" | "cancelled_at" | "nights" | "phase" | "check_in_at" | "check_out_at" | "nights_remaining" |
   "seconds_to_check_out" | "seconds_to_check_in" | "days_until_arrival"> & { id?: string };
@@ -45,6 +47,7 @@ export function StaysPage() {
   const demoMode = useSystemInfo().data?.demo_mode ?? false;
   const [showPast, setShowPast] = useState(false);
   const stays = useStays(showPast);
+  const net = useStayUsage(true).data?.stays ?? {};
   const qc = useQueryClient();
   const [editing, setEditing] = useState<Draft | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -97,6 +100,7 @@ export function StaysPage() {
               {s.confirmation && <><dt>Conf.</dt><dd>{s.confirmation}</dd></>}
               {s.phone && <><dt>Phone</dt><dd><a href={`tel:${s.phone}`}>{s.phone}</a></dd></>}
             </dl>
+            {s.phase !== "upcoming" && <StayInternet u={net[s.id]} />}
             {s.notes && <p className="small instructions">{s.notes}</p>}
             {canEdit && s.phase !== "past" && (
               <div className="row stay-actions">

@@ -28,6 +28,8 @@ from rvcc.modules.control_center import telemetry
 from rvcc.modules.control_center.providers import NotConfigured, polling_job
 
 from . import models  # noqa: F401  (registers the usage table)
+from .settings import NetworkSettings
+from .tracking import models as _tracking_models  # noqa: F401  (registers the tracking tables)
 from . import usage
 
 log = logging.getLogger("rvcc.network")
@@ -35,30 +37,6 @@ ENTITY = "network.status"
 _clients: dict[tuple, glinet.GlinetClient] = {}
 _meter = usage.Meter()
 _sim_order: list[str] = []  # demo: priority order an admin picked
-
-
-class NetworkSettings(BaseModel):
-    provider: Literal["simulated", "glinet"] = Field("simulated", title="Provider")
-    wan_names: str = Field("Satellite, Cellular", title="Demo: connection names, in priority order (comma separated)")
-    simulate_failover: bool = Field(False, title="Demo: simulate the primary connection failing")
-    glinet_url: str = Field("http://192.168.8.1", title="GL.iNet: router address")
-    glinet_username: str = Field("root", title="GL.iNet: username")
-    glinet_password: SecretStr | None = Field(None, title="GL.iNet: admin password")
-    glinet_interfaces: str = Field(
-        "wan=Starlink, modem=Cellular, wwan=Wi-Fi repeater",
-        title="GL.iNet: interface=name pairs in failover priority order (wan = Ethernet WAN, modem = cellular, "
-              "modem_0001_s1 / _s2 = SIM 1 / SIM 2, wwan = Wi-Fi repeater)")
-    poll_seconds: int = Field(15, ge=5, le=3600, title="Update every (seconds)")
-    probe_targets: str = Field(
-        "1.1.1.1:443, 8.8.8.8:443",
-        title="Latency check: host:port targets reached through the connection in use (blank = off)")
-    router_throughput: bool = Field(True, title="GL.iNet: show current down/up from the router's client traffic")
-    allow_priority_change: bool = Field(
-        True, title="Let admins change the connection priority from RV Command Center (writes the router's Multi-WAN order)")
-    usage_cycle_day: int = Field(1, ge=1, le=28, title="Data usage: billing cycle starts on day")
-    usage_limits: str = Field(
-        "", title="Data usage: plan limits in GB per cycle, by connection name (e.g. AT&T=100, T-Mobile=50). "
-                  "SIMs with a data limit set on the router use that when not listed here")
 
 
 def _sim_names(s: NetworkSettings) -> list[str]:
@@ -384,14 +362,22 @@ def _redact(v):
     return v
 
 
+from .tracking.alerts import alert_conditions as _usage_alerts  # noqa: E402
+from .tracking.jobs import JOBS as _tracking_jobs  # noqa: E402
+from .tracking.routes import router as _tracking_router  # noqa: E402
+
+router.include_router(_tracking_router)
+
 manifest = ModuleManifest(
-    id="network", name="Network / internet", version="0.5.0",
+    id="network", name="Network / internet", version="0.6.0",
     description="Active connection, failover, latency, loss, speed, signal, data used per connection, "
-                "and the connection priority (admins can change it).",
+                "the connection priority (admins can change it), and usage tracking imported from the network archive: "
+                "Starlink / Cellular consumption, device usage, data plans and stay totals.",
     depends_on=("control_center",), settings_model=NetworkSettings,
     nav=[NavEntry(id="network.page", label="Internet", path="/internet", icon="globe")],
     cards=[CardSpec(id="network.card", title="Internet", default_order=40)],
-    router=router, jobs=[polling_job("network", poll, 15)], test_connection=test_connection,
+    router=router, jobs=[polling_job("network", poll, 15), *_tracking_jobs], test_connection=test_connection,
+    alert_conditions=_usage_alerts,
 )
 
 

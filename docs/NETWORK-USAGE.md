@@ -1,0 +1,161 @@
+# Network usage tracking
+
+The Internet page (sidebar › Internet) shows how much data each internet connection used (Starlink and Cellular) and roughly what each device used. It also tracks data plans and usage per stay, and raises alerts.
+
+RVCC does **not** collect this data itself. Your existing **rvcc-archive** collector on Osiris records it into a SQLite file. RVCC reads that file read-only and copies new records into its own PostgreSQL database. The two stay independent:
+
+- The collector keeps recording when RVCC is stopped, updating or broken. RVCC catches up on its next start.
+- RVCC never runs SSH, never holds the router key and never changes the router or the archive container.
+- If the archive can't be read, RVCC keeps showing the history it already imported and marks it **stale**.
+
+The live parts of the Internet card stay as before: status, modem, carrier, signal, connected devices and WAN priority all come from the GL.iNet API.
+
+## How it works
+
+```
+GL-X3000 ──SSH (collector's own key)──▶ rvcc-archive container ──writes──▶ /opt/rvcc-archive/data/traffic.sqlite
+                                                                                   │ bind mount, read-only
+                                                                                   ▼
+                                                               RVCC API container: /archive/traffic.sqlite
+                                                                                   │ import every 30 s
+                                                                                   ▼
+                                                                            PostgreSQL (history)
+```
+
+The importer runs every 30 seconds (Settings › Modules › Network › *Archive import interval*):
+
+| Archive table | What it holds | How RVCC counts it |
+|---|---|---|
+| `wan` | Cumulative interface counters every ~30 s, with the router's boot id | Differences between samples. The first sample is a baseline. Reboots, counter resets, duplicates, out-of-order samples and glitches never produce negative usage or spikes |
+| `traffic` | Per-device totals for each BandwidthD interval (~201 s) | Summed, never differenced. Each (router, IP, interval) is stored once, so a re-import changes nothing. `sent` = upload, `received` = download |
+| `identities` | IP ↔ MAC ↔ hostname sightings | The MAC is the device's identity. IP history means old traffic is never credited to a new device that later got the same IP |
+| `health` | When each collector source last succeeded | Shown on the Diagnostics tab |
+
+Progress is stored in checkpoints (`net_archive_checkpoints`): by row id for traffic (which also catches records written late), by timestamp for WAN, and by last-seen for identities. Unique keys make every import idempotent.
+
+Only **eth0 (Starlink)** and **rmnet_mhi0 (Cellular)** count as internet use. br-lan, the guest network and tailscale0 are shown for information only and are never added to the totals. Device numbers are estimates and are never added to WAN totals either. RVCC doesn't guess which connection a device used.
+
+## Install
+
+### 1. Check the archive on Osiris
+
+```sh
+ls -ln /opt/rvcc-archive/data/
+```
+
+You should see `traffic.sqlite`, and usually `traffic.sqlite-wal` and `traffic.sqlite-shm` while the collector runs. Note the owner uid and the permission bits.
+
+### 2. Let RVCC's container user read it
+
+The RVCC API runs as **uid 10001** (non-root). It needs read access to the directory and to the three files. Write access is not needed and should not be given.
+
+If the files are already world-readable (`-rw-r--r--`) and the directory is world-executable (`drwxr-xr-x`), skip this step.
+
+Otherwise, give uid 10001 read access with an ACL. This leaves the collector's own permissions alone:
+
+```sh
+sudo setfacl -m u:10001:rX /opt/rvcc-archive/data
+sudo setfacl -m u:10001:r  /opt/rvcc-archive/data/traffic.sqlite*
+# Default ACL, so -wal/-shm files the collector recreates later are readable too:
+sudo setfacl -d -m u:10001:rX /opt/rvcc-archive/data
+getfacl /opt/rvcc-archive/data
+```
+
+(`setfacl` comes from the `acl` package: `sudo dnf install acl`.)
+
+Do **not** `chown` the directory to 10001, and do not make it writable for RVCC. The archive container must keep owning and writing it.
+
+### 3. SELinux (AlmaLinux)
+
+```sh
+getenforce
+docker info --format '{{.SecurityOptions}}'
+```
+
+If `getenforce` says **Enforcing** and Docker shows `selinux`, containers can only read files with a container label. You have two options:
+
+- **Recommended:** set `RVCC_ARCHIVE_MOUNT_OPTS=ro,z` in the stack's environment. Docker relabels the directory with the *shared* container label (`container_file_t`). Shared means every container can use it, so the archive container keeps writing as before. Do **not** use `Z` (capital): that makes the label private to RVCC and would lock the archive container out.
+- **Or label it once by hand** and keep `ro`:
+  ```sh
+  sudo semanage fcontext -a -t container_file_t '/opt/rvcc-archive/data(/.*)?'
+  sudo restorecon -Rv /opt/rvcc-archive/data
+  ```
+  (`semanage` is in `policycoreutils-python-utils`.) If the archive container already mounts this directory with `:z`, it already has this label.
+
+To check: `ls -Z /opt/rvcc-archive/data` should show `container_file_t`. If imports fail with "permission denied" while the Unix permissions look right, run `sudo ausearch -m avc -ts recent` to look for SELinux denials.
+
+If `getenforce` says Permissive or Disabled, leave `RVCC_ARCHIVE_MOUNT_OPTS` unset.
+
+### 4. Stack variables (Portainer)
+
+The stack already contains the mount. Its defaults match the archive on Osiris, so usually you only add the SELinux option:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `RVCC_ARCHIVE_DIR` | `/opt/rvcc-archive/data` | Host directory that holds `traffic.sqlite` (only the data directory, never the collector's credentials) |
+| `RVCC_ARCHIVE_MOUNT_OPTS` | `ro` | `ro,z` on SELinux Enforcing hosts. Always keep `ro` |
+| `RVCC_NETWORK_ARCHIVE_PATH` | `/archive/traffic.sqlite` | Path inside the API container |
+| `RVCC_NETWORK_ROUTER_ID` | `main` | Name for this router in RVCC's database |
+
+Then go to Portainer › Stacks › rvcc › **Pull and redeploy**. Migration 0023 runs on start. The first import catches up on everything in the archive, and 30 days takes a few minutes. The page fills in as it goes.
+
+### 5. Verify
+
+Open **Internet › Diagnostics** (admins only). All six indicators should be green within a minute:
+
+- **WAN collection** and **Device collection**: the archive got new records recently
+- **Archive database**: RVCC can open the file (read mode `read-only`; see below for `immutable`)
+- **PostgreSQL sync**: the last import succeeded
+- **Last successful import** and **Latest traffic interval**: recent times
+
+The tab also shows the checkpoints, row counts, the archive's journal mode and the latest raw records (MACs partly masked). *Import now* runs an import immediately.
+
+From the server you can also confirm the mount is read-only:
+
+```sh
+docker exec rvcc-api-1 sh -c 'ls -l /archive && touch /archive/x'   # touch must fail: Read-only file system
+```
+
+## Read-only details
+
+- RVCC opens the database with `mode=ro` and `PRAGMA query_only`. The mount is `ro`, so even a bug can't write to it.
+- The collector uses SQLite WAL mode. A read-only reader needs the `-wal` and `-shm` files to exist and be readable, which they are while the collector runs, if step 2 is done. If SQLite still can't open it read-only, RVCC falls back to `immutable=1`. That mode reads only the main file, so the newest records appear after the collector's next checkpoint, usually within minutes. Diagnostics shows **read mode: immutable** when this happens. Fix the `-wal`/`-shm` permissions (step 2, default ACL) to get back to `read-only`.
+- RVCC never modifies, truncates or deletes the archive. Cleaning up old archive data is up to the collector.
+
+## Settings
+
+Settings › Modules › Network:
+
+- **Starlink / Cellular interface** (`eth0`, `rmnet_mhi0`) and the info-only interfaces with their labels
+- **Time zone for usage days** (empty = the server's `TZ`). Times are stored in UTC. Days and billing cycles use this zone, and changing it rebuilds the daily totals
+- **Max plausible WAN speed** (Mbps): a counter jump faster than this is treated as a glitch, not usage
+- **Retention**: raw WAN samples 7 days, device intervals 30 days, hourly totals 12 months, daily totals forever (0 = keep). These apply to RVCC's own database, never to the archive
+- **Alerts**: failover, a daily cap per connection, unusual device use (factor × its 14-day average, minimum GB), collector offline after N minutes, data stale after N minutes
+
+**Internet › Data plans** has one plan each for Starlink and Cellular: name, cycle reset day, allowance or unlimited, warning thresholds, monthly cost and overage price. The page shows used, remaining, %, days left, daily average, projection and recommended daily use.
+
+## Alerts
+
+Each alert fires once per condition and clears by itself:
+
+- A plan threshold crossed (once per threshold per cycle; critical at 100%)
+- Daily use above the cap, per connection or combined (once per day)
+- A device far above its usual daily use (once per device per day)
+- Failover from the preferred connection (from the live router status, as before)
+- WAN collection stale, archive unreadable or import failing, device collection stale (info)
+
+## Exports
+
+Usage history, the device list and each device's history download as CSV from their tabs (`/api/network/tracking/export/...`).
+
+## Troubleshooting
+
+| Diagnostics shows | Likely cause |
+|---|---|
+| Archive database: *unable to open* / *not found* | Wrong `RVCC_ARCHIVE_DIR`, or the directory didn't exist when the stack started (Docker then mounts an empty folder; redeploy after fixing) |
+| Archive database: *permission denied* | Step 2 (ACL) or step 3 (SELinux) |
+| Read mode: *immutable* | `-wal`/`-shm` not readable by uid 10001; add the default ACL |
+| WAN or Device collection stale, import OK | The collector itself stopped. Check `docker logs rvcc-archive-archive-1`. RVCC catches up once it's back |
+| Totals look too low after a long outage | The router's counters were reset during the gap. The first sample after a reboot is counted from the router's uptime, but time the collector wasn't running can't be recovered |
+
+The old per-link *Data used* estimate (from router client counters, 0.27.3) still appears on the Overview tab until the first archive data has been imported.
