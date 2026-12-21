@@ -36,8 +36,8 @@ class NetworkSettings(BaseModel):
     info_interfaces: str = Field(
         "br-lan=Internal LAN, br-lan.50.guest=Guest network, tailscale0=Tailscale",
         title="Usage tracking: other interfaces to show (interface=name). Informational only, never added to internet use")
-    usage_timezone: str = Field("", title="Usage tracking: time zone for days, months and billing cycles "
-                                          "(IANA name, blank = the server's TZ)")
+    usage_timezone: str = Field("", title="Usage tracking: fixed time zone for days, months and billing cycles "
+                                          "(IANA name; blank = follow the RV's location, recommended while traveling)")
     wan_max_mbps: int = Field(10000, ge=100, le=100000,
                               title="Usage tracking: faster than this between two samples is a counter glitch (Mbps)")
     device_backfill_minutes: int = Field(

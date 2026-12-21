@@ -4,7 +4,7 @@ WAN numbers come only from the Starlink and Cellular interfaces. LAN, Guest and 
 separately as informational and are never added to internet use. Device numbers are an estimate from
 BandwidthD and are never added to WAN numbers.
 
-Days are local to the reporting zone. While hourly rows exist for a day, the day is summed from them
+Days are local to the reporting zone timeline (the RV's zone at the time, see zones.Timeline). While hourly rows exist for a day, the day is summed from them
 (correct in any zone, also right after a zone change); older days come from the daily table.
 """
 
@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..settings import NetworkSettings
 from .models import CollectorStatus, DataPlan, DeviceDaily, DeviceHourly, IpHistory, NetDevice, WanDaily, WanHourly, WanState
-from .zones import cycle_start, day_bounds, local_day, next_cycle_start, zone
+from .zones import cycle_start, day_bounds, day_label, local_day, next_cycle_start, zone
 
 PROVIDERS = ("starlink", "cellular")
 DEFAULT_NAMES = {"starlink": "Starlink", "cellular": "Cellular"}
@@ -104,7 +104,7 @@ async def split_days(session: AsyncSession, hourly, daily, first: date, last: da
     d = max(first, local_day(floor, z))
     if day_bounds(d, z)[0] < floor and d <= last:
         built = (await session.execute(select(func.count()).select_from(daily).where(
-            daily.day == d, daily.tz == z.key))).scalar()
+            daily.day == d, daily.tz == day_label(d, z)))).scalar()
         if built:
             d += timedelta(days=1)
     hourly_from = d if d <= last else None
@@ -231,8 +231,10 @@ def plan_math(used: int, start: date, nxt: date, now: datetime, z: ZoneInfo, all
 
 
 async def plan_status(session: AsyncSession, s: NetworkSettings, now: datetime) -> list[dict]:
-    z = zone(s.usage_timezone)
-    today = now.astimezone(z).date()
+    from . import timeline
+
+    z = await timeline.load(session, s)
+    today = local_day(now, z)
     ifaces = interfaces(s)
     out = []
     for prov, p in (await plans(session, s)).items():
@@ -302,19 +304,42 @@ def health(st: dict[str, CollectorStatus], now: datetime, s: NetworkSettings) ->
     newest_wan = wan_ok or (_ts(meta.get("latest_wan_ts")) if meta.get("latest_wan_ts") else None) or wan_latest
     traffic_latest = dev_st.latest_interval_ts if dev_st else None
     archive_state = "unknown" if arc is None else ("ok" if arc.state == "ok" else "error")
+    wan_state = judge(newest_wan, stale_min)
+    dev_state = judge(dev_ok or traffic_latest, dev_stale_min)
+    # Why the archive isn't fine, in one word: missing | permission | sqlite (can't read it), stale (readable,
+    # but the collector stopped writing), ok.
+    if archive_state == "error":
+        reason = meta.get("error_kind") or "sqlite"
+    elif archive_state == "ok" and "stale" in (wan_state, dev_state):
+        reason = "stale"
+    else:
+        reason = archive_state
+
+    def lag(archive_ts, imported: datetime | None) -> int | None:
+        a = _ts(archive_ts) if archive_ts else None
+        if a is None or imported is None:
+            return None
+        return max(0, round((a - imported).total_seconds()))
+
     return {
-        "wan_collection": {"state": judge(newest_wan, stale_min), "at": newest_wan, "age_s": age(newest_wan),
+        "wan_collection": {"state": wan_state, "at": newest_wan, "age_s": age(newest_wan),
                            "source": wan_name or "newest WAN sample"},
-        "device_collection": {"state": judge(dev_ok or traffic_latest, dev_stale_min), "at": dev_ok or traffic_latest,
+        "device_collection": {"state": dev_state, "at": dev_ok or traffic_latest,
                               "age_s": age(dev_ok or traffic_latest), "source": dev_name or "newest traffic interval"},
         "archive": {"state": archive_state, "at": arc.last_success_at if arc else None,
                     "error": arc.last_error if arc and arc.state != "ok" else None,
-                    "read_mode": meta.get("read_mode"), "path": meta.get("path"), "health": hl},
+                    "read_mode": meta.get("read_mode"), "path": meta.get("path"), "health": hl, "reason": reason,
+                    "kind": meta.get("error_kind") if archive_state == "error" else None,
+                    "warnings": meta.get("warnings") or []},
         "sync": {"state": "unknown" if sync is None else ("ok" if sync.state == "ok" else "error"),
                  "at": sync.last_success_at if sync else None, "error": sync.last_error if sync and sync.state != "ok" else None,
-                 "behind": (sync.meta or {}).get("behind") if sync else None},
+                 "behind": (sync.meta or {}).get("behind") if sync else None,
+                 # How far Postgres is behind the archive's newest row (seconds; 0 = caught up)
+                 "lag_s": {"wan": lag(meta.get("latest_wan_ts"), wan_latest),
+                           "devices": lag(meta.get("latest_traffic_ts"), traffic_latest)}},
         "last_import": {"at": sync.last_success_at if sync else None, "age_s": age(sync.last_success_at if sync else None),
                         "state": judge(sync.last_success_at if sync else None, stale_min)},
+        "latest_wan": {"at": wan_latest, "age_s": age(wan_latest)},
         "latest_interval": {"at": traffic_latest, "age_s": age(traffic_latest),
                             "state": judge(traffic_latest, dev_stale_min + 2 * s.bandwidthd_interval_seconds / 60)},
         "stale": archive_state != "ok" or judge(sync.last_success_at if sync else None, stale_min) != "ok",

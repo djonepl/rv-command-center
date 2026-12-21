@@ -4,6 +4,22 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.29.1] - 2026-12-21
+
+### Fixed
+- **Archive retention is now safe.** The traffic import followed SQLite row ids, which `VACUUM` can renumber after the archive deletes old rows (the traffic table has no INTEGER PRIMARY KEY), so new records could be skipped. It now follows the interval time and re-reads a window before it (2 hours every run, 48 hours once an hour), so late rows are still picked up and repeats are skipped. Deleting or vacuuming the archive never deletes anything from RVCC, and an emptied or replaced archive doesn't stall the import.
+- **Usage days follow the RV's time zone.** Days, months and billing cycles were in the server's `TZ` (UTC on Osiris). They now follow the zone from the Location module's GPS fix (or a fixed zone set under Modules › Network). When the RV crosses into another zone, the change applies from that hour on and past days keep their totals. The day of the change is an hour shorter or longer, so nothing is lost or counted twice. Days already built in UTC are rebuilt once in local time.
+- **Diagnostics times** are shown in the RV's time zone, as the footer says. Before, they were in the viewing device's zone.
+
+### Added
+- **Archive diagnostics say what's wrong:** *Database missing*, *Permission denied* (also when the folder can't be searched, which used to look like a missing file), *SQLite connection failed*, or *stale* (readable, but the collector stopped writing). There's also a warning when `-wal`/`-shm` aren't readable. The *Network archive unavailable* alert clears after the next successful import.
+- **Import status** on Diagnostics: last successful import, latest imported WAN sample and device interval, synchronization lag, record counts in RVCC next to the archive's, imported totals, and the time zone history.
+- docs/NETWORK-USAGE.md: the permissions used on Osiris (folder `rx`, database and WAL files `r`, default ACL), and a section on archive retention.
+
+### Upgrade notes
+- Migration 0024 adds `net_usage_zones` and converts the traffic checkpoint (`traffic` rowid → `traffic_ts` interval time). Nothing is re-imported twice.
+- Give uid 10001 read access to `traffic.sqlite-wal` and `traffic.sqlite-shm` too, with the default ACL (docs/NETWORK-USAGE.md step 2). Otherwise the newest rows wait for the collector's checkpoint.
+
 ## [0.29.0] - 2026-12-21
 
 ### Added

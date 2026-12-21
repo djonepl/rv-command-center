@@ -253,7 +253,8 @@ async def test_real_sample_totals_and_reimport_changes_nothing(archive, fixed_no
         assert d.mac == "7c:01:3e:50:2b:26" and d.hostname is None  # "*" = unknown name
         assert report.display_name(d) == "Device 50:2b:26"
         st = await s.get(CollectorStatus, (R, "devices"))
-        assert st.duplicates == 5 and st.latest_interval_ts == ts(1797865093)
+        # The re-read rows were recognised as already imported (not offered to Postgres again)
+        assert st.duplicates == 0 and st.meta["last_already_imported"] == 5 and st.latest_interval_ts == ts(1797865093)
 
 
 async def test_incremental_and_late_arriving_rows(archive, fixed_now):
@@ -485,7 +486,7 @@ async def test_archive_unavailable_keeps_history(admin, archive, fixed_now):
     archive.wan(T0 + 30, eth0=(100, 10))
     await archive.sync()
     out = await importer.run(db.session, NetworkSettings(), path="/nonexistent/traffic.sqlite", rid=R)
-    assert out["archive"] == "unavailable" and "not at" in out["error"]
+    assert out["archive"] == "unavailable" and out["kind"] == "missing" and "Database missing" in out["error"]
     assert await hourly_total("eth0") == (100, 10)  # history untouched
     h = (await admin.get("/api/network/tracking/overview")).json()["health"]
     assert h["archive"]["state"] == "error" and h["stale"]
@@ -605,7 +606,7 @@ async def test_api_diagnostics_refresh_and_roles(admin, make_client, archive, mo
     r = (await admin.post("/api/network/tracking/refresh")).json()
     assert r["ok"] is True, r
     d = (await admin.get("/api/network/tracking/diagnostics")).json()
-    assert d["devices"]["imported"] == 5 and d["archive"]["state"] == "ok" and d["checkpoints"]["traffic"] == 5
+    assert d["devices"]["imported"] == 5 and d["archive"]["state"] == "ok" and d["checkpoints"]["traffic_ts"] == max(r[0] for r in SAMPLE)
     assert d["archive_path"] == archive.path
     monkeypatch.setenv("RVCC_NETWORK_ARCHIVE_PATH", "/nope.sqlite")
     assert (await admin.post("/api/network/tracking/refresh")).json()["ok"] is False
@@ -654,3 +655,170 @@ async def test_persistence_across_sessions():
         hourly = (await s.execute(select(DeviceHourly))).scalars().all()
         daily = (await s.execute(select(DeviceDaily))).scalars().all()
     assert hourly == daily == []
+
+
+# ---- archive retention, VACUUM, diagnostics, time zone timeline (0.29.1) ---------------------------
+def _traffic_rows(start: int, n: int, ip: str = "10.100.0.50", step: int = 201) -> list[tuple]:
+    return [(start + step * i, ip, 1000 + i, 5000 + i) for i in range(n)]
+
+
+async def _device_sum() -> tuple[int, int]:
+    async with db.session() as s:
+        return tuple((await s.execute(select(func.coalesce(func.sum(DeviceInterval.received_bytes), 0),
+                                             func.coalesce(func.sum(DeviceInterval.sent_bytes), 0)))).one())
+
+
+async def test_archive_retention_and_vacuum_never_skip_or_double(archive, fixed_now):
+    """The archive deletes old rows and VACUUMs (rowids renumbered): new rows are still all imported once."""
+    old = _traffic_rows(T0 - 40 * 201, 30)
+    archive.traffic(old)
+    await archive.sync()
+    assert await _device_sum() == (sum(r[3] for r in old), sum(r[2] for r in old))
+    # 90-day style retention on the archive side, then maintenance
+    archive.run(f"DELETE FROM traffic WHERE ts < {T0 - 20 * 201}")
+    archive.run("VACUUM")
+    new = _traffic_rows(T0 - 9 * 201, 10, ip="10.100.0.51")
+    archive.traffic(new)
+    out = await archive.sync()
+    assert out["devices"]["imported"] == 10 and out["devices"]["duplicates"] == 0
+    want = (sum(r[3] for r in old + new), sum(r[2] for r in old + new))
+    assert await _device_sum() == want  # deleting from the archive never deletes from Postgres
+    # A row written late (older interval time, inserted after newer ones) is still picked up
+    late = [(T0 - 30 * 60, "10.100.0.52", 7, 9)]
+    archive.traffic(late)
+    out = await archive.sync()
+    assert out["devices"]["imported"] == 1
+    # The archive emptied completely (or replaced by an older copy): nothing stalls, nothing doubles
+    archive.run("DELETE FROM traffic")
+    archive.run("VACUUM")
+    await archive.sync()
+    archive.traffic([(T0, "10.100.0.53", 1, 2)])
+    out = await archive.sync()
+    assert out["devices"]["imported"] == 1
+    assert await _device_sum() == (want[0] + 9 + 2, want[1] + 7 + 1)
+
+
+async def test_archive_error_kinds_and_alert_clears(tmp_path, archive, fixed_now):
+    s = NetworkSettings()
+    out = await importer.run(db.session, s, path=str(tmp_path / "nothere" / "traffic.sqlite"), rid=R)
+    assert out["kind"] == "missing"
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    out = await importer.run(db.session, s, path=str(empty / "traffic.sqlite"), rid=R)
+    assert out["kind"] == "missing" and "empty" in out["error"]
+    junk = tmp_path / "junk.sqlite"
+    junk.write_bytes(b"not a database at all" * 100)
+    out = await importer.run(db.session, s, path=str(junk), rid=R)
+    assert out["kind"] == "sqlite" and "SQLite connection failed" in out["error"]
+    import os
+    if os.getuid() != 0:  # root reads anything; permission checks only mean something for other users
+        locked = tmp_path / "locked"
+        locked.mkdir()
+        (locked / "traffic.sqlite").write_bytes(b"")
+        locked.chmod(0o000)
+        try:
+            out = await importer.run(db.session, s, path=str(locked / "traffic.sqlite"), rid=R)
+        finally:
+            locked.chmod(0o755)
+        assert out["kind"] == "permission" and "setfacl" in out["error"]
+    async with db.session() as ses:
+        conds = await alerts.conditions(ses, s, datetime.now(UTC))
+        h = report.health(await report.collector_status(ses), datetime.now(UTC), s)
+    assert any(c.key == "network:archive" for c in conds) and h["archive"]["reason"] == out["kind"]  # the last failure
+    archive.wan(T0, eth0=(0, 0))
+    await archive.sync()  # a successful import clears it
+    async with db.session() as ses:
+        conds = await alerts.conditions(ses, s, datetime.now(UTC))
+        st = await report.collector_status(ses)
+    assert not any(c.key == "network:archive" for c in conds)
+    assert st["archive"].state == "ok" and st["archive"].last_error is None
+
+
+async def test_unreadable_wal_is_reported(tmp_path, fixed_now):
+    import os
+    if os.getuid() == 0:
+        pytest.skip("root can read anything")
+    a = FakeArchive(tmp_path / "traffic.sqlite")
+    (tmp_path / "traffic.sqlite-wal").write_bytes(b"")
+    (tmp_path / "traffic.sqlite-wal").chmod(0o000)
+    try:
+        assert importer.sidecar_warnings(a.path)
+    finally:
+        (tmp_path / "traffic.sqlite-wal").chmod(0o644)
+
+
+async def test_diagnostics_summary(admin, archive, monkeypatch, fixed_now):
+    monkeypatch.setenv("RVCC_NETWORK_ARCHIVE_PATH", archive.path)
+    archive.identity("10.100.0.137", "7c:01:3e:50:2b:26", "*", "dhcp", T0 - 7200, T0)
+    archive.traffic(SAMPLE)
+    archive.wan(T0 - 60, eth0=(0, 0))
+    archive.wan(T0 - 30, eth0=(10, 1))
+    assert (await admin.post("/api/network/tracking/refresh")).json()["ok"]
+    d = (await admin.get("/api/network/tracking/diagnostics")).json()
+    sm = d["summary"]
+    assert sm["archive"] in ("ok", "stale") and sm["last_successful_import"]
+    assert sm["latest_wan_ts"].startswith(ts(T0 - 30).isoformat()[:19])
+    assert sm["latest_device_interval_ts"].startswith(ts(1797865093).isoformat()[:19])
+    assert sm["lag_s"] == {"wan": 0, "devices": 0}
+    assert sm["stored"]["wan_samples"] == 2 and sm["stored"]["device_intervals"] == 5 and sm["stored"]["devices"] == 1
+    assert sm["archive_rows"] == {"wan": 2, "traffic": 5, "identities": 1}
+    assert sm["imported"]["devices"]["total"] == 5
+    assert d["zones"] and d["zones"][0]["tz"]
+
+
+async def test_zone_timeline_keeps_past_days(monkeypatch):
+    """The RV drives from Central to Mountain time: past days keep their Central totals, later days are Mountain."""
+    from rvcc.modules.network.tracking import timeline
+    from rvcc.modules.network.tracking.zones import Timeline
+
+    gps = {"tz": "America/Chicago"}
+
+    async def fake_gps(session):
+        return gps["tz"]
+
+    monkeypatch.setattr(timeline, "gps_zone", fake_gps)
+    s = NetworkSettings()
+    # from 2026-12-20 05:00 UTC, 1 MB per hour on eth0
+    base = int(datetime(2026, 12, 20, 5, 0, tzinfo=UTC).timestamp())
+    async with db.session() as ses:
+        tl, changed = await timeline.sync(ses, s, now=ts(base))
+    assert changed and tl.key == "America/Chicago"
+    for h in range(54):  # through Dec 22 10:00 UTC
+        await feed(wan_json(base + 3600 * h, eth0=(1_000_000 * h, 0)), tz=tl)
+    async with db.session() as ses:
+        before = await report.wan_by_day(ses, ["eth0"], date(2026, 12, 20), date(2026, 12, 20), tl)
+    assert before[date(2026, 12, 20)]["eth0"][0] == 24_000_000  # a full Central day
+    gps["tz"] = "America/Denver"  # arrive in Mountain time on Dec 21, 18:00 UTC
+    async with db.session() as ses:
+        tl2, changed = await timeline.sync(ses, s, now=ts(base + 3600 * 37 + 600))
+        assert changed and tl2.key == "America/Denver"
+        await retention.rebuild_days_for_zone(ses, R, tl2)
+        after = await report.wan_by_day(ses, ["eth0"], date(2026, 12, 20), date(2026, 12, 22), tl2)
+    assert after[date(2026, 12, 20)]["eth0"][0] == 24_000_000  # yesterday unchanged
+    assert after[date(2026, 12, 21)]["eth0"][0] == 25_000_000  # the day of the move has 25 hours
+    assert sum(v["eth0"][0] for v in after.values()) == 52_000_000  # 53 hours, the first is Dec 19 in Chicago
+    # A lost GPS fix keeps the zone (no flip-flopping)
+    gps["tz"] = None
+    async with db.session() as ses:
+        tl3, changed = await timeline.sync(ses, s, now=ts(base + 3600 * 48))
+    assert not changed and tl3.key == "America/Denver"
+    assert isinstance(tl3, Timeline)
+
+
+async def test_first_zone_rebuilds_days_built_in_utc(archive, monkeypatch):
+    """Data imported before 0.29.1 has UTC days; the first recorded zone rebuilds them in local time."""
+    from rvcc.modules.network.tracking import timeline
+
+    async def fake_gps(session):
+        return "America/Chicago"
+
+    base = int(datetime(2026, 12, 21, 3, 0, tzinfo=UTC).timestamp())  # 21:00 Dec 20 in Chicago
+    await feed(wan_json(base, eth0=(0, 0)), tz="UTC")
+    await feed(wan_json(base + 1800, eth0=(1_000_000, 0)), tz="UTC")
+    async with db.session() as ses:
+        assert {r.tz for r in (await ses.execute(select(WanDaily))).scalars()} == {"UTC"}
+    monkeypatch.setattr(timeline, "gps_zone", fake_gps)
+    await archive.sync()
+    async with db.session() as ses:
+        rows = (await ses.execute(select(WanDaily))).scalars().all()
+    assert {(r.day, r.tz, r.rx_bytes) for r in rows} == {(date(2026, 12, 20), "America/Chicago", 1_000_000)}

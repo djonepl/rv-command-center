@@ -26,12 +26,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .models import DeviceInterval, IpHistory, NetDevice
 from .parse import Identity, Interval
-from .zones import day_bounds, local_day, zone
+from .zones import Timeline, as_zone, day_bounds, day_label, local_day
 
 
 @dataclass
 class DeviceOptions:
-    tz: str = "UTC"
+    tz: "str | Timeline" = "UTC"
     backfill: timedelta = timedelta(minutes=60)
     grace: timedelta = timedelta(minutes=15)  # an IP still belongs to its last MAC this long after last seen
     detail_days: int = 30
@@ -191,7 +191,7 @@ async def ingest(session: AsyncSession, router_id: str, intervals: list[Interval
     return res
 
 
-async def rebuild_hours(session: AsyncSession, router_id: str, hours: set[datetime], tz: str) -> None:
+async def rebuild_hours(session: AsyncSession, router_id: str, hours: set[datetime], tz: "str | Timeline") -> None:
     if not hours:
         return
     hl = sorted(hours)
@@ -206,19 +206,19 @@ async def rebuild_hours(session: AsyncSession, router_id: str, hours: set[dateti
         "FROM net_device_intervals WHERE router_id = :r AND date_trunc('hour', interval_ts, 'UTC') = ANY(:h) "
         "GROUP BY router_id, h, k, device_id, CASE WHEN device_id IS NULL THEN ip END"),
         {"r": router_id, "h": hl})
-    z = zone(tz)
+    z = as_zone(tz)
     for d in sorted({local_day(h, z) for h in hl}):
         await rebuild_daily(session, router_id, d, tz)
 
 
-async def rebuild_daily(session: AsyncSession, router_id: str, day: date, tz: str) -> None:
-    start, end = day_bounds(day, zone(tz))
+async def rebuild_daily(session: AsyncSession, router_id: str, day: date, tz: "str | Timeline") -> None:
+    start, end = day_bounds(day, as_zone(tz))
     await session.execute(text("DELETE FROM net_device_daily WHERE router_id = :r AND day = :d"), {"r": router_id, "d": day})
     await session.execute(text(
         "INSERT INTO net_device_daily (router_id, day, device_key, device_id, ip, rx_bytes, tx_bytes, tz) "
         "SELECT router_id, :d, device_key, MAX(device_id), MAX(ip), SUM(rx_bytes), SUM(tx_bytes), :tz "
         "FROM net_device_hourly WHERE router_id = :r AND hour >= :s AND hour < :e GROUP BY router_id, device_key"),
-        {"r": router_id, "d": day, "tz": tz, "s": start, "e": end})
+        {"r": router_id, "d": day, "tz": day_label(day, tz), "s": start, "e": end})
 
 
 async def reconcile_glinet(session: AsyncSession, clients: list[dict], now: datetime) -> int:

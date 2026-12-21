@@ -2,13 +2,22 @@ import { Fragment, useMemo, useState } from "react";
 import { LineChart } from "../propane/Charts";
 import { HBars, PROVIDER_COLOR, StackedDays } from "./UsageCharts";
 import {
+  ARCHIVE_REASON, lagText,
   DEVICE_ICONS, PERIODS, PROVIDERS, ago, bytes, deviceEmoji, deviceExportUrl, duration, editDevice, exportUrl, gbText, mbps,
   mergeDevice, refreshArchive, savePlan, unmergeDevice, useDevice, useDevices, useDiagnostics, useHistory, useOverview, usePlans,
   useUsageMutation, type DeviceRow, type Health, type HealthItem, type PeriodSel, type Plan, type Provider,
 } from "./tracking";
 
-const fmtTime = (iso: string | null | undefined) =>
-  iso ? new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "—";
+// Times are stored in UTC and shown in the RV's time zone (the API's tz), whatever the viewing device's zone is.
+const fmtTime = (iso: string | null | undefined, tz?: string) => {
+  if (!iso) return "—";
+  const opts: Intl.DateTimeFormatOptions = { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" };
+  try {
+    return new Date(iso).toLocaleString([], tz ? { ...opts, timeZone: tz, timeZoneName: "short" } : opts);
+  } catch {
+    return new Date(iso).toLocaleString([], opts);
+  }
+};
 
 // ---- shared ------------------------------------------------------------------------------------
 export function PeriodPicker({ value, onChange, options = PERIODS }: { value: PeriodSel; onChange: (p: PeriodSel) => void; options?: [string, string][] }) {
@@ -50,7 +59,7 @@ export function HealthStrip({ h }: { h: Health }) {
     <div className="net-health-strip" role="list" aria-label="Data collection health">
       <HealthDot label="WAN collection" item={h.wan_collection} />
       <HealthDot label="Device collection" item={h.device_collection} />
-      <HealthDot label="Archive database" item={h.archive} detail={h.archive.state === "ok" ? `readable${h.archive.read_mode === "immutable" ? " (immutable)" : ""}` : h.archive.error ?? "not read yet"} />
+      <HealthDot label="Archive database" item={h.archive} detail={h.archive.state === "ok" ? `readable${h.archive.read_mode === "immutable" ? " (immutable)" : ""}` : `${ARCHIVE_REASON[h.archive.reason ?? "unknown"] ?? "Unavailable"}: ${h.archive.error ?? "not read yet"}`} />
       <HealthDot label="PostgreSQL sync" item={h.sync} detail={h.sync.state === "error" ? h.sync.error ?? "failing" : undefined} />
       <HealthDot label="Last import" item={h.last_import} />
       <HealthDot label="Latest traffic interval" item={h.latest_interval} detail={h.latest_interval.at ? fmtTime(h.latest_interval.at) : "none yet"} />
@@ -501,6 +510,11 @@ export function UsageDiagnostics() {
   const d = q.data as (Record<string, unknown> & { wan: Src; devices: Src; archive: Src; sync: Src; health: Health }) | undefined;
   if (!d) return <div className="tile"><p className="muted">{q.isLoading ? "Loading…" : "Diagnostics unavailable."}</p></div>;
   const arcMeta = (d.archive?.meta ?? {}) as Record<string, unknown>;
+  const tz = String(d.tz ?? "") || undefined;
+  const t = (iso: string | null | undefined) => fmtTime(iso, tz);
+  const sm = d.summary as Summary | undefined;
+  const zones = (d.zones ?? []) as { from: string; tz: string; source: string }[];
+  const reason = d.health.archive.reason ?? "unknown";
   return (
     <>
       <div className="row net-toolbar">
@@ -508,33 +522,61 @@ export function UsageDiagnostics() {
         {msg && <span className={`small ${msg.ok ? "good" : "error"}`} role="status">{msg.text}</span>}
       </div>
       <HealthStrip h={d.health} />
+      {sm && (
+        <div className="tile">
+          <h3>IMPORT STATUS</h3>
+          <dl className="net-facts small">
+            <dt>Archive</dt><dd className={reason === "ok" ? "good" : reason === "stale" ? "notice" : "error"}>{ARCHIVE_REASON[reason] ?? reason}</dd>
+            <dt>Last successful import</dt><dd>{t(sm.last_successful_import)} ({ago(sm.last_successful_import)})</dd>
+            <dt>Latest imported WAN sample</dt><dd>{t(sm.latest_wan_ts)}</dd>
+            <dt>Latest imported device interval</dt><dd>{t(sm.latest_device_interval_ts)}</dd>
+            <dt>Synchronization lag</dt><dd>WAN {lagText(sm.lag_s?.wan)} · devices {lagText(sm.lag_s?.devices)}</dd>
+            <dt>Stored in RVCC</dt><dd>{sm.stored.wan_samples} WAN samples · {sm.stored.device_intervals} device intervals · {sm.stored.devices} devices · {sm.stored.ip_history} IP history · {sm.stored.checkpoints} checkpoints</dd>
+            <dt>Rows in the archive</dt><dd>WAN {sm.archive_rows.wan ?? "—"} · traffic {sm.archive_rows.traffic ?? "—"} · identities {sm.archive_rows.identities ?? "—"}</dd>
+            <dt>Imported (all time)</dt><dd>{Object.entries(sm.imported).map(([k, v]) => `${k === "wan" ? "WAN" : "devices"} ${v.total}${v.last_run != null ? ` (last run ${v.last_run})` : ""}`).join(" · ") || "—"}</dd>
+          </dl>
+          {(d.health.archive.warnings ?? []).map((w) => <p key={w} className="small notice">⚠ {w}</p>)}
+        </div>
+      )}
       <div className="tile">
         <h3>ARCHIVE</h3>
         <dl className="net-facts small">
           <dt>Path (in the API container)</dt><dd><code>{String(d.archive_path)}</code></dd>
           <dt>State</dt><dd>{d.archive?.state ?? "not read yet"}{d.archive?.last_error && d.archive.state !== "ok" ? ` · ${d.archive.last_error}` : ""}</dd>
           <dt>Read mode</dt><dd>{String(arcMeta.read_mode ?? "—")} · journal {String(arcMeta.journal_mode ?? "—")}</dd>
-          <dt>Size</dt><dd>{arcMeta.size_bytes != null ? bytes(Number(arcMeta.size_bytes)) : "—"} · modified {fmtTime(arcMeta.modified_at as string)}</dd>
-          <dt>Rows</dt><dd>WAN {String(arcMeta.wan_rows ?? "—")} · traffic {String(arcMeta.traffic_rows ?? "—")} · identities {String(arcMeta.identities_rows ?? "—")}</dd>
+          <dt>Size</dt><dd>{arcMeta.size_bytes != null ? bytes(Number(arcMeta.size_bytes)) : "—"} · modified {t(arcMeta.modified_at as string)}</dd>
           <dt>Collector health</dt><dd>{Object.entries((arcMeta.health ?? {}) as Record<string, number>).map(([k, v]) => `${k}: ${ago(new Date(v * 1000).toISOString())}`).join(" · ") || "—"}</dd>
-          <dt>Import checkpoints</dt><dd>{Object.entries((d.checkpoints ?? {}) as Record<string, number>).map(([k, v]) => `${k} ${v}`).join(" · ") || "—"}</dd>
+          <dt>Import checkpoints</dt><dd>{Object.entries((d.checkpoints ?? {}) as Record<string, number>).map(([k, v]) => `${k} ${k === "traffic_ts" || k === "wan" || k === "identities" ? t(new Date(v * 1000).toISOString()) : v}`).join(" · ") || "—"}</dd>
         </dl>
       </div>
       <div className="pt-charts">
-        <SourceTile title="WAN IMPORT" s={d.wan} extra={[["Latest WAN sample", fmtTime(d.wan?.latest_interval_ts)], ["Router boot", String(d.wan?.meta?.boot_id ?? "—")]]} />
-        <SourceTile title="DEVICE IMPORT" s={d.devices} extra={[["Latest BandwidthD interval", fmtTime(d.devices?.latest_interval_ts)],
+        <SourceTile title="WAN IMPORT" s={d.wan} t={t} extra={[["Latest WAN sample", t(d.wan?.latest_interval_ts)], ["Router boot", String(d.wan?.meta?.boot_id ?? "—")]]} />
+        <SourceTile title="DEVICE IMPORT" s={d.devices} t={t} extra={[["Latest BandwidthD interval", t(d.devices?.latest_interval_ts)],
           ["Tracked devices", String(d.tracked_devices)], ["Stored intervals", String(d.stored_intervals)], ["Unattributed intervals", String(d.unattributed_intervals)]]} />
       </div>
       <div className="tile">
-        <h3>INTERFACES</h3>
+        <h3>INTERFACES AND TIME ZONE</h3>
         <p className="small">Internet use: {Object.entries(d.interfaces as Record<string, string>).map(([k, v]) => `${k} = ${v}`).join(", ")}. Informational only: {Object.entries(d.info_interfaces as Record<string, string>).map(([k, v]) => `${k} (${v})`).join(", ") || "none"}.</p>
-        <p className="muted small">Change these under Modules › Network (Usage tracking). Times are in {String(d.tz)}.</p>
+        <p className="small">Times on this page are shown in the RV's time zone, {tz ?? "UTC"} (stored in UTC). Days and billing cycles follow the zone the RV was in at the time{zones.length > 1 ? ":" : "."}</p>
+        {zones.length > 1 && <ul className="small">{zones.map((z) => <li key={z.from}>{z.tz} from {z.from.startsWith("1970") ? "the start" : t(z.from)} ({z.source})</li>)}</ul>}
+        <p className="muted small">Change interfaces under Modules › Network (Usage tracking).</p>
       </div>
     </>
   );
 }
 
-function SourceTile({ title, s, extra }: { title: string; s: Src; extra: [string, string][] }) {
+interface Summary {
+  archive: string;
+  last_successful_import: string | null;
+  latest_wan_ts: string | null;
+  latest_device_interval_ts: string | null;
+  lag_s: { wan: number | null; devices: number | null };
+  stored: Record<string, number>;
+  archive_rows: Record<string, number | null>;
+  imported: Record<string, { total: number; duplicates: number; malformed: number; stale_skipped: number; last_run: number | null }>;
+}
+
+function SourceTile({ title, s, extra, t }: { title: string; s: Src; extra: [string, string][]; t: (iso: string | null | undefined) => string }) {
   const [raw, setRaw] = useState(false);
   return (
     <div className="tile">
@@ -543,14 +585,14 @@ function SourceTile({ title, s, extra }: { title: string; s: Src; extra: [string
         <>
           <dl className="net-facts small">
             <dt>State</dt><dd>{s.state}{s.consecutive_failures ? ` · ${s.consecutive_failures} failures in a row` : ""}</dd>
-            <dt>Last successful import</dt><dd>{fmtTime(s.last_success_at)} ({ago(s.last_success_at)})</dd>
+            <dt>Last successful import</dt><dd>{t(s.last_success_at)} ({ago(s.last_success_at)})</dd>
             {extra.map(([k, v]) => <Fragment key={k}><dt>{k}</dt><dd>{v}</dd></Fragment>)}
             <dt>Imported records</dt><dd>{s.imported}</dd>
             <dt>Duplicates skipped</dt><dd>{s.duplicates}</dd>
             <dt>Malformed skipped</dt><dd>{s.malformed}</dd>
             {s.stale_skipped > 0 && <><dt>Too old to import</dt><dd>{s.stale_skipped}</dd></>}
             <dt>Missing intervals</dt><dd>{s.missing_intervals}</dd>
-            <dt>Last error</dt><dd>{s.last_error ? `${s.last_error} (${fmtTime(s.last_error_at)})` : "none"}</dd>
+            <dt>Last error</dt><dd>{s.last_error ? `${s.last_error} (${t(s.last_error_at)})` : "none"}</dd>
           </dl>
           <button type="button" onClick={() => setRaw(!raw)} aria-expanded={raw}>{raw ? "Hide" : "Show"} sanitized raw records</button>
           {raw && <pre className="net-raw">{s.raw || "—"}</pre>}

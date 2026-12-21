@@ -28,7 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .models import WanDaily, WanHourly, WanSample, WanState
 from .parse import WanPayload
-from .zones import day_bounds, local_day, zone
+from .zones import Timeline, as_zone, day_bounds, day_label, local_day
 
 WRAP32 = 2**32
 
@@ -123,13 +123,13 @@ class WanResult:
     days: set[date]
 
 
-async def ingest(session: AsyncSession, router_id: str, p: WanPayload, *, max_bps: float, tz: str,
+async def ingest(session: AsyncSession, router_id: str, p: WanPayload, *, max_bps: float, tz: "str | Timeline",
                  commit: bool = True, rebuild: bool = True) -> WanResult:
     """Apply one router sample (see ingest_batch)."""
     return await ingest_batch(session, router_id, [p], max_bps=max_bps, tz=tz, commit=commit, rebuild=rebuild)
 
 
-async def ingest_batch(session: AsyncSession, router_id: str, payloads: list[WanPayload], *, max_bps: float, tz: str,
+async def ingest_batch(session: AsyncSession, router_id: str, payloads: list[WanPayload], *, max_bps: float, tz: "str | Timeline",
                        commit: bool = True, rebuild: bool = True) -> WanResult:
     """Apply router samples in order, in ONE transaction: the counter state rows are locked, every
     sample is judged against the state left by the one before, and the raw samples, the hourly totals
@@ -138,7 +138,7 @@ async def ingest_batch(session: AsyncSession, router_id: str, payloads: list[Wan
     kinds: dict[str, str] = {}
     duplicates = 0
     days: set[date] = set()
-    z = zone(tz)
+    z = as_zone(tz)
     states = {st.interface: st for st in (await session.execute(
         select(WanState).where(WanState.router_id == router_id).with_for_update())).scalars()}
     samples: list[dict] = []
@@ -203,16 +203,16 @@ async def ingest_batch(session: AsyncSession, router_id: str, payloads: list[Wan
     return WanResult(counted, kinds, duplicates, days)
 
 
-async def rebuild_daily(session: AsyncSession, router_id: str, day: date, tz: str) -> None:
+async def rebuild_daily(session: AsyncSession, router_id: str, day: date, tz: "str | Timeline") -> None:
     """Daily totals are always a sum of the hourly rows (idempotent: rebuilt, never incremented)."""
-    start, end = day_bounds(day, zone(tz))
+    start, end = day_bounds(day, as_zone(tz))
     await session.execute(text(
         "DELETE FROM net_wan_daily WHERE router_id = :r AND day = :d"), {"r": router_id, "d": day})
     await session.execute(text(
         "INSERT INTO net_wan_daily (router_id, interface, day, rx_bytes, tx_bytes, tz) "
         "SELECT router_id, interface, :d, SUM(rx_bytes), SUM(tx_bytes), :tz FROM net_wan_hourly "
         "WHERE router_id = :r AND hour >= :s AND hour < :e GROUP BY router_id, interface"),
-        {"r": router_id, "d": day, "tz": tz, "s": start, "e": end})
+        {"r": router_id, "d": day, "tz": day_label(day, tz), "s": start, "e": end})
 
 
 __all__ = ["account", "spread", "ingest", "ingest_batch", "rebuild_daily", "Prev", "Outcome", "WanDaily"]

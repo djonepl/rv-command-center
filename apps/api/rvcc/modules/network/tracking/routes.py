@@ -23,7 +23,8 @@ from ..settings import NetworkSettings
 from . import devices as dev_logic
 from . import report as r
 from .models import DataPlan, NetDevice
-from .zones import day_bounds, zone, zone_name
+from . import timeline
+from .zones import day_bounds, local_day
 
 router = APIRouter(prefix="/tracking", tags=["network usage"])
 Adult = Depends(require_role(Role.adult))
@@ -40,7 +41,7 @@ async def _settings(request: Request, db: AsyncSession) -> NetworkSettings:
 
 async def _period(db: AsyncSession, s: NetworkSettings, period: str, start: date | None, end: date | None,
                   cycle_of: str) -> r.Period:
-    today = r.utcnow().astimezone(zone(s.usage_timezone)).date()
+    today = local_day(r.utcnow(), await timeline.load(db, s))
     plans = await r.plans(db, s)
     cycle_day = plans[cycle_of].cycle_day if cycle_of in plans else s.usage_cycle_day
     try:
@@ -70,8 +71,8 @@ async def overview(request: Request, _: User = Depends(current_user), db: AsyncS
 
     s = await _settings(request, db)
     now = r.utcnow()
-    z = zone(s.usage_timezone)
-    today = now.astimezone(z).date()
+    z = await timeline.load(db, s)
+    today = local_day(now, z)
     ifaces = r.interfaces(s)
     info = r.info_interfaces(s)
     days = await r.wan_by_day(db, [*ifaces.values(), *(i for i, _ in info)], today, today, z)
@@ -101,7 +102,7 @@ async def overview(request: Request, _: User = Depends(current_user), db: AsyncS
     combined_up = sum(providers[p]["up_mbps"] or 0 for p in ifaces)
     any_live = any(providers[p]["down_mbps"] is not None for p in ifaces)
     return {
-        "tz": zone_name(s.usage_timezone), "today": today.isoformat(),
+        "tz": (await timeline.load(db, s)).key, "today": today.isoformat(),
         "active_wan": value.get("active_wan"), "failover_active": value.get("failover_active"),
         "network_status": netv.status,
         "providers": providers,
@@ -137,7 +138,7 @@ async def history(request: Request, period: str = "7d", start: date | None = Non
 
 
 async def _history(db: AsyncSession, s: NetworkSettings, p: r.Period) -> dict:
-    z = zone(s.usage_timezone)
+    z = await timeline.load(db, s)
     ifaces = r.interfaces(s)
     info = r.info_interfaces(s)
     by = await r.wan_by_day(db, [*ifaces.values(), *(i for i, _ in info)], p.start, p.end, z)
@@ -165,7 +166,7 @@ async def _history(db: AsyncSession, s: NetworkSettings, p: r.Period) -> dict:
     _, end_dt = day_bounds(p.end, z)
     tp = await r.throughput(db, ifaces, start_dt, min(end_dt, r.utcnow() + timedelta(minutes=1)))
     combined = {k: sum(v[k] for v in totals.values()) for k in ("down", "up", "total")}
-    return {"period": _period_dict(p), "tz": zone_name(s.usage_timezone), "days": days, "totals": totals,
+    return {"period": _period_dict(p), "tz": (await timeline.load(db, s)).key, "days": days, "totals": totals,
             "combined": combined, "info": list(info_tot.values()), "throughput": tp,
             "names": {prov: pl.display_name for prov, pl in (await r.plans(db, s)).items()}}
 
@@ -201,7 +202,7 @@ async def devices(request: Request, period: str = "today", start: date | None = 
 
 async def _devices(db: AsyncSession, s: NetworkSettings, p: r.Period, include_hidden: bool, q: str) -> dict:
     now = r.utcnow()
-    z = zone(s.usage_timezone)
+    z = await timeline.load(db, s)
     totals = await r.device_totals(db, p.start, p.end, z)
     st = await r.collector_status(db)
     rows = await r.device_rows(db, totals, now, include_hidden=include_hidden, devices_ok=_devices_ok(st, now),
@@ -256,7 +257,7 @@ async def device_detail(request: Request, device_id: int, period: str = "30d", s
     now = r.utcnow()
     st = await r.collector_status(db)
     owners = await _owners(db)
-    hist = await r.device_history(db, device_id, p.start, p.end, zone(s.usage_timezone))
+    hist = await r.device_history(db, device_id, p.start, p.end, await timeline.load(db, s))
     return {"period": _period_dict(p), "device": {
         "id": d.id, "name": r.display_name(d), "custom_name": d.name, "hostname": d.hostname, "router_name": d.router_name,
         "icon": d.icon, "category": d.category, "owner_id": str(d.owner_id) if d.owner_id else None,
@@ -271,7 +272,7 @@ async def export_device(request: Request, device_id: int, period: str = "30d", s
     s = await _settings(request, db)
     d = await _device(db, device_id)
     p = await _period(db, s, period, start, end, "starlink")
-    hist = await r.device_history(db, d.merged_into_id or d.id, p.start, p.end, zone(s.usage_timezone))
+    hist = await r.device_history(db, d.merged_into_id or d.id, p.start, p.end, await timeline.load(db, s))
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(["date", "download_bytes", "upload_bytes", "total_bytes"])
@@ -341,7 +342,7 @@ async def unmerge_device(device_id: int, user: User = Adult, db: AsyncSession = 
 @router.get("/plans")
 async def get_plans(request: Request, _: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict:
     s = await _settings(request, db)
-    return {"plans": await r.plan_status(db, s, r.utcnow()), "tz": zone_name(s.usage_timezone)}
+    return {"plans": await r.plan_status(db, s, r.utcnow()), "tz": (await timeline.load(db, s)).key}
 
 
 class PlanIn(BaseModel):
@@ -442,7 +443,8 @@ async def diagnostics(request: Request, _: User = Admin, db: AsyncSession = Depe
     from sqlalchemy import func
 
     from . import importer
-    from .models import ArchiveCheckpoint, DeviceInterval
+    from .models import (ArchiveCheckpoint, DeviceHourly, DeviceInterval, IpHistory, UsageZone, WanDaily, WanHourly,
+                         WanSample)
 
     now = r.utcnow()
     st = await r.collector_status(db)
@@ -451,10 +453,33 @@ async def diagnostics(request: Request, _: User = Admin, db: AsyncSession = Depe
     unattributed = (await db.execute(select(func.count()).select_from(DeviceInterval).where(DeviceInterval.device_id.is_(None)))).scalar()
     cps = {c.stream: c.position for c in (await db.execute(select(ArchiveCheckpoint))).scalars()}
     s = await _settings(request, db)
-    out = {"now": now, "tz": zone_name(s.usage_timezone), "tracked_devices": n_dev, "stored_intervals": n_int,
+    tl_rows = (await db.execute(select(UsageZone).order_by(UsageZone.effective_from))).scalars().all()
+    health = r.health(st, now, s)
+
+    async def count(model) -> int:
+        return (await db.execute(select(func.count()).select_from(model))).scalar() or 0
+
+    arc_meta = (st["archive"].meta or {}) if "archive" in st else {}
+    stored = {"wan_samples": await count(WanSample), "wan_hourly": await count(WanHourly), "wan_daily": await count(WanDaily),
+              "device_intervals": n_int, "device_hourly": await count(DeviceHourly), "devices": await count(NetDevice),
+              "ip_history": await count(IpHistory), "checkpoints": len(cps)}
+    imported = {k: {"total": st[k].imported, "duplicates": st[k].duplicates, "malformed": st[k].malformed,
+                    "stale_skipped": st[k].stale_skipped,
+                    "last_run": (st[k].meta or {}).get("last_imported")} for k in ("wan", "devices") if k in st}
+    out = {"now": now, "tz": (await timeline.load(db, s)).key, "tracked_devices": n_dev, "stored_intervals": n_int,
            "unattributed_intervals": unattributed, "interfaces": r.interfaces(s),
            "info_interfaces": dict(r.info_interfaces(s)), "archive_path": importer.archive_path(),
-           "checkpoints": cps, "health": r.health(st, now, s)}
+           "checkpoints": cps, "health": health,
+           "summary": {
+               "archive": health["archive"]["reason"],
+               "last_successful_import": health["last_import"]["at"],
+               "latest_wan_ts": health["latest_wan"]["at"],
+               "latest_device_interval_ts": health["latest_interval"]["at"],
+               "lag_s": health["sync"]["lag_s"],
+               "stored": stored,
+               "archive_rows": {k: arc_meta.get(f"{k}_rows") for k in ("wan", "traffic", "identities")},
+               "imported": imported},
+           "zones": [{"from": z.effective_from, "tz": z.tz, "source": z.source} for z in tl_rows]}
     for k in ("wan", "devices", "archive", "sync"):
         d = r.status_dict(st.get(k), now)
         if d is not None:
@@ -473,7 +498,7 @@ async def refresh(request: Request, user: User = Admin, db: AsyncSession = Depen
     s = await _settings(request, db)
     audit.record(db, "network.archive_refresh", actor_id=user.id)
     await db.commit()
-    res = await importer.run(database.session, s, budget_s=10)
+    res = await importer.run(database.session, s, budget_s=10, registry=request.app.state.registry)
     if res.get("archive") != "ok":
         return {"ok": False, "detail": f"The archive is not available: {res.get('error')}"}
     errors = [k for k in ("wan", "devices") if "error" in (res.get(k) or {})]

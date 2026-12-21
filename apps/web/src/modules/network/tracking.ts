@@ -9,8 +9,10 @@ export interface HealthItem { state: "ok" | "stale" | "error" | "unknown"; at: s
 export interface Health {
   wan_collection: HealthItem;
   device_collection: HealthItem;
-  archive: HealthItem & { read_mode?: string; path?: string; health?: Record<string, number> };
-  sync: HealthItem & { behind?: Record<string, number> | null };
+  archive: HealthItem & { read_mode?: string; path?: string; health?: Record<string, number>;
+    reason?: "ok" | "missing" | "permission" | "sqlite" | "stale" | "unknown"; kind?: string | null; warnings?: string[] };
+  sync: HealthItem & { behind?: Record<string, number> | null; lag_s?: { wan: number | null; devices: number | null } };
+  latest_wan?: HealthItem;
   last_import: HealthItem;
   latest_interval: HealthItem;
   stale: boolean;
@@ -243,4 +245,22 @@ const CATEGORY_ICON: Record<string, string> = {
 export function deviceEmoji(icon: string | null, category: string | null): string {
   const key = icon ?? (category ? CATEGORY_ICON[category] : null) ?? "other";
   return DEVICE_ICONS.find(([k]) => k === key)?.[1] ?? "🔌";
+}
+
+export const ARCHIVE_REASON: Record<string, string> = {
+  ok: "Readable, collector writing",
+  missing: "Database missing",
+  permission: "Permission denied",
+  sqlite: "SQLite connection failed",
+  stale: "Readable, but the collector's data is stale",
+  unknown: "Not checked yet",
+};
+
+/** "3 min" style duration for a lag in seconds (0 = caught up). */
+export function lagText(s: number | null | undefined): string {
+  if (s == null) return "—";
+  if (s < 60) return s === 0 ? "caught up" : `${s} s`;
+  if (s < 3600) return `${Math.round(s / 60)} min`;
+  if (s < 172800) return `${(s / 3600).toFixed(1)} h`;
+  return `${Math.round(s / 86400)} days`;
 }
