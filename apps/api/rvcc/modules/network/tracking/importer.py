@@ -14,9 +14,14 @@ Archive tables (epoch seconds):
 Incremental and idempotent:
   wan         by ts (its rowid); samples are applied in order, each batch in one transaction with the
               checkpoint, and the counter rules make a repeated sample a no-op anyway.
-  traffic     by SQLite rowid, which grows with every inserted row, so rows that arrive late (older ts,
-              inserted later) are still picked up. Postgres refuses repeats (unique router + IP + ts).
+  traffic     by interval time (ts), the table's own key. Each run re-reads a window before the checkpoint
+              (2 hours; 48 hours once an hour), so rows written late are still picked up; rows Postgres
+              already has are skipped (and refused anyway: unique router + IP + ts). Not by rowid: the
+              traffic table has no INTEGER PRIMARY KEY, so VACUUM may renumber rowids after the archive
+              deletes old rows, which would skip new records.
   identities  by last_seen, re-reading a short overlap; applying a row twice changes nothing.
+Archive retention (deleting old rows), VACUUM and other maintenance are safe: no cursor depends on row
+numbers or counts, and nothing is ever deleted from Postgres because it left the archive.
 After a restart or upgrade the checkpoints are where the last committed batch left them: catch-up is
 automatic, in batches, a little each run so the API stays responsive.
 
@@ -39,15 +44,18 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..settings import NetworkSettings
-from . import devices, parse, wan
-from .models import ArchiveCheckpoint, CollectorStatus
-from .zones import zone_name
+from . import devices, parse, retention, timeline, wan
+from .models import ArchiveCheckpoint, CollectorStatus, DeviceInterval
+from .zones import Timeline
 
 log = logging.getLogger("rvcc.network.archive")
 
 DEFAULT_PATH = "/archive/traffic.sqlite"
 WAN_BATCH = 2000
 TRAFFIC_BATCH = 5000
+TRAFFIC_LOOKBACK_S = 2 * 3600  # re-read this much before the checkpoint every run (late rows)
+TRAFFIC_DEEP_LOOKBACK_S = 48 * 3600  # ... and this much once an hour
+DEEP_EVERY_S = 3600
 IDENTITY_OVERLAP_S = 300
 RUN_BUDGET_S = 20.0  # stop catching up after this long; the next run continues
 
@@ -61,7 +69,56 @@ def router_id() -> str:
 
 
 class ArchiveUnavailable(Exception):
-    pass
+    """kind: missing | permission | sqlite"""
+
+    def __init__(self, message: str, kind: str = "sqlite"):
+        super().__init__(message)
+        self.kind = kind
+
+
+def check_path(path: str) -> None:
+    """Tell apart a missing database from one the container may not read (directory or file)."""
+    uid = os.getuid() if hasattr(os, "getuid") else "?"
+    folder = os.path.dirname(os.path.abspath(path))
+    try:
+        os.stat(path)
+    except PermissionError:
+        raise ArchiveUnavailable(
+            f"Permission denied: the API container (uid {uid}) can't open the folder {folder}. Give it read and "
+            f"search access, for example: setfacl -m u:{uid}:rx <archive data folder> (docs/NETWORK-USAGE.md).",
+            "permission") from None
+    except FileNotFoundError:
+        if not os.path.isdir(folder):
+            raise ArchiveUnavailable(
+                f"Database missing: the folder {folder} doesn't exist in the API container. Check the read-only "
+                "mount (RVCC_ARCHIVE_DIR) in docs/NETWORK-USAGE.md.", "missing") from None
+        try:
+            names = os.listdir(folder)
+        except PermissionError:
+            raise ArchiveUnavailable(
+                f"Permission denied: the API container (uid {uid}) can't list {folder}, and {os.path.basename(path)} "
+                f"wasn't found there. Give it access: setfacl -m u:{uid}:rx <archive data folder>.", "permission") from None
+        hint = " The folder is empty: was the mount source wrong when the stack started?" if not names else ""
+        raise ArchiveUnavailable(f"Database missing: {path} doesn't exist.{hint} Check RVCC_ARCHIVE_DIR and "
+                                 "RVCC_NETWORK_ARCHIVE_PATH (docs/NETWORK-USAGE.md).", "missing") from None
+    if not os.access(path, os.R_OK):
+        raise ArchiveUnavailable(
+            f"Permission denied: {path} exists but the API container (uid {uid}) can't read it. "
+            f"For example: setfacl -m u:{uid}:r {path} (docs/NETWORK-USAGE.md; on SELinux also see step 3).",
+            "permission")
+
+
+def sidecar_warnings(path: str) -> list[str]:
+    """The -wal and -shm files must be readable too, or SQLite can only read the database "immutable"."""
+    uid = os.getuid() if hasattr(os, "getuid") else "?"
+    out = []
+    for suffix in ("-wal", "-shm"):
+        f = path + suffix
+        if os.path.exists(f) and not os.access(f, os.R_OK):
+            out.append(f"{os.path.basename(f)} isn't readable by uid {uid}: the newest rows only appear after the "
+                       f"collector's next checkpoint. Fix: setfacl -m u:{uid}:r {f} and the default ACL in "
+                       "docs/NETWORK-USAGE.md.")
+    return out
 
 
 @dataclass
@@ -71,15 +128,9 @@ class Archive:
     path: str
     conn: sqlite3.Connection | None = None
     immutable: bool = False
-    has_traffic_rowid: bool = True
 
     def open(self) -> None:
-        if not os.path.exists(self.path):
-            raise ArchiveUnavailable(f"The archive database is not at {self.path}. Check the read-only mount "
-                                     "(RVCC_ARCHIVE_DIR) described in docs/NETWORK-USAGE.md.")
-        if not os.access(self.path, os.R_OK):
-            raise ArchiveUnavailable(f"The archive database at {self.path} is not readable by the API container "
-                                     f"(uid {os.getuid()}). See docs/NETWORK-USAGE.md for permissions and SELinux.")
+        check_path(self.path)
         quoted = urllib.parse.quote(os.path.abspath(self.path))
         last: Exception | None = None
         for immutable in (False, True):
@@ -97,11 +148,12 @@ class Archive:
                 except Exception:
                     pass
         else:
-            raise ArchiveUnavailable(f"Could not open the archive read-only: {last}")
-        try:
-            self.conn.execute("SELECT rowid FROM traffic LIMIT 1").fetchall()
-        except sqlite3.Error:
-            self.has_traffic_rowid = False
+            if isinstance(last, sqlite3.Error) and "unable to open" in str(last).lower() and not os.access(
+                    os.path.dirname(os.path.abspath(self.path)), os.R_OK | os.X_OK):
+                raise ArchiveUnavailable(f"Permission denied opening the archive: {last}", "permission")
+            raise ArchiveUnavailable(f"SQLite connection failed: {last}. The file exists and is readable, but SQLite "
+                                     "could not read it as the archive (damaged, locked or not the collector's database).",
+                                     "sqlite")
 
     def close(self) -> None:
         if self.conn is not None:
@@ -115,7 +167,7 @@ class Archive:
     def info(self) -> dict:
         st = os.stat(self.path)
         out = {"path": self.path, "size_bytes": st.st_size, "modified_at": datetime.fromtimestamp(st.st_mtime, UTC).isoformat(),
-               "read_mode": "immutable" if self.immutable else "read-only"}
+               "read_mode": "immutable" if self.immutable else "read-only", "warnings": sidecar_warnings(self.path)}
         try:
             out["journal_mode"] = self.q("PRAGMA journal_mode")[0][0]
         except sqlite3.Error:
@@ -144,15 +196,16 @@ class Archive:
     def max_wan_ts(self) -> int:
         return self.q("SELECT COALESCE(MAX(ts), 0) FROM wan")[0][0]
 
-    def traffic_after(self, pos: int, limit: int) -> list[tuple]:
-        """(position, ts, ip, sent, received). Position = rowid, or ts when the table has no rowid."""
-        if self.has_traffic_rowid:
-            return self.q("SELECT rowid, ts, ip, sent, received FROM traffic WHERE rowid > ? ORDER BY rowid LIMIT ?", (pos, limit))
-        return self.q("SELECT ts, ts, ip, sent, received FROM traffic WHERE ts > ? ORDER BY ts, ip LIMIT ?", (pos, limit))
+    def traffic_after(self, ts: int, ip: str, limit: int) -> list[tuple]:
+        """(ts, ip, sent, received) after the key (ts, ip), in key order (the table's primary key index)."""
+        return self.q("SELECT ts, ip, sent, received FROM traffic WHERE ts > ? OR (ts = ? AND ip > ?) "
+                      "ORDER BY ts, ip LIMIT ?", (ts, ts, ip, limit))
 
-    def max_traffic_pos(self) -> int:
-        col = "rowid" if self.has_traffic_rowid else "ts"
-        return self.q(f"SELECT COALESCE(MAX({col}), 0) FROM traffic")[0][0]
+    def max_traffic_ts(self) -> int:
+        return self.q("SELECT COALESCE(MAX(ts), 0) FROM traffic")[0][0]
+
+    def traffic_count_after(self, ts: int) -> int:
+        return self.q("SELECT COUNT(*) FROM traffic WHERE ts > ?", (ts,))[0][0]
 
     def identities_since(self, last_seen: int) -> list[tuple]:
         return self.q("SELECT ip, mac, name, source, first_seen, last_seen FROM identities WHERE last_seen >= ? "
@@ -189,30 +242,40 @@ _lock = asyncio.Lock()
 
 
 async def run(session_factory, s: NetworkSettings, *, path: str | None = None, rid: str | None = None,
-              budget_s: float = RUN_BUDGET_S) -> dict:
+              budget_s: float = RUN_BUDGET_S, registry=None) -> dict:
     """One import run. WAN and device imports are independent: one failing never stops the other."""
     async with _lock:
-        return await _run(session_factory, s, path or archive_path(), rid or router_id(), budget_s)
+        return await _run(session_factory, s, path or archive_path(), rid or router_id(), budget_s, registry)
 
 
-async def _run(session_factory, s: NetworkSettings, path: str, rid: str, budget_s: float) -> dict:
+async def _run(session_factory, s: NetworkSettings, path: str, rid: str, budget_s: float, registry=None) -> dict:
     started = time.monotonic()
     now = datetime.now(UTC)
     arc = Archive(path)
     out: dict = {"archive": "ok"}
+    async with session_factory() as session:
+        tl, changed = await timeline.sync(session, s, registry, now)
+        if changed:  # first zone recorded, or the fixed zone setting changed: rebuild days in the new zone
+            n = await retention.rebuild_days_for_zone(session, rid, tl)
+            if n:
+                log.info("rebuilt %d days for time zone %s", n, tl.key)
     async with session_factory() as session:
         try:
             await asyncio.to_thread(arc.open)
             info = await asyncio.to_thread(arc.info)
             health = await asyncio.to_thread(arc.health)
         except (ArchiveUnavailable, sqlite3.Error, OSError) as exc:
+            kind = exc.kind if isinstance(exc, ArchiveUnavailable) else (
+                "permission" if isinstance(exc, PermissionError) else "missing" if isinstance(exc, FileNotFoundError) else "sqlite")
             st = await _status(session, rid, "archive")
             _failed(st, now, str(exc), "unavailable")
+            st.meta = {**(st.meta or {}), "error_kind": kind, "path": path}
             await session.commit()
             arc.close()
-            return {"archive": "unavailable", "error": str(exc)}
+            return {"archive": "unavailable", "error": str(exc), "kind": kind}
         st = await _status(session, rid, "archive")
         _ok(st, now)
+        st.last_error = None
         st.meta = {**info, "health": health}
         await session.commit()
     try:
@@ -220,7 +283,7 @@ async def _run(session_factory, s: NetworkSettings, path: str, rid: str, budget_
             deadline = time.monotonic() + budget_s / 2  # each source gets its share, so neither starves
             async with session_factory() as session:
                 try:
-                    out[name] = await fn(session, arc, s, rid, deadline)
+                    out[name] = await fn(session, arc, s, rid, deadline, tl)
                 except Exception as exc:  # recorded per source; the other source still runs
                     log.exception("archive %s import failed", name)
                     await session.rollback()
@@ -244,8 +307,8 @@ async def _run(session_factory, s: NetworkSettings, path: str, rid: str, budget_
     return out
 
 
-async def _import_wan(session: AsyncSession, arc: Archive, s: NetworkSettings, rid: str, deadline: float) -> dict:
-    tz = zone_name(s.usage_timezone)
+async def _import_wan(session: AsyncSession, arc: Archive, s: NetworkSettings, rid: str, deadline: float,
+                      tz: Timeline) -> dict:
     imported = duplicates = malformed = 0
     last_payload: parse.WanPayload | None = None
     last_raw = None
@@ -297,9 +360,10 @@ async def _import_wan(session: AsyncSession, arc: Archive, s: NetworkSettings, r
     return {"behind": behind}
 
 
-async def _import_devices(session: AsyncSession, arc: Archive, s: NetworkSettings, rid: str, deadline: float) -> dict:
+async def _import_devices(session: AsyncSession, arc: Archive, s: NetworkSettings, rid: str, deadline: float,
+                          tz: Timeline) -> dict:
     now = datetime.now(UTC)
-    opt = devices.DeviceOptions(tz=zone_name(s.usage_timezone), backfill=timedelta(minutes=s.device_backfill_minutes),
+    opt = devices.DeviceOptions(tz=tz, backfill=timedelta(minutes=s.device_backfill_minutes),
                                 detail_days=s.keep_device_intervals_days, period_s=s.bandwidthd_interval_seconds)
     # 1. identities first, so traffic can be credited to the right device
     cp = await _checkpoint(session, rid, "identities")
@@ -314,32 +378,45 @@ async def _import_devices(session: AsyncSession, arc: Archive, s: NetworkSetting
     st = await _status(session, rid, "devices")
     st.malformed += bad_ids
     await session.commit()
-    # 2. traffic, by rowid (late rows included)
-    imported = duplicates = stale = malformed = 0
+    # 2. traffic, by interval time, re-reading a window before the checkpoint (late rows included)
+    imported = duplicates = stale = malformed = known = 0
     sample_raw: list[str] = []
-    max_pos = int(await asyncio.to_thread(arc.max_traffic_pos))
-    cp = await _checkpoint(session, rid, "traffic")
-    if cp.position > max_pos:  # the archive was replaced or rebuilt: read it again (repeats are refused)
-        log.warning("archive traffic position %s is past its end (%s); starting over", cp.position, max_pos)
-        cp.position = 0
-        await session.commit()
+    max_ts = int(await asyncio.to_thread(arc.max_traffic_ts))
+    st = await _status(session, rid, "devices")
+    meta = dict(st.meta or {})
+    deep_at = meta.get("deep_scan_at")
+    deep = not isinstance(deep_at, (int, float)) or time.time() - deep_at >= DEEP_EVERY_S
+    cp = await _checkpoint(session, rid, "traffic_ts")
+    if cp.position > max_ts:  # the archive was replaced, or its clock went back: continue from its end
+        log.warning("archive traffic checkpoint %s is past its newest row (%s)", cp.position, max_ts)
+        cp.position = max_ts
+    start = max(0, cp.position - (TRAFFIC_DEEP_LOOKBACK_S if deep else TRAFFIC_LOOKBACK_S))
+    await session.commit()
+    key = (start - 1, "")
     while True:
-        cp = await _checkpoint(session, rid, "traffic")
-        rows = await asyncio.to_thread(arc.traffic_after, cp.position, TRAFFIC_BATCH)
+        rows = await asyncio.to_thread(arc.traffic_after, key[0], key[1], TRAFFIC_BATCH)
         if not rows:
-            await session.commit()
             break
+        key = (int(rows[-1][0]), str(rows[-1][1]))
         good = []
-        for pos, ts, ip, sent, received in rows:
+        for ts, ip, sent, received in rows:
             iv = parse.clean_interval(ts, ip, sent, received)
             if iv is None:
                 malformed += 1
             else:
                 good.append(iv)
+        if good:  # skip what Postgres already has (the re-read window), so counts stay meaningful
+            lo, hi = min(i.ts for i in good), max(i.ts for i in good)
+            have = set((await session.execute(select(DeviceInterval.interval_ts, DeviceInterval.ip).where(
+                DeviceInterval.router_id == rid, DeviceInterval.interval_ts >= lo, DeviceInterval.interval_ts <= hi))).all())
+            fresh = [i for i in good if (i.ts, i.ip) not in have]
+            known += len(good) - len(fresh)
+            good = fresh
+        cp = await _checkpoint(session, rid, "traffic_ts")
         st = await _status(session, rid, "devices")
         res = await devices.ingest(session, rid, good, datetime.now(UTC), opt, previous_latest=st.latest_interval_ts,
                                    commit=False)
-        cp.position = int(rows[-1][0])
+        cp.position = max(cp.position, key[0])
         st.imported += res.imported
         st.duplicates += res.duplicates
         st.stale_skipped += res.stale
@@ -352,18 +429,22 @@ async def _import_devices(session: AsyncSession, arc: Archive, s: NetworkSetting
         imported += res.imported
         duplicates += res.duplicates
         stale += res.stale
-        sample_raw = [" ".join(str(x) for x in r[1:]) for r in rows[-40:]]
+        sample_raw = [" ".join(str(x) for x in r) for r in rows[-40:]]
         await session.commit()  # intervals, rebuilt hours and the checkpoint together
         malformed = 0
         if len(rows) < TRAFFIC_BATCH or time.monotonic() > deadline:
             break
+    cp = await _checkpoint(session, rid, "traffic_ts")
+    behind = int(await asyncio.to_thread(arc.traffic_count_after, cp.position))
     st = await _status(session, rid, "devices")
     _ok(st, datetime.now(UTC))
-    behind = max(0, max_pos - cp.position)
     meta = dict(st.meta or {})
-    meta.update({"checkpoint_rowid" if arc.has_traffic_rowid else "checkpoint_ts": cp.position, "behind_rows": behind,
-                 "last_imported": imported, "last_duplicates": duplicates, "identities_read": len(raw_ids),
-                 "devices_touched": touched})
+    meta.pop("checkpoint_rowid", None)
+    meta.update({"checkpoint_ts": cp.position, "behind_rows": behind, "last_imported": imported,
+                 "last_duplicates": duplicates, "last_already_imported": known, "last_window_start": start,
+                 "identities_read": len(raw_ids), "devices_touched": touched})
+    if deep and behind == 0:
+        meta["deep_scan_at"] = time.time()
     st.meta = meta
     if sample_raw:
         st.last_raw = parse.sanitize_raw("\n".join(sample_raw))

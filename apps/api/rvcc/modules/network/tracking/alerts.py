@@ -19,7 +19,8 @@ from rvcc.core.contract import AlertCondition
 from ..settings import NetworkSettings
 from . import report as r
 from .models import DeviceDaily, NetDevice
-from .zones import zone
+from . import timeline
+from .zones import local_day
 
 MODULE = "network"
 
@@ -41,8 +42,8 @@ async def conditions(session: AsyncSession, s: NetworkSettings, now) -> list[Ale
     st = await r.collector_status(session)
     if not st:
         return out  # the archive was never imported: nothing to say
-    z = zone(s.usage_timezone)
-    today = now.astimezone(z).date()
+    z = await timeline.load(session, s)
+    today = local_day(now, z)
 
     # Collection, archive and import health
     h = r.health(st, now, s)
@@ -57,12 +58,12 @@ async def conditions(session: AsyncSession, s: NetworkSettings, now) -> list[Ale
         if h["wan_collection"]["state"] == "stale":
             at = h["wan_collection"]["at"]
             out.append(AlertCondition("network:collector:wan", "warning", "Internet usage not being collected",
-                                      f"The archive's newest WAN statistics are from {at.astimezone(z):%b %d %H:%M}. "
+                                      f"The archive's newest WAN statistics are from {at.astimezone(z.zone_at(at)):%b %d %H:%M}. "
                                       "Check the rvcc-archive container.", MODULE))
     if s.alert_stale_minutes and h["device_collection"]["state"] == "stale":
         at = h["device_collection"]["at"]
         out.append(AlertCondition("network:collector:devices", "info", "Device traffic data is stale",
-                                  f"Newest device data is from {at.astimezone(z):%b %d %H:%M}. WAN totals are not affected.",
+                                  f"Newest device data is from {at.astimezone(z.zone_at(at)):%b %d %H:%M}. WAN totals are not affected.",
                                   MODULE))
 
     # Plans: thresholds and daily limits per provider

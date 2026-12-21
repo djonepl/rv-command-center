@@ -18,6 +18,7 @@ Devices (estimated, BandwidthD on br-lan, may include local transfers)
 
 net_collector_status     health and counters: wan, devices (imports), archive (availability), sync
 net_archive_checkpoints  how far each archive table has been imported
+net_usage_zones          the RV's time zone over time (days, months and cycles follow it)
 net_data_plans        Starlink and Cellular plans (allowance, billing cycle day, costs, thresholds)
 """
 
@@ -214,9 +215,22 @@ class ArchiveCheckpoint(Base):
     __tablename__ = "net_archive_checkpoints"
 
     router_id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    stream: Mapped[str] = mapped_column(String(16), primary_key=True)  # wan (ts) | traffic (rowid) | identities (last_seen)
+    stream: Mapped[str] = mapped_column(String(16), primary_key=True)  # wan (ts) | traffic_ts (interval ts) | identities (last_seen)
     position: Mapped[int] = mapped_column(BigInteger, default=0)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class UsageZone(Base):
+    """The reporting time zone from `effective_from` on (UTC, floored to the hour). The first row starts at
+    1970: everything before the first change is in that zone. Rows are only ever appended."""
+
+    __tablename__ = "net_usage_zones"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    effective_from: Mapped[datetime] = mapped_column(DateTime(timezone=True), unique=True)
+    tz: Mapped[str] = mapped_column(String(64))
+    source: Mapped[str] = mapped_column(String(24))  # location | setting | default
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class DataPlan(Base):
