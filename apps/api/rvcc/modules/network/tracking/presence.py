@@ -1,22 +1,21 @@
 """Is a device on the network right now? Online / Recently active / Offline / Unknown.
 
 What counts as evidence:
-  router      the GL.iNet client list (clients.get_list, read by the network module every poll): the
-              router's own view of who is connected, with live rates. Reliable when the poll is fresh.
-  traffic     a BandwidthD interval with real traffic (>= devices.ACTIVE_MIN_BYTES) credited to the device.
-What does not: identity sightings (DHCP leases, neighbor caches). The archive polls those every minute
-whether or not the device is there, so a lease "seen 30 s ago" proves nothing. They are shown
-separately as "last identity observation".
+  neighbor    the collector's neighbor_presence table (the router's ARP/neighbor states, refreshed every
+              60 s): a MAC-matched REACHABLE entry observed less than 150 s ago means connected now.
+  router      the GL.iNet client list (clients.get_list, read by the network module every poll), when fresh.
+  traffic     a BandwidthD interval with nonzero traffic credited to the device.
+What does not: identity sightings (DHCP leases, identity polling). The archive records those every minute
+whether or not the device is there, so they are shown separately as "last identity observation".
 
-  online    the router lists it online in a fresh poll, or it moved traffic in the last two
-            BandwidthD intervals (about 7 minutes)
-  recent    it was online or active in the last 30 minutes
-  offline   no evidence for 30 minutes while at least one source is working
-  unknown   no working source (router not read, device import stale) and no recent evidence
+  online    REACHABLE in the neighbor table (< 150 s), or listed online in a fresh router poll
+  recent    no live reachability, but nonzero traffic in the last 7 minutes
+  offline   reliable disconnection evidence only: a fresh FAILED neighbor entry for this device
+  unknown   anything else (STALE, DELAY, PROBE, old observations, no source). STALE alone is not offline.
 """
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
@@ -25,8 +24,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .models import CollectorStatus, NetDevice
 from .parse import clean_hostname, clean_ip, clean_mac
 
-RECENT = timedelta(minutes=30)
+NEIGHBOR_FRESH = timedelta(seconds=150)
+RECENT_TRAFFIC = timedelta(minutes=7)
+IDENTITY_CURRENT = timedelta(minutes=10)  # how current an IP's owner must be to credit it a MAC-less FAILED entry
 ROUTER_FRESH = timedelta(seconds=120)
+NB = "nb:"  # online_source prefix for neighbor observations; online_at holds the observation time
 STATES = ("online", "recent", "offline", "unknown")
 LABELS = {"online": "Online", "recent": "Recently active", "offline": "Offline", "unknown": "Unknown"}
 
@@ -41,20 +43,84 @@ class Sources:
         return self.router_at is not None and now - self.router_at <= ROUTER_FRESH
 
 
+def neighbor(d: NetDevice) -> tuple[str, datetime] | None:
+    """The device's latest neighbor observation: (STATE, observed_at)."""
+    if d.online_at is None or not (d.online_source or "").startswith(NB):
+        return None
+    return d.online_source[len(NB):], d.online_at
+
+
 def state(d: NetDevice, now: datetime, src: Sources) -> tuple[str, str]:
     """(state, why) for one device."""
-    online_window = timedelta(seconds=max(2 * src.period_s, 300))
-    act = d.last_activity_at
+    nb = neighbor(d)
+    fresh = nb is not None and now - nb[1] < NEIGHBOR_FRESH
+    if fresh and nb[0] == "REACHABLE":
+        return "online", "reachable (router neighbor table)"
     if src.router_fresh(now) and d.router_online:
-        return "online", "connected (router)"
-    if act is not None and now - act <= online_window:
-        return "online", "traffic in the last few minutes"
-    seen = max((t for t in (act, d.router_seen_at) if t is not None), default=None)
-    if seen is not None and now - seen <= RECENT:
-        return "recent", "active in the last 30 minutes"
-    if src.router_fresh(now) or src.devices_ok:
-        return "offline", "not connected" if src.router_fresh(now) else "no traffic for 30 minutes"
-    return "unknown", "no presence source is working"
+        return "online", "connected (router client list)"
+    act = d.last_activity_at
+    if act is not None and now - act <= RECENT_TRAFFIC:
+        return "recent", "traffic in the last 7 minutes"
+    if fresh and nb[0] == "FAILED":
+        return "offline", "not answering (neighbor lookup failed)"
+    if fresh:
+        return "unknown", f"neighbor state {nb[0]}, no recent traffic"
+    return "unknown", "no current evidence"
+
+
+async def apply_neighbors(session: AsyncSession, rows: list[tuple] | None) -> dict | None:
+    """Apply neighbor_presence rows (ip, mac, state, observed_at). None = the archive has no such table.
+
+    Entries with a MAC are matched by MAC. A FAILED entry without a MAC is credited only when exactly one
+    device currently holds that IP (its identity seen in the last 10 minutes); otherwise it is ignored.
+    """
+    if rows is None:
+        return None
+    devs = list((await session.execute(select(NetDevice).where(NetDevice.merged_into_id.is_(None)))).scalars())
+    by_mac = {d.mac: d for d in devs if d.mac}
+    best: dict[int, tuple[str, datetime]] = {}
+    newest = None
+    counts = {"rows": 0, "matched": 0, "reachable": 0, "unmatched_failed": 0}
+
+    def better(a: tuple[str, datetime], b: tuple[str, datetime] | None) -> bool:
+        if b is None:
+            return True
+        # A current REACHABLE wins over any other state for the same device (it may hold several IPs)
+        ra, rb = a[0] == "REACHABLE", b[0] == "REACHABLE"
+        return (ra, a[1]) > (rb, b[1])
+
+    for ip, mac, st, observed in rows:
+        counts["rows"] += 1
+        try:
+            at = datetime.fromtimestamp(int(observed), UTC)
+        except (TypeError, ValueError, OverflowError, OSError):
+            continue
+        st = str(st or "").strip().upper()[:13]
+        if not st:
+            continue
+        newest = max(newest or at, at)
+        mac = clean_mac(str(mac or ""))
+        dev = by_mac.get(mac) if mac else None
+        if dev is None and not mac and st == "FAILED":
+            ip = clean_ip(str(ip or ""))
+            holders = [d for d in devs if ip and d.last_ip == ip and d.last_identity_at is not None
+                       and at - d.last_identity_at <= IDENTITY_CURRENT]
+            dev = holders[0] if len(holders) == 1 else None
+            if dev is None:
+                counts["unmatched_failed"] += 1
+        if dev is None:
+            continue
+        counts["matched"] += 1
+        counts["reachable"] += st == "REACHABLE"
+        if better((st, at), best.get(dev.id)):
+            best[dev.id] = (st, at)
+    for d in devs:
+        if d.id in best:
+            st, at = best[d.id]
+            if d.online_at is None or not (d.online_source or "").startswith(NB) or at >= d.online_at:
+                d.online_source, d.online_at = NB + st, at
+    await session.commit()
+    return {**counts, "newest": int(newest.timestamp()) if newest else None}
 
 
 def _items(clients) -> list[dict]:
@@ -95,8 +161,7 @@ async def update_from_router(session: AsyncSession, clients, now: datetime, rout
         dev.router_online = online
         if online:
             online_macs.add(mac)
-            dev.router_seen_at = dev.online_at = now
-            dev.online_source = "router"
+            dev.router_seen_at = now
             if _num(c.get("rx")) + _num(c.get("tx")) > 500:  # bytes per second right now
                 dev.last_activity_at = now
     # Devices the router no longer lists are not connected

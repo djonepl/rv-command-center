@@ -201,6 +201,10 @@ class FakeArchive:
     def wan(self, t, boot=BOOT, **ifaces):
         self.run("INSERT OR IGNORE INTO wan VALUES (?,?,?)", [(t, boot, wan_json(t, boot, **ifaces))])
 
+    def neighbors(self, rows):
+        self.run("CREATE TABLE IF NOT EXISTS neighbor_presence(ip TEXT PRIMARY KEY, mac TEXT, state TEXT, observed_at INTEGER)")
+        self.run("INSERT OR REPLACE INTO neighbor_presence VALUES (?,?,?,?)", rows)
+
     def health(self, source, ok_at):
         self.run("INSERT OR REPLACE INTO health VALUES (?,?)", [(source, ok_at)])
 
@@ -556,7 +560,7 @@ async def test_api_overview_history_devices(admin, tmp_path):
     assert h["totals"]["starlink"]["down"] == 3_000_000_000
     d = (await admin.get("/api/network/tracking/devices?period=today")).json()
     named = [x for x in d["devices"] if not x["unattributed"]]
-    assert named[0]["download_bytes"] == 50000 and named[0]["status"] == "online"
+    assert named[0]["download_bytes"] == 50000 and named[0]["status"] == "recent"  # traffic, no live reachability
     assert sum(x["pct"] for x in d["devices"]) == pytest.approx(100, abs=0.2)
     assert (await admin.get("/api/network/tracking/history?period=custom&start=2026-12-01")).status_code == 422
     csv_text = (await admin.get("/api/network/tracking/export/history.csv?period=7d")).text
@@ -583,6 +587,33 @@ async def test_api_edit_device_and_plans(admin, tmp_path):
     assert plan["display_name"] == "AT&T" and plan["warn_pcts"] == [50, 90] and plan["used_gb"] >= 0.55
     assert (await admin.put("/api/network/tracking/plans/cellular", json={"display_name": "x", "unlimited": False})).status_code == 422
     assert (await admin.put("/api/network/tracking/plans/dialup", json={"display_name": "x", "unlimited": True})).status_code == 404
+
+
+async def test_alias_group_notes_survive_imports_and_ip_changes(admin, archive, fixed_now):
+    archive.identity("10.100.0.137", "7c:01:3e:50:2b:26", "roku", "dhcp", T0 - 7200, T0)
+    archive.traffic(SAMPLE)
+    await archive.sync()
+    d = (await admin.get("/api/network/tracking/devices?period=today")).json()
+    assert d["groups"][:8] == ["Personal", "Computers", "Gaming", "Media", "IoT", "Security", "Infrastructure", "Guests"]
+    did = next(x["id"] for x in d["devices"] if x["mac"] == "7c:01:3e:50:2b:26")
+    r = await admin.patch(f"/api/network/tracking/devices/{did}", json={"name": "Living room TV", "group": "Media", "notes": "Roku"})
+    assert r.status_code == 200, r.text
+    # New lease on another IP, new hostname, more traffic: the household's metadata stays
+    archive.identity("10.100.0.160", "7c:01:3e:50:2b:26", "roku-2", "dhcp", T0, T0 + 10)
+    archive.traffic([(T0 + 1, "10.100.0.160", 1000, 2000)])
+    await archive.sync()
+    d = (await admin.get("/api/network/tracking/devices?period=today")).json()
+    row = next(x for x in d["devices"] if x["id"] == did)
+    assert (row["name"], row["custom_name"], row["group"], row["notes"]) == ("Living room TV", "Living room TV", "Media", "Roku")
+    assert row["hostname"] == "roku-2" and row["ip"] == "10.100.0.160"  # the device's own hostname stays visible
+    detail = (await admin.get(f"/api/network/tracking/devices/{did}?period=today")).json()
+    assert detail["device"]["name"] == "Living room TV" and detail["device"]["hostname"] == "roku-2"
+    # A custom group is listed after the defaults; "Ungrouped" means no group
+    assert (await admin.patch(f"/api/network/tracking/devices/{did}", json={"group": "Camper van"})).status_code == 200
+    assert (await admin.get("/api/network/tracking/devices?period=today")).json()["groups"][-1] == "Camper van"
+    assert (await admin.patch(f"/api/network/tracking/devices/{did}", json={"group": "Ungrouped"})).status_code == 200
+    row = next(x for x in (await admin.get("/api/network/tracking/devices?period=today")).json()["devices"] if x["id"] == did)
+    assert row["group"] is None and row["name"] == "Living room TV"
 
 
 async def test_api_stay_usage(admin, tmp_path):
@@ -839,17 +870,29 @@ def test_presence_states():
             setattr(d, k, v)
         return d
 
-    # A DHCP lease seen 30 s ago proves nothing
-    assert presence.state(dev(last_identity_at=now - timedelta(seconds=30)), now, fresh)[0] == "offline"
+    def nb(st, age_s):
+        return {"online_source": "nb:" + st, "online_at": now - timedelta(seconds=age_s)}
+
+    # A DHCP lease / identity poll seen 30 s ago proves nothing either way
+    assert presence.state(dev(last_identity_at=now - timedelta(seconds=30)), now, fresh)[0] == "unknown"
     assert presence.state(dev(last_identity_at=now - timedelta(seconds=30)), now, nothing)[0] == "unknown"
+    # MAC-matched REACHABLE under 150 s: online; older: no longer evidence
+    assert presence.state(dev(**nb("REACHABLE", 60)), now, nothing)[0] == "online"
+    assert presence.state(dev(**nb("REACHABLE", 149)), now, nothing)[0] == "online"
+    assert presence.state(dev(**nb("REACHABLE", 151)), now, nothing)[0] == "unknown"
+    # STALE alone is not offline
+    assert presence.state(dev(**nb("STALE", 30)), now, fresh)[0] == "unknown"
+    # FAILED (fresh) is reliable disconnection evidence, unless there was traffic just now
+    assert presence.state(dev(**nb("FAILED", 30)), now, fresh)[0] == "offline"
+    assert presence.state(dev(**nb("FAILED", 400)), now, fresh)[0] == "unknown"
+    assert presence.state(dev(**nb("FAILED", 30), last_activity_at=now - timedelta(minutes=2)), now, fresh)[0] == "recent"
+    # Nonzero traffic in the last 7 minutes, without live reachability: recently active
+    assert presence.state(dev(last_activity_at=now - timedelta(minutes=6)), now, nothing)[0] == "recent"
+    assert presence.state(dev(**nb("STALE", 20), last_activity_at=now - timedelta(minutes=6)), now, fresh)[0] == "recent"
+    assert presence.state(dev(last_activity_at=now - timedelta(minutes=8)), now, fresh)[0] == "unknown"
     # The router's client list, when fresh
     assert presence.state(dev(router_online=True), now, fresh)[0] == "online"
-    assert presence.state(dev(router_online=True), now, stale_router)[0] == "offline"
-    # Real traffic: online within two BandwidthD intervals, then recently active for 30 minutes
-    assert presence.state(dev(last_activity_at=now - timedelta(minutes=5)), now, stale_router)[0] == "online"
-    assert presence.state(dev(last_activity_at=now - timedelta(minutes=20)), now, fresh)[0] == "recent"
-    assert presence.state(dev(last_activity_at=now - timedelta(minutes=50)), now, fresh)[0] == "offline"
-    assert presence.state(dev(router_seen_at=now - timedelta(minutes=10)), now, fresh)[0] == "recent"
+    assert presence.state(dev(router_online=True), now, stale_router)[0] == "unknown"
 
 
 async def test_presence_from_router_and_traffic(archive, fixed_now):
@@ -880,6 +923,39 @@ async def test_presence_from_router_and_traffic(archive, fixed_now):
         await presence.update_from_router(s, {"clients": []}, now + timedelta(seconds=15), R)
         pi = (await s.execute(select(NetDevice).where(NetDevice.mac == "b8:27:eb:00:00:02"))).scalar_one()
         assert pi.router_online is False
+
+
+async def test_neighbor_presence_from_archive(archive, fixed_now):
+    from rvcc.modules.network.tracking import presence
+
+    src = presence.Sources(None, devices_ok=True)
+    archive.identity("10.100.0.137", "7c:01:3e:50:2b:26", "*", "dhcp", T0 - 7200, T0)
+    archive.identity("10.100.0.140", "b8:27:eb:00:00:02", "pi", "dhcp", T0 - 7200, T0)
+    archive.identity("10.100.0.150", "3c:22:fb:10:aa:01", "phone", "dhcp", T0 - 7200, T0 - 3600)  # old lease
+    # Archive without the table (older collector): import works, no neighbor evidence
+    res = await archive.sync()
+    assert res is not None
+    archive.neighbors([
+        ("10.100.0.140", "B8:27:EB:00:00:02", "REACHABLE", T0),         # MAC-matched, fresh
+        ("10.100.0.137", None, "FAILED", T0),                            # no MAC, but 10.100.0.137's owner is current
+        ("10.100.0.150", None, "FAILED", T0),                            # no MAC, owner's identity is an hour old
+        ("10.100.0.99", "aa:bb:cc:dd:ee:ff", "REACHABLE", T0),           # unknown MAC: not attributed
+    ])
+    await archive.sync()
+    now = ts(T0 + 20)
+    async with db.session() as s:
+        devs = {d.mac: d for d in (await s.execute(select(NetDevice))).scalars()}
+    assert presence.state(devs["b8:27:eb:00:00:02"], now, src)[0] == "online"
+    assert presence.state(devs["7c:01:3e:50:2b:26"], now, src)[0] == "offline"
+    assert presence.state(devs["3c:22:fb:10:aa:01"], now, src)[0] == "unknown"  # FAILED IP not credited
+    assert "aa:bb:cc:dd:ee:ff" not in devs
+    assert presence.state(devs["b8:27:eb:00:00:02"], now + timedelta(seconds=200), src)[0] == "unknown"  # aged out
+    # STALE next minute: not offline
+    archive.neighbors([("10.100.0.140", "b8:27:eb:00:00:02", "STALE", T0 + 60)])
+    await archive.sync()
+    async with db.session() as s:
+        pi = (await s.execute(select(NetDevice).where(NetDevice.mac == "b8:27:eb:00:00:02"))).scalar_one()
+    assert presence.state(pi, ts(T0 + 80), src)[0] == "unknown"
 
 
 def test_vendor_and_randomized_mac():

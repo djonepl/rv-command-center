@@ -176,14 +176,18 @@ Each device is **Online**, **Recently active**, **Offline** or **Unknown**:
 
 | Status | Means |
 |---|---|
-| Online | The router's live client list shows it connected now, or it had internet traffic (≥ 1 kB in a BandwidthD interval) in the last ~7 minutes |
-| Recently active | Traffic within the last 30 minutes |
-| Offline | The sources are working and neither sees it |
-| Unknown | No working source can tell (for example the router list isn't available and the collector is stale) |
+| Online | A MAC-matched **REACHABLE** entry in the archive's `neighbor_presence` table observed less than 150 seconds ago (or the router's live client list shows it connected) |
+| Recently active | No live reachability, but nonzero traffic in the last 7 minutes |
+| Offline | Reliable disconnection evidence only: a current (< 150 s) **FAILED** neighbor entry for this device |
+| Unknown | Anything else: STALE / DELAY / PROBE entries, old observations, or no source. STALE alone is never offline |
 
-A DHCP lease or a neighbor (ARP) entry alone never makes a device online. The device list shows **Last activity** (traffic) separately from **Seen** (the last identity observation: lease or neighbor entry). The router client list comes from the GL.iNet API that the Internet card already uses; nothing new talks to the router.
+`neighbor_presence(ip, mac, state, observed_at)` is written by the collector every 60 seconds and read during the normal archive import (read-only, like everything else). FAILED entries can have no MAC: such an entry is credited to a device only when exactly one device holds that IP with an identity seen in the last 10 minutes; otherwise it is ignored. An archive without the table still imports; presence then relies on the router list and traffic. DHCP leases and identity polling are never proof of activity: they are shown separately as **Seen**.
 
-Devices also show the MAC vendor (from a local OUI database, no internet lookup) and flag randomized (private) MACs. The list groups by device, owner, category or group with expandable totals, and filters by status or usage.
+Devices also show the MAC vendor (from a local OUI database, no internet lookup) and flag randomized (private) MACs.
+
+### Aliases and groups
+
+Each row in Internet › Devices has an **Edit** button for the alias, group and notes (the device page has the full form). The alias replaces the hostname everywhere on the Internet page, charts included; the hostname stays visible in the device details. Default groups: Personal, Computers, Gaming, Media, IoT, Security, Infrastructure, Guests; any other name can be typed. A device without a group is listed as *Ungrouped*. These are stored per device (by MAC) in RVCC, so imports and IP changes never touch them. Filter by group, or **Group by › Group** to see collapsible groups with combined download/upload totals.
 
 ## Connection history
 

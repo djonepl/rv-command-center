@@ -308,6 +308,8 @@ export function DeviceUsage({ canEdit }: { canEdit: boolean }) {
   const [filter, setFilter] = useState<StatusFilter>("all");
   const [hideZero, setHideZero] = useState(false);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [groupFilter, setGroupFilter] = useState("");
+  const [editing, setEditing] = useState<number | null>(null);
   const data = useDevices(sel, hidden);
   const d = data.data;
   const rows = useMemo(() => {
@@ -315,20 +317,21 @@ export function DeviceUsage({ canEdit }: { canEdit: boolean }) {
     const list = (d?.devices ?? []).filter((r) => (!needle || [r.name, r.hostname, r.ip, r.mac, r.category, r.owner, r.group, r.vendor, r.notes]
       .some((v) => (v ?? "").toLowerCase().includes(needle)))
       && (filter === "all" || (filter === "used" ? r.total_bytes > 0 : r.status === filter))
-      && (!hideZero || r.total_bytes > 0));
+      && (!hideZero || r.total_bytes > 0)
+      && (!groupFilter || (groupFilter === UNGROUPED ? !r.group : r.group === groupFilter)));
     const dir = sort.desc ? -1 : 1;
     return [...list].sort((a, b) => {
       const av = a[sort.key] ?? "", bv = b[sort.key] ?? "";
       if (sort.key === "ip") return dir * ipNum(a.ip).localeCompare(ipNum(b.ip));
       return (typeof av === "number" && typeof bv === "number" ? av - bv : String(av).localeCompare(String(bv))) * dir;
     });
-  }, [d, q, sort, filter, hideZero]);
+  }, [d, q, sort, filter, hideZero, groupFilter]);
   const groups = useMemo(() => {
     if (by === "device") return null;
     const key = (r: DeviceRow) => (by === "owner" ? r.owner : by === "category" ? r.category : r.group) ?? "";
     const m = new Map<string, DeviceRow[]>();
     rows.forEach((r) => m.set(key(r), [...(m.get(key(r)) ?? []), r]));
-    const none = by === "owner" ? "No owner" : by === "category" ? "No category" : "No group";
+    const none = by === "owner" ? "No owner" : by === "category" ? "No category" : UNGROUPED;
     return [...m.entries()].map(([k, list]) => ({
       key: k, name: k || none, list, down: list.reduce((a, r) => a + r.download_bytes, 0), up: list.reduce((a, r) => a + r.upload_bytes, 0),
       total: list.reduce((a, r) => a + r.total_bytes, 0), online: list.filter((r) => r.status === "online").length,
@@ -361,7 +364,19 @@ export function DeviceUsage({ canEdit }: { canEdit: boolean }) {
       <td className="nowrap">{r.pct}%</td>
       <td className="small">{r.last_activity_at ? ago(r.last_activity_at) : "none recorded"}
         <div className="muted">seen {r.last_identity_at ? ago(r.last_identity_at) : "—"}</div></td>
+      {canEdit && <td className="nowrap">{r.id ? <button type="button" className="small nowrap" aria-expanded={editing === r.id}
+        onClick={() => setEditing(editing === r.id ? null : r.id)}>Edit</button> : null}</td>}
     </tr>
+  );
+  const rowWithEdit = (r: DeviceRow, indent = false) => (
+    <Fragment key={r.key}>
+      {row(r, indent)}
+      {editing !== null && r.id === editing && (
+        <tr className="net-edit-row"><td colSpan={canEdit ? 10 : 9}>
+          <QuickEdit r={r} groups={d?.groups ?? []} onDone={() => setEditing(null)} />
+        </td></tr>
+      )}
+    </Fragment>
   );
   const FILTERS: [StatusFilter, string][] = [["all", "All"], ["online", "Online"], ["recent", "Recently active"], ["offline", "Offline"],
     ["unknown", "Unknown"], ["used", "With usage"]];
@@ -385,6 +400,12 @@ export function DeviceUsage({ canEdit }: { canEdit: boolean }) {
                 <select value={by} onChange={(e) => setBy(e.target.value as GroupBy)}>
                   <option value="device">Device</option><option value="owner">Owner</option><option value="category">Category</option><option value="group">Group</option>
                 </select></label>
+              <label className="row small">Group
+                <select value={groupFilter} onChange={(e) => setGroupFilter(e.target.value)} aria-label="Filter by group">
+                  <option value="">All groups</option>
+                  {(d.groups ?? []).map((g) => <option key={g} value={g}>{g}</option>)}
+                  <option value={UNGROUPED}>{UNGROUPED}</option>
+                </select></label>
               <label className="check"><input type="checkbox" role="switch" checked={hideZero} onChange={(e) => setHideZero(e.target.checked)} /> Hide zero usage</label>
               <label className="check"><input type="checkbox" role="switch" checked={hidden} onChange={(e) => setHidden(e.target.checked)} /> Show hidden ({d.hidden_count})</label>
             </div>
@@ -397,9 +418,9 @@ export function DeviceUsage({ canEdit }: { canEdit: boolean }) {
             <div className="net-table-wrap">
               <table className="pt-table net-usage net-devices">
                 <thead><tr>{th("name", by === "device" ? "Device" : "Group / device")}{th("ip", "IP")}<th>MAC</th><th>Status</th>{th("download_bytes", "Download")}
-                  {th("upload_bytes", "Upload")}{th("total_bytes", "Total")}<th>Share</th>{th("last_activity_at", "Last activity")}</tr></thead>
+                  {th("upload_bytes", "Upload")}{th("total_bytes", "Total")}<th>Share</th>{th("last_activity_at", "Last activity")}{canEdit && <th><span className="sr-only">Edit</span></th>}</tr></thead>
                 <tbody>
-                  {groups === null ? rows.map((r) => row(r)) : groups.map((g) => (
+                  {groups === null ? rows.map((r) => rowWithEdit(r)) : groups.map((g) => (
                     <Fragment key={g.key || "_none"}>
                       <tr className="net-group-row">
                         <td colSpan={4}>
@@ -409,22 +430,51 @@ export function DeviceUsage({ canEdit }: { canEdit: boolean }) {
                           <span className="muted small"> {g.list.length} device{g.list.length === 1 ? "" : "s"} · {g.online} online</span>
                         </td>
                         <td>{bytes(g.down)}</td><td>{bytes(g.up)}</td><td><strong>{bytes(g.total)}</strong></td>
-                        <td>{tracked ? Math.round((1000 * g.total) / tracked) / 10 : 0}%</td><td />
+                        <td>{tracked ? Math.round((1000 * g.total) / tracked) / 10 : 0}%</td><td />{canEdit && <td />}
                       </tr>
-                      {!collapsed[g.key] && g.list.map((r) => row(r, true))}
+                      {!collapsed[g.key] && g.list.map((r) => rowWithEdit(r, true))}
                     </Fragment>
                   ))}
-                  {rows.length === 0 && <tr><td colSpan={9} className="muted">No devices match.</td></tr>}
+                  {rows.length === 0 && <tr><td colSpan={canEdit ? 10 : 9} className="muted">No devices match.</td></tr>}
                 </tbody>
               </table>
             </div>
             <p className="muted small">{d.estimate_note} Tracked device traffic this period: {bytes(d.tracked_bytes)}.
-              {" "}Status: Online = connected now ({d.presence?.router_fresh ? "router client list" : "router list not available, from traffic"}) or traffic in the last few minutes;
-              Recently active = within 30 minutes. A DHCP lease alone doesn't count. "Seen" is the last identity observation (lease or neighbor entry).</p>
+              {" "}Status: Online = reachable in the router's neighbor table in the last 150 seconds (or listed by the router's client list).
+              Recently active = traffic in the last 7 minutes without live reachability. Offline = the router failed to reach it.
+              Unknown = not enough current evidence (a STALE neighbor entry alone isn't offline). "Seen" is the last identity observation, which doesn't count as activity.</p>
           </div>
         </>
       )}
     </>
+  );
+}
+
+const UNGROUPED = "Ungrouped";
+
+/** Alias, group and notes, edited in place in the device list. */
+function QuickEdit({ r, groups, onDone }: { r: DeviceRow; groups: string[]; onDone: () => void }) {
+  const [alias, setAlias] = useState(r.custom_name ?? "");
+  const [group, setGroup] = useState(r.group ?? "");
+  const [notes, setNotes] = useState(r.notes ?? "");
+  const [msg, setMsg] = useState<string | null>(null);
+  const save = useUsageMutation((body: Record<string, unknown>) => editDevice(r.id!, body), (text, ok) => { if (ok) onDone(); else setMsg(text); });
+  const listId = `net-qe-groups-${r.id}`;
+  return (
+    <form className="net-quick-edit" onSubmit={(e) => { e.preventDefault(); save.mutate({ name: alias, group, notes }); }}>
+      <label className="field"><span>Alias</span>
+        <input value={alias} maxLength={80} placeholder={r.hostname ?? r.mac ?? ""} onChange={(e) => setAlias(e.target.value)} autoFocus /></label>
+      <label className="field"><span>Group</span>
+        <input value={group} maxLength={60} list={listId} placeholder={UNGROUPED} onChange={(e) => setGroup(e.target.value)} />
+        <datalist id={listId}>{[...groups, UNGROUPED].map((g) => <option key={g} value={g} />)}</datalist></label>
+      <label className="field net-qe-notes"><span>Notes</span><textarea rows={1} maxLength={2000} value={notes} onChange={(e) => setNotes(e.target.value)} /></label>
+      <div className="row">
+        <button type="submit" className="primary" disabled={save.isPending}>{save.isPending ? "Saving…" : "Save"}</button>
+        <button type="button" onClick={onDone}>Cancel</button>
+      </div>
+      <p className="muted small net-qe-host">Hostname: {r.hostname ?? "unknown"}{r.mac ? ` · ${r.mac}` : ""}. Leave the alias empty to use the hostname.</p>
+      {msg && <p className="small error" role="status">{msg}</p>}
+    </form>
   );
 }
 
@@ -488,7 +538,7 @@ function DeviceDetailView({ id, sel: initial, canEdit, people, categories, group
         <div className="tile">
           <h3>DEVICE INFORMATION</h3>
           <div className="grid">
-            <label className="field"><span>Name</span><input value={String(f.name)} placeholder={dev.hostname ?? dev.mac ?? ""} onChange={(e) => set("name", e.target.value)} /></label>
+            <label className="field"><span>Alias</span><input value={String(f.name)} placeholder={dev.hostname ?? dev.mac ?? ""} onChange={(e) => set("name", e.target.value)} /></label>
             <label className="field"><span>Category</span>
               <select value={String(f.category)} onChange={(e) => set("category", e.target.value)}>
                 <option value="">—</option>{categories.map((c) => <option key={c} value={c}>{c}</option>)}
@@ -501,8 +551,8 @@ function DeviceDetailView({ id, sel: initial, canEdit, people, categories, group
               <select value={String(f.owner_id)} onChange={(e) => set("owner_id", e.target.value)}>
                 <option value="">Nobody in particular</option>{people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
               </select></label>
-            <label className="field"><span>Group</span><input value={String(f.group)} placeholder="e.g. Kids, Work, Smart home" list="net-groups" onChange={(e) => set("group", e.target.value)} />
-              <datalist id="net-groups">{groups.map((g) => <option key={g} value={g} />)}</datalist></label>
+            <label className="field"><span>Group</span><input value={String(f.group)} placeholder={UNGROUPED} list="net-groups" onChange={(e) => set("group", e.target.value)} />
+              <datalist id="net-groups">{[...groups, UNGROUPED].map((g) => <option key={g} value={g} />)}</datalist></label>
             <label className="check"><input type="checkbox" role="switch" checked={!!f.hidden} onChange={(e) => set("hidden", e.target.checked)} /> Hide from the default list</label>
           </div>
           <label className="field"><span>Notes</span><textarea rows={2} value={String(f.notes)} onChange={(e) => set("notes", e.target.value)} /></label>

@@ -611,6 +611,16 @@ async def device_window(session: AsyncSession, start: datetime, end: datetime, o
     return out
 
 
+DEFAULT_GROUPS = ("Personal", "Computers", "Gaming", "Media", "IoT", "Security", "Infrastructure", "Guests")
+UNGROUPED = "Ungrouped"  # shown for devices without a group; never stored
+
+
+def group_names(custom) -> list[str]:
+    """The default groups, then any custom names in use."""
+    extra = sorted({g for g in custom if g and g not in DEFAULT_GROUPS and g != UNGROUPED}, key=str.lower)
+    return [*DEFAULT_GROUPS, *extra]
+
+
 def display_name(d: NetDevice) -> str:
     return d.name or d.router_name or d.hostname or (f"Device {d.mac[-8:]}" if d.mac else "Unknown device")
 

@@ -329,7 +329,8 @@ async def _devices(db: AsyncSession, s: NetworkSettings, p: r.Period, include_hi
             "hidden_count": len(hidden), "categories": r.CATEGORIES,
             "status_counts": {k: sum(1 for x in rows if x["status"] == k) for k in ("online", "recent", "offline", "unknown")},
             "presence": {"router_at": src.router_at, "router_fresh": src.router_fresh(now), "devices_ok": src.devices_ok},
-            "groups": sorted({x["group"] for x in rows if x.get("group")}),
+            "groups": r.group_names((await db.execute(select(NetDevice.group_name).distinct())).scalars()),
+            "ungrouped": r.UNGROUPED,
             "people": [{"id": str(u.id), "name": u.display_name} for u in
                        (await db.execute(select(User).where(User.is_active.is_(True)).order_by(User.display_name))).scalars()],
             "estimate_note": "Estimated from the router's BandwidthD (IPv4 on the LAN, can include local transfers). "
@@ -414,6 +415,11 @@ class DeviceIn(BaseModel):
     @classmethod
     def _blank(cls, v: str | None) -> str | None:
         return v.strip() or None if isinstance(v, str) else v
+
+    @field_validator("group")
+    @classmethod
+    def _ungrouped(cls, v: str | None) -> str | None:
+        return None if v and v.lower() == "ungrouped" else v
 
 
 @router.patch("/devices/{device_id}")

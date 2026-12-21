@@ -7,7 +7,9 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 ## [0.30.0] - 2026-12-21
 
 ### Added
-- **Device presence**: Online, Recently active, Offline or Unknown, from the router's live client list plus BandwidthD traffic. A DHCP lease or neighbor entry alone no longer counts as online. Last activity is shown separately from the last time the device was seen.
+- **Device status from the collector's `neighbor_presence` table**: Online = MAC-matched REACHABLE under 150 s; Recently active = nonzero traffic in the last 7 minutes; Offline only on a current FAILED entry; otherwise Unknown (STALE alone isn't offline). MAC-less FAILED entries are credited only to a device that currently holds the IP.
+- **Edit alias, group and notes** right in the device list. Default groups (Personal, Computers, Gaming, Media, IoT, Security, Infrastructure, Guests) plus custom names; *Ungrouped* for the rest. Group filter next to Group by.
+- Last activity (traffic) is shown separately from the last time the device was seen (identity observation).
 - **Device list**: MAC vendor (local lookup), randomized MAC detection, notes, group by device / owner / category / group with totals, status filters, *hide zero usage*.
 - **Connections tab**: history of connection changes (from, to, duration, reason, stay, automatic or manual) and the share of time each connection was in use. Recording starts with this version.
 - **Overview**: live 15-minute download/upload graph, today's top 5 devices, connected devices, current stay, connection uptime and recent changes. The six health cards moved to Diagnostics; a compact monitoring line shows warnings only when something is wrong.

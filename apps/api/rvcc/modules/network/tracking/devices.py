@@ -29,7 +29,7 @@ from .parse import Identity, Interval
 from .zones import Timeline, as_zone, day_bounds, day_label, local_day
 
 
-ACTIVE_MIN_BYTES = 1000  # an interval with less than this (broadcasts, ARP) is not activity
+ACTIVE_MIN_BYTES = 1  # any nonzero traffic in an interval is activity
 
 
 @dataclass
