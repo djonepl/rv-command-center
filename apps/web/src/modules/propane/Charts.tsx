@@ -26,6 +26,7 @@ function ticks(min: number, max: number, n = 4): number[] {
 
 function timeLabel(ms: number, spanMs: number): string {
   const d = new Date(ms);
+  if (spanMs <= 6 * 3600_000) return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   return spanMs <= 2 * 86400_000
     ? d.toLocaleTimeString([], { hour: "numeric" })
     : d.toLocaleDateString([], { month: "short", day: "numeric" });

@@ -159,7 +159,43 @@ Settings › Modules › Network:
 - **Retention**: raw WAN samples 7 days, device intervals 30 days, hourly totals 12 months, daily totals forever (0 = keep). These apply to RVCC's own database, never to the archive
 - **Alerts**: failover, a daily cap per connection, unusual device use (factor × its 14-day average, minimum GB), collector offline after N minutes, data stale after N minutes
 
-**Internet › Data plans** has one plan each for Starlink and Cellular: name, cycle reset day, allowance or unlimited, warning thresholds, monthly cost and overage price. The page shows used, remaining, %, days left, daily average, projection and recommended daily use.
+**Internet › Data plans** has one plan each for Starlink and Cellular, each with its own cycle: name, cycle reset day, allowance or unlimited, warning thresholds, monthly cost, overage price and a **billing time zone** (empty = the RV's zone; set the provider's zone if its cycle resets at midnight somewhere else).
+
+How the numbers are worked out:
+
+- **Monitored daily average** = data measured ÷ time actually monitored. Hours the collector wasn't running count as missing, not as zero use, so a gap doesn't pull the average down. Until there are 24 monitored hours in the cycle, the plan says *insufficient history* instead of projecting.
+- **Projected** = used so far + monitored daily average × days left. A **7-day rolling average** and the **peak day** are shown next to it.
+- **Used before monitoring began**: when monitoring starts partway through a cycle, enter what the provider already shows as used. It is added to this cycle only and drops off at the next reset. The card says what was measured and what was entered.
+- **Monitoring start** and **coverage %** are shown, and a cycle that started before monitoring is flagged *partial*.
+- **In use**: the share of the period each connection was the active one, from the connection history.
+- **Cost per GB**: monthly cost ÷ GB used, so far and projected. Unlimited plans get it too.
+
+## Presence
+
+Each device is **Online**, **Recently active**, **Offline** or **Unknown**:
+
+| Status | Means |
+|---|---|
+| Online | A MAC-matched **REACHABLE** entry in the archive's `neighbor_presence` table observed less than 150 seconds ago (or the router's live client list shows it connected) |
+| Recently active | No live reachability, but nonzero traffic in the last 7 minutes |
+| Offline | Reliable disconnection evidence only: a current (< 150 s) **FAILED** neighbor entry for this device |
+| Unknown | Anything else: STALE / DELAY / PROBE entries, old observations, or no source. STALE alone is never offline |
+
+`neighbor_presence(ip, mac, state, observed_at)` is written by the collector every 60 seconds and read during the normal archive import (read-only, like everything else). FAILED entries can have no MAC: such an entry is credited to a device only when exactly one device holds that IP with an identity seen in the last 10 minutes; otherwise it is ignored. An archive without the table still imports; presence then relies on the router list and traffic. DHCP leases and identity polling are never proof of activity: they are shown separately as **Seen**.
+
+Devices also show the MAC vendor (from a local OUI database, no internet lookup) and flag randomized (private) MACs.
+
+### Aliases and groups
+
+Each row in Internet › Devices has an **Edit** button for the alias, group and notes (the device page has the full form). The alias replaces the hostname everywhere on the Internet page, charts included; the hostname stays visible in the device details. Default groups: Personal, Computers, Gaming, Media, IoT, Security, Infrastructure, Guests; any other name can be typed. A device without a group is listed as *Ungrouped*. These are stored per device (by MAC) in RVCC, so imports and IP changes never touch them. Filter by group, or **Group by › Group** to see collapsible groups with combined download/upload totals.
+
+## Connection history
+
+Internet › Connections records every change of the active connection, read from the router's live status: from, to, when, how long it lasted, the stay, and whether it was **automatic** (failover, or returning to a higher-priority link), **manual** (priority changed in RVCC or on the router) or unknown. A SIM change on cellular is recorded too. The history starts when 0.30.0 is first deployed; earlier changes can't be reconstructed.
+
+## History periods
+
+Usage history, devices and connections can show the last hour, 6 hours, 24 hours, today, yesterday, 7 or 30 days, this or last month, the billing cycle, this stay, the last stay, or a custom range. Resolution adapts (1 minute up to an hour, then 5 minutes, 15 minutes, hourly, daily). Time with no monitoring is drawn hatched and labelled *missing*, which is not the same as zero use. WAN totals and device estimates are always kept apart.
 
 ## Alerts
 
@@ -167,7 +203,7 @@ Each alert fires once per condition and clears by itself:
 
 - A plan threshold crossed (once per threshold per cycle; critical at 100%)
 - Daily use above the cap, per connection or combined (once per day)
-- A device far above its usual daily use (once per device per day)
+- A device far above its usual daily use (once per device per day). *Usual* is its use over the last 14 days divided by the days actually monitored, and needs at least 3 monitored days
 - Failover from the preferred connection (from the live router status, as before)
 - WAN collection stale, archive unreadable or import failing, device collection stale (info)
 

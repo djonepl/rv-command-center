@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { DataPlans, DeviceUsage, UsageDiagnostics, UsageHistory, UsageOverview } from "./UsagePanels";
+import { ConnectionHistory, DataPlans, DeviceUsage, UsageDiagnostics, UsageHistory, UsageOverview } from "./UsagePanels";
 import { useOverview } from "./tracking";
 import { useMe } from "../../core/hooks";
 import { atLeast } from "../../core/types";
@@ -16,7 +16,7 @@ const COLORS = ["#72c5b3", "#6ea8fe", "#e8c58b", "#c49cf0", "#f08a8a", "#9aacc1"
 const keyOf = (w: Wan) => w.interface ?? w.name;
 const dayLabel = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString([], { month: "short", day: "numeric" });
 
-const TABS: [string, string][] = [["overview", "Overview"], ["history", "Usage history"], ["devices", "Devices"], ["plans", "Data plans"], ["diagnostics", "Diagnostics"]];
+const TABS: [string, string][] = [["overview", "Overview"], ["history", "Usage history"], ["devices", "Devices"], ["plans", "Data plans"], ["connections", "Connections"], ["diagnostics", "Diagnostics"]];
 
 /** Internet: live connection and priority, then usage tracking from the network archive:
  * history per provider, device usage, data plans and collection diagnostics. */
@@ -50,6 +50,7 @@ export function InternetPage() {
       {tab === "history" && <UsageHistory />}
       {tab === "devices" && <DeviceUsage canEdit={adult} />}
       {tab === "plans" && <DataPlans admin={admin} />}
+      {tab === "connections" && <ConnectionHistory />}
       {tab === "diagnostics" && admin && <UsageDiagnostics />}
     </section>
   );

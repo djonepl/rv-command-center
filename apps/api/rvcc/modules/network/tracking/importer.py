@@ -44,7 +44,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..settings import NetworkSettings
-from . import devices, parse, retention, timeline, wan
+from . import devices, parse, presence, retention, timeline, wan
 from .models import ArchiveCheckpoint, CollectorStatus, DeviceInterval
 from .zones import Timeline
 
@@ -206,6 +206,13 @@ class Archive:
 
     def traffic_count_after(self, ts: int) -> int:
         return self.q("SELECT COUNT(*) FROM traffic WHERE ts > ?", (ts,))[0][0]
+
+    def neighbors(self) -> list[tuple] | None:
+        """The collector's neighbor_presence table, or None when this archive has none (older collector)."""
+        try:
+            return self.q("SELECT ip, mac, state, observed_at FROM neighbor_presence")
+        except sqlite3.OperationalError:
+            return None
 
     def identities_since(self, last_seen: int) -> list[tuple]:
         return self.q("SELECT ip, mac, name, source, first_seen, last_seen FROM identities WHERE last_seen >= ? "
@@ -378,6 +385,7 @@ async def _import_devices(session: AsyncSession, arc: Archive, s: NetworkSetting
     st = await _status(session, rid, "devices")
     st.malformed += bad_ids
     await session.commit()
+    nb = await presence.apply_neighbors(session, await asyncio.to_thread(arc.neighbors))
     # 2. traffic, by interval time, re-reading a window before the checkpoint (late rows included)
     imported = duplicates = stale = malformed = known = 0
     sample_raw: list[str] = []
@@ -442,7 +450,7 @@ async def _import_devices(session: AsyncSession, arc: Archive, s: NetworkSetting
     meta.pop("checkpoint_rowid", None)
     meta.update({"checkpoint_ts": cp.position, "behind_rows": behind, "last_imported": imported,
                  "last_duplicates": duplicates, "last_already_imported": known, "last_window_start": start,
-                 "identities_read": len(raw_ids), "devices_touched": touched})
+                 "identities_read": len(raw_ids), "devices_touched": touched, "neighbors": nb})
     if deep and behind == 0:
         meta["deep_scan_at"] = time.time()
     st.meta = meta

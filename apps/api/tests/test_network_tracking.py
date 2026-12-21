@@ -201,6 +201,10 @@ class FakeArchive:
     def wan(self, t, boot=BOOT, **ifaces):
         self.run("INSERT OR IGNORE INTO wan VALUES (?,?,?)", [(t, boot, wan_json(t, boot, **ifaces))])
 
+    def neighbors(self, rows):
+        self.run("CREATE TABLE IF NOT EXISTS neighbor_presence(ip TEXT PRIMARY KEY, mac TEXT, state TEXT, observed_at INTEGER)")
+        self.run("INSERT OR REPLACE INTO neighbor_presence VALUES (?,?,?,?)", rows)
+
     def health(self, source, ok_at):
         self.run("INSERT OR REPLACE INTO health VALUES (?,?)", [(source, ok_at)])
 
@@ -556,7 +560,7 @@ async def test_api_overview_history_devices(admin, tmp_path):
     assert h["totals"]["starlink"]["down"] == 3_000_000_000
     d = (await admin.get("/api/network/tracking/devices?period=today")).json()
     named = [x for x in d["devices"] if not x["unattributed"]]
-    assert named[0]["download_bytes"] == 50000 and named[0]["status"] == "online"
+    assert named[0]["download_bytes"] == 50000 and named[0]["status"] == "recent"  # traffic, no live reachability
     assert sum(x["pct"] for x in d["devices"]) == pytest.approx(100, abs=0.2)
     assert (await admin.get("/api/network/tracking/history?period=custom&start=2026-12-01")).status_code == 422
     csv_text = (await admin.get("/api/network/tracking/export/history.csv?period=7d")).text
@@ -583,6 +587,33 @@ async def test_api_edit_device_and_plans(admin, tmp_path):
     assert plan["display_name"] == "AT&T" and plan["warn_pcts"] == [50, 90] and plan["used_gb"] >= 0.55
     assert (await admin.put("/api/network/tracking/plans/cellular", json={"display_name": "x", "unlimited": False})).status_code == 422
     assert (await admin.put("/api/network/tracking/plans/dialup", json={"display_name": "x", "unlimited": True})).status_code == 404
+
+
+async def test_alias_group_notes_survive_imports_and_ip_changes(admin, archive, fixed_now):
+    archive.identity("10.100.0.137", "7c:01:3e:50:2b:26", "roku", "dhcp", T0 - 7200, T0)
+    archive.traffic(SAMPLE)
+    await archive.sync()
+    d = (await admin.get("/api/network/tracking/devices?period=today")).json()
+    assert d["groups"][:8] == ["Personal", "Computers", "Gaming", "Media", "IoT", "Security", "Infrastructure", "Guests"]
+    did = next(x["id"] for x in d["devices"] if x["mac"] == "7c:01:3e:50:2b:26")
+    r = await admin.patch(f"/api/network/tracking/devices/{did}", json={"name": "Living room TV", "group": "Media", "notes": "Roku"})
+    assert r.status_code == 200, r.text
+    # New lease on another IP, new hostname, more traffic: the household's metadata stays
+    archive.identity("10.100.0.160", "7c:01:3e:50:2b:26", "roku-2", "dhcp", T0, T0 + 10)
+    archive.traffic([(T0 + 1, "10.100.0.160", 1000, 2000)])
+    await archive.sync()
+    d = (await admin.get("/api/network/tracking/devices?period=today")).json()
+    row = next(x for x in d["devices"] if x["id"] == did)
+    assert (row["name"], row["custom_name"], row["group"], row["notes"]) == ("Living room TV", "Living room TV", "Media", "Roku")
+    assert row["hostname"] == "roku-2" and row["ip"] == "10.100.0.160"  # the device's own hostname stays visible
+    detail = (await admin.get(f"/api/network/tracking/devices/{did}?period=today")).json()
+    assert detail["device"]["name"] == "Living room TV" and detail["device"]["hostname"] == "roku-2"
+    # A custom group is listed after the defaults; "Ungrouped" means no group
+    assert (await admin.patch(f"/api/network/tracking/devices/{did}", json={"group": "Camper van"})).status_code == 200
+    assert (await admin.get("/api/network/tracking/devices?period=today")).json()["groups"][-1] == "Camper van"
+    assert (await admin.patch(f"/api/network/tracking/devices/{did}", json={"group": "Ungrouped"})).status_code == 200
+    row = next(x for x in (await admin.get("/api/network/tracking/devices?period=today")).json()["devices"] if x["id"] == did)
+    assert row["group"] is None and row["name"] == "Living room TV"
 
 
 async def test_api_stay_usage(admin, tmp_path):
@@ -822,3 +853,251 @@ async def test_first_zone_rebuilds_days_built_in_utc(archive, monkeypatch):
     async with db.session() as ses:
         rows = (await ses.execute(select(WanDaily))).scalars().all()
     assert {(r.day, r.tz, r.rx_bytes) for r in rows} == {(date(2026, 12, 20), "America/Chicago", 1_000_000)}
+
+
+# ---- presence, billing coverage, connection history, windows (0.30.0) ------------------------------
+def test_presence_states():
+    from rvcc.modules.network.tracking import presence
+
+    now = datetime(2026, 12, 21, 18, 0, tzinfo=UTC)
+    fresh = presence.Sources(now - timedelta(seconds=20), devices_ok=True)
+    stale_router = presence.Sources(now - timedelta(hours=1), devices_ok=True)
+    nothing = presence.Sources(None, devices_ok=False)
+
+    def dev(**kw):
+        d = NetDevice(mac="b8:27:eb:00:00:01", first_seen=now, last_seen=now, hidden=False, notes="")
+        for k, v in kw.items():
+            setattr(d, k, v)
+        return d
+
+    def nb(st, age_s):
+        return {"online_source": "nb:" + st, "online_at": now - timedelta(seconds=age_s)}
+
+    # A DHCP lease / identity poll seen 30 s ago proves nothing either way
+    assert presence.state(dev(last_identity_at=now - timedelta(seconds=30)), now, fresh)[0] == "unknown"
+    assert presence.state(dev(last_identity_at=now - timedelta(seconds=30)), now, nothing)[0] == "unknown"
+    # MAC-matched REACHABLE under 150 s: online; older: no longer evidence
+    assert presence.state(dev(**nb("REACHABLE", 60)), now, nothing)[0] == "online"
+    assert presence.state(dev(**nb("REACHABLE", 149)), now, nothing)[0] == "online"
+    assert presence.state(dev(**nb("REACHABLE", 151)), now, nothing)[0] == "unknown"
+    # STALE alone is not offline
+    assert presence.state(dev(**nb("STALE", 30)), now, fresh)[0] == "unknown"
+    # FAILED (fresh) is reliable disconnection evidence, unless there was traffic just now
+    assert presence.state(dev(**nb("FAILED", 30)), now, fresh)[0] == "offline"
+    assert presence.state(dev(**nb("FAILED", 400)), now, fresh)[0] == "unknown"
+    assert presence.state(dev(**nb("FAILED", 30), last_activity_at=now - timedelta(minutes=2)), now, fresh)[0] == "recent"
+    # Nonzero traffic in the last 7 minutes, without live reachability: recently active
+    assert presence.state(dev(last_activity_at=now - timedelta(minutes=6)), now, nothing)[0] == "recent"
+    assert presence.state(dev(**nb("STALE", 20), last_activity_at=now - timedelta(minutes=6)), now, fresh)[0] == "recent"
+    assert presence.state(dev(last_activity_at=now - timedelta(minutes=8)), now, fresh)[0] == "unknown"
+    # The router's client list, when fresh
+    assert presence.state(dev(router_online=True), now, fresh)[0] == "online"
+    assert presence.state(dev(router_online=True), now, stale_router)[0] == "unknown"
+
+
+async def test_presence_from_router_and_traffic(archive, fixed_now):
+    from rvcc.modules.network.tracking import presence
+
+    archive.identity("10.100.0.137", "7c:01:3e:50:2b:26", "*", "dhcp", T0 - 7200, T0)
+    archive.identity("10.100.0.140", "b8:27:eb:00:00:02", "pi", "dhcp", T0 - 7200, T0)
+    archive.traffic(SAMPLE)
+    await archive.sync()
+    async with db.session() as s:
+        d = (await s.execute(select(NetDevice).where(NetDevice.mac == "7c:01:3e:50:2b:26"))).scalar_one()
+        assert d.last_activity_at == ts(1797865093) and d.last_identity_at == ts(T0)
+        pi = (await s.execute(select(NetDevice).where(NetDevice.mac == "b8:27:eb:00:00:02"))).scalar_one()
+        assert pi.last_activity_at is None and pi.last_identity_at == ts(T0)  # a lease, no traffic
+    now = ts(T0 + 60)
+    clients = {"clients": [{"mac": "B8:27:EB:00:00:02", "ip": "10.100.0.140", "online": True, "rx": "0", "tx": "0",
+                            "alias": "Pi"},
+                           {"mac": "aa:bb:cc:00:00:09", "online": False}]}
+    async with db.session() as s:
+        res = await presence.update_from_router(s, clients, now, R)
+    assert res == {"listed": 2, "online": 1}
+    async with db.session() as s:
+        pi = (await s.execute(select(NetDevice).where(NetDevice.mac == "b8:27:eb:00:00:02"))).scalar_one()
+        assert pi.router_online and pi.router_seen_at == now and pi.router_name == "Pi"
+        assert (await s.execute(select(func.count()).select_from(NetDevice))).scalar() == 2  # offline unknown MAC not added
+    # The next poll no longer lists it: not connected
+    async with db.session() as s:
+        await presence.update_from_router(s, {"clients": []}, now + timedelta(seconds=15), R)
+        pi = (await s.execute(select(NetDevice).where(NetDevice.mac == "b8:27:eb:00:00:02"))).scalar_one()
+        assert pi.router_online is False
+
+
+async def test_neighbor_presence_from_archive(archive, fixed_now):
+    from rvcc.modules.network.tracking import presence
+
+    src = presence.Sources(None, devices_ok=True)
+    archive.identity("10.100.0.137", "7c:01:3e:50:2b:26", "*", "dhcp", T0 - 7200, T0)
+    archive.identity("10.100.0.140", "b8:27:eb:00:00:02", "pi", "dhcp", T0 - 7200, T0)
+    archive.identity("10.100.0.150", "3c:22:fb:10:aa:01", "phone", "dhcp", T0 - 7200, T0 - 3600)  # old lease
+    # Archive without the table (older collector): import works, no neighbor evidence
+    res = await archive.sync()
+    assert res is not None
+    archive.neighbors([
+        ("10.100.0.140", "B8:27:EB:00:00:02", "REACHABLE", T0),         # MAC-matched, fresh
+        ("10.100.0.137", None, "FAILED", T0),                            # no MAC, but 10.100.0.137's owner is current
+        ("10.100.0.150", None, "FAILED", T0),                            # no MAC, owner's identity is an hour old
+        ("10.100.0.99", "aa:bb:cc:dd:ee:ff", "REACHABLE", T0),           # unknown MAC: not attributed
+    ])
+    await archive.sync()
+    now = ts(T0 + 20)
+    async with db.session() as s:
+        devs = {d.mac: d for d in (await s.execute(select(NetDevice))).scalars()}
+    assert presence.state(devs["b8:27:eb:00:00:02"], now, src)[0] == "online"
+    assert presence.state(devs["7c:01:3e:50:2b:26"], now, src)[0] == "offline"
+    assert presence.state(devs["3c:22:fb:10:aa:01"], now, src)[0] == "unknown"  # FAILED IP not credited
+    assert "aa:bb:cc:dd:ee:ff" not in devs
+    assert presence.state(devs["b8:27:eb:00:00:02"], now + timedelta(seconds=200), src)[0] == "unknown"  # aged out
+    # STALE next minute: not offline
+    archive.neighbors([("10.100.0.140", "b8:27:eb:00:00:02", "STALE", T0 + 60)])
+    await archive.sync()
+    async with db.session() as s:
+        pi = (await s.execute(select(NetDevice).where(NetDevice.mac == "b8:27:eb:00:00:02"))).scalar_one()
+    assert presence.state(pi, ts(T0 + 80), src)[0] == "unknown"
+
+
+def test_vendor_and_randomized_mac():
+    from rvcc.modules.network.tracking import vendor
+
+    assert vendor.vendor("b8:27:eb:00:00:01") == "Raspberry Pi Foundation"
+    assert vendor.randomized("7a:01:3e:50:2b:26") and vendor.vendor("7a:01:3e:50:2b:26") is None
+    assert not vendor.randomized("b8:27:eb:00:00:01")
+
+
+def test_projection_uses_monitored_time_not_calendar_days():
+    """Monitoring began Dec 21 in a cycle that started Dec 8: 2.65 GB must not be averaged over 13 days."""
+    z = report.zone("America/Chicago")
+    now = datetime(2026, 12, 21, 23, 0, tzinfo=UTC)  # 17:00 local
+    mon = datetime(2026, 12, 21, 15, 0, tzinfo=UTC)
+    m = report.plan_math(int(2.65e9), date(2026, 12, 8), date(2027, 1, 8), now, z, 150, False,
+                         covered_s=8 * 3600, monitoring_start=mon)
+    assert m["insufficient_history"] and m["daily_avg_gb"] is None and m["projected_gb"] is None
+    assert m["partial"] and m["coverage_pct"] < 5 and m["monitoring_start"].startswith("2026-12-21T15")
+    assert m["used_gb"] == 2.65 and m["recommended_daily_gb"] > 0  # still known without history
+    # With an offset for what the provider counted before monitoring began
+    m = report.plan_math(int(2.65e9), date(2026, 12, 8), date(2027, 1, 8), now, z, 150, False, offset_gb=40.0,
+                         covered_s=8 * 3600, monitoring_start=mon)
+    assert m["used_gb"] == 42.65 and m["measured_gb"] == 2.65 and m["pct"] == round(100 * 42.65 / 150, 1)
+    # Two monitored days, 2 GB a day: averages from monitored time; projection from the rolling 7 days
+    now2 = datetime(2026, 12, 23, 15, 0, tzinfo=UTC)
+    m = report.plan_math(int(4e9), date(2026, 12, 8), date(2027, 1, 8), now2, z, 150, False, offset_gb=40.0,
+                         covered_s=2 * 86400, rolling_bytes=int(4e9), rolling_covered_s=2 * 86400,
+                         monitoring_start=mon, monthly_cost=60.0)
+    assert m["daily_avg_gb"] == 2.0 and m["rolling7_avg_gb"] == 2.0 and not m["insufficient_history"]
+    left = m["days_remaining"]
+    assert abs(m["projected_gb"] - (44.0 + 2.0 * left)) < 0.3
+    assert m["cost_per_gb"] == round(60 / 44.0, 2)
+
+
+async def test_plan_status_coverage_offset_and_billing_tz(admin):
+    base = int(datetime(2026, 12, 21, 15, 0, tzinfo=UTC).timestamp())
+    for i in range(121):  # one hour of samples, 30 s apart, 1 MB each on cellular
+        await feed(wan_json(base + 30 * i, rmnet_mhi0=(1_000_000 * i, 0)))
+    async with db.session() as s:
+        cov = await report.covered_seconds(s, ts(base), ts(base + 3600))
+        assert cov == 3600
+    r1 = await admin.put("/api/network/tracking/plans/cellular", json={
+        "display_name": "AT&T", "cycle_day": 8, "allowance_gb": 150, "unlimited": False, "initial_used_gb": 40,
+        "billing_tz": "America/New_York", "monthly_cost": 60})
+    assert r1.status_code == 200, r1.text
+    p = next(x for x in r1.json()["plans"] if x["provider"] == "cellular")
+    assert p["initial_used_cycle"] == p["cycle_start"] and p["offset_gb"] == 40
+    assert p["billing_tz_effective"] == "America/New_York"
+    assert p["insufficient_history"] and p["projected_gb"] is None
+    bad = await admin.put("/api/network/tracking/plans/cellular", json={"display_name": "x", "unlimited": True,
+                                                                        "billing_tz": "Mars/Base"})
+    assert bad.status_code == 422
+
+
+async def test_wan_coverage_ignores_gaps():
+    base = int(datetime(2026, 12, 21, 15, 0, tzinfo=UTC).timestamp())
+    await feed(wan_json(base, eth0=(0, 0)))
+    await feed(wan_json(base + 30, eth0=(10, 0)))
+    await feed(wan_json(base + 30 + 1800, eth0=(20, 0)))  # 30 minutes without samples: not monitored
+    await feed(wan_json(base + 60 + 1800, eth0=(30, 0)))
+    async with db.session() as s:
+        assert await report.covered_seconds(s, ts(base), ts(base + 3600)) == 60
+
+
+async def test_connection_history_classifies_changes(admin):
+    from rvcc.modules.network.tracking import connections
+
+    def status(active, star="up", cell="up", order=("wan", "modem")):
+        wans = [{"name": "Starlink", "interface": "wan", "state": star, "carrier": None},
+                {"name": "Cellular", "interface": "modem", "state": cell, "carrier": "AT&T"}]
+        for w in wans:
+            w["priority"] = order.index(w["interface"]) + 1
+        return {"active_wan": active, "wans": wans, "load_balance": False}
+
+    t = datetime(2026, 12, 21, 12, 0, tzinfo=UTC)
+    async with db.session() as s:
+        assert (await connections.observe(s, status("Starlink"), t)).kind == "start"
+        assert await connections.observe(s, status("Starlink"), t + timedelta(seconds=15)) is None
+        c = await connections.observe(s, status("Cellular", star="down"), t + timedelta(minutes=10))
+        assert c.kind == "automatic" and "Starlink went down" in c.reason and c.to_provider == "cellular"
+        c = await connections.observe(s, status("Starlink"), t + timedelta(minutes=40))
+        assert c.kind == "automatic" and "back" in c.reason
+        c = await connections.observe(s, status("Cellular", order=("modem", "wan")), t + timedelta(hours=2))
+        assert c.kind == "manual" and "router" in c.reason
+    import rvcc.modules.network.tracking.report as rep
+    orig = rep.utcnow
+    rep.utcnow = lambda: t + timedelta(hours=3)
+    try:
+        d = (await admin.get("/api/network/tracking/connections?period=7d")).json()
+    finally:
+        rep.utcnow = orig
+    assert [c["kind"] for c in d["changes"]] == ["manual", "automatic", "automatic", "start"]
+    first_failover = d["changes"][2]
+    assert first_failover["duration_s"] == 30 * 60 and first_failover["from"] == "Starlink"
+    assert d["counts"]["automatic"] == 2 and d["counts"]["manual"] == 1
+    assert d["active_share"]["cellular"]["seconds"] == 30 * 60 + 3600
+
+
+async def test_history_windows_mark_missing_monitoring(admin, monkeypatch):
+    import rvcc.modules.network.tracking.report as rep
+
+    base = int(datetime(2026, 12, 21, 15, 0, tzinfo=UTC).timestamp())
+    for i in range(21):  # 10 minutes of samples
+        await feed(wan_json(base + 30 * i, eth0=(1_000_000 * i, 0)))
+    monkeypatch.setattr(rep, "utcnow", lambda: ts(base + 3600))
+    h = (await admin.get("/api/network/tracking/history?period=1h")).json()
+    assert h["resolution"] == "1 min" and len(h["days"]) == 60
+    assert sum(d["starlink"]["down"] for d in h["days"]) == 20_000_000
+    covered = [d for d in h["days"] if d["coverage_pct"] > 0]
+    assert len(covered) == 10 and 0 < h["coverage_pct"] < 20 and h["partial"]
+    h6 = (await admin.get("/api/network/tracking/history?period=6h")).json()
+    assert h6["resolution"] == "5 min"
+    d24 = (await admin.get("/api/network/tracking/history?period=24h")).json()
+    assert d24["resolution"] == "15 min"
+    # Days before monitoring began are missing, not zero
+    wk = (await admin.get("/api/network/tracking/history?period=7d")).json()
+    assert wk["days"][0]["missing"] and not wk["days"][-1]["missing"]
+    assert (await admin.get("/api/network/tracking/history?period=stay")).status_code == 422  # no stay yet
+
+
+async def test_unusual_device_alert_uses_monitored_days(monkeypatch):
+    """A device far above its usual use (average over monitored days only) raises one info alert per day."""
+    from rvcc.modules.network.tracking.models import CoverageHourly
+
+    today = date(2026, 12, 21)
+    async with db.session() as s:
+        dev = NetDevice(mac="b8:27:eb:00:00:07", name="TV", first_seen=ts(T0 - 30 * 86400), last_seen=ts(T0), hidden=False, notes="")
+        s.add(dev)
+        await s.flush()
+        for back in range(1, 5):  # 4 monitored days at 1 GB, 10 unmonitored days before them
+            d = today - timedelta(days=back)
+            s.add(DeviceDaily(router_id=R, day=d, device_key=f"d:{dev.id}", device_id=dev.id, rx_bytes=10**9, tx_bytes=0, tz="UTC"))
+            for h in range(24):
+                s.add(CoverageHourly(router_id=R, hour=datetime.combine(d, datetime.min.time(), UTC) + timedelta(hours=h), covered_s=3600))
+        s.add(DeviceHourly(router_id=R, hour=ts(T0).replace(minute=0, second=0), device_key=f"d:{dev.id}", device_id=dev.id,
+                           rx_bytes=5 * 10**9, tx_bytes=0, intervals=10))
+        s.add(CollectorStatus(router_id=R, source="sync", state="ok", consecutive_failures=0, runs=1, imported=0, duplicates=0,
+                              malformed=0, stale_skipped=0, missing_intervals=0, meta={}, last_success_at=ts(T0)))
+        await s.commit()
+        dev_id = dev.id
+    async with db.session() as s:
+        conds = await alerts.conditions(s, NetworkSettings(usage_timezone="UTC"), ts(T0))
+    hit = [c for c in conds if c.key == f"network:device:{dev_id}:{today}"]
+    assert len(hit) == 1 and "5×" in hit[0].detail  # 5 GB vs a usual 1 GB a day (not 4 GB / 14 days)

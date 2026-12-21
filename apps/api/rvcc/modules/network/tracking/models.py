@@ -73,6 +73,33 @@ class WanSample(Base):
     kind: Mapped[str] = mapped_column(String(16))
 
 
+class CoverageHourly(Base):
+    """Seconds of each UTC hour the WAN counters were being sampled (gaps over 10 minutes don't count),
+    so averages and projections use monitored time, not calendar time."""
+
+    __tablename__ = "net_coverage_hourly"
+
+    router_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    hour: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    covered_s: Mapped[float] = mapped_column(Float, default=0)
+
+
+class WanChange(Base):
+    """A change of the internet connection in use (from the router's live status)."""
+
+    __tablename__ = "net_wan_changes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    from_name: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    from_provider: Mapped[str | None] = mapped_column(String(16), nullable=True)  # starlink | cellular | other
+    to_name: Mapped[str | None] = mapped_column(String(60), nullable=True)  # None = no connection
+    to_provider: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    kind: Mapped[str] = mapped_column(String(16))  # automatic | manual | start | unknown
+    reason: Mapped[str] = mapped_column(String(200), default="")
+    carrier: Mapped[str | None] = mapped_column(String(40), nullable=True)
+
+
 class WanHourly(Base):
     __tablename__ = "net_wan_hourly"
     __table_args__ = (Index("ix_net_wan_hourly_hour", "hour"),)
@@ -120,6 +147,12 @@ class NetDevice(Base):
     # Last time a source that knows (neighbor table, GL.iNet client list) said it was connected.
     online_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     online_source: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # Presence. Kept apart on purpose: identities (DHCP leases, neighbor caches) are polled every minute
+    # and say nothing about whether a device is really there; traffic and the router's client list do.
+    last_activity_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # newest interval with traffic
+    last_identity_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # newest identity sighting
+    router_online: Mapped[bool | None] = mapped_column(Boolean, nullable=True)  # the router's client list, last poll
+    router_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # last listed online
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -246,4 +279,8 @@ class DataPlan(Base):
     overage_cost_per_gb: Mapped[float | None] = mapped_column(Float, nullable=True)
     overage_note: Mapped[str] = mapped_column(String(200), default="")
     daily_alert_gb: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # Usage the provider counted before monitoring started, for one billing cycle (the one starting on that date)
+    initial_used_gb: Mapped[float | None] = mapped_column(Float, nullable=True)
+    initial_used_cycle: Mapped[date | None] = mapped_column(Date, nullable=True)
+    billing_tz: Mapped[str] = mapped_column(String(64), default="")  # blank = the RV's time zone
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())

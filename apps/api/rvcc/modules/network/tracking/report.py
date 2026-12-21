@@ -17,7 +17,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..settings import NetworkSettings
-from .models import CollectorStatus, DataPlan, DeviceDaily, DeviceHourly, IpHistory, NetDevice, WanDaily, WanHourly, WanState
+from .models import CollectorStatus, CoverageHourly, DataPlan, DeviceDaily, DeviceHourly, IpHistory, NetDevice, WanDaily, WanHourly, WanSample, WanState
 from .zones import cycle_start, day_bounds, day_label, local_day, next_cycle_start, zone
 
 PROVIDERS = ("starlink", "cellular")
@@ -25,7 +25,6 @@ DEFAULT_NAMES = {"starlink": "Starlink", "cellular": "Cellular"}
 PERIODS = ("today", "yesterday", "7d", "30d", "month", "prev_month", "cycle", "custom")
 CATEGORIES = ["Phones", "Tablets", "Computers", "TVs / Streaming", "Gaming", "Smart Home", "Cameras",
               "Network Infrastructure", "Servers", "Other"]
-ONLINE_SECONDS = 240  # neighbor entries arrive every ~60 s via the archive, imported every 30 s
 
 
 def interfaces(s: NetworkSettings) -> dict[str, str]:
@@ -50,6 +49,8 @@ class Period:
     label: str
     start: date  # first local day (inclusive)
     end: date  # last local day (inclusive)
+    start_at: datetime | None = None  # exact window (last hour / 6 h / 24 h / a stay), else whole days
+    end_at: datetime | None = None
 
 
 def resolve_period(key: str, today: date, *, cycle_day: int = 1, start: date | None = None,
@@ -83,6 +84,110 @@ def resolve_period(key: str, today: date, *, cycle_day: int = 1, start: date | N
 
 def days_in(p: Period) -> list[date]:
     return [p.start + timedelta(days=i) for i in range((p.end - p.start).days + 1)]
+
+
+WINDOW_HOURS = {"1h": 1, "6h": 6, "24h": 24}
+
+
+def bucket_seconds(span_s: float) -> int:
+    """Adaptive chart resolution for an exact window."""
+    for limit, step in ((2 * 3600, 60), (12 * 3600, 300), (36 * 3600, 900), (8 * 86400, 3600)):
+        if span_s <= limit:
+            return step
+    return 86400
+
+
+async def wan_buckets(session: AsyncSession, ifaces: list[str], start: datetime, end: datetime, step: int,
+                      z=None) -> list[dict]:
+    """Bytes per interface in buckets of `step` seconds (86400 = local days of z), with how much of each
+    bucket was monitored, so a gap in monitoring is never shown as zero use."""
+    edges: list[datetime] = []
+    if step >= 86400 and z is not None:
+        d = local_day(start, z)
+        while True:
+            a, b = day_bounds(d, z)
+            edges.append(max(a, start))
+            if b >= end:
+                break
+            d += timedelta(days=1)
+        edges.append(end)
+    else:
+        t = datetime.fromtimestamp(int(start.timestamp()) // step * step, UTC)
+        while t < end:
+            edges.append(max(t, start))
+            t += timedelta(seconds=step)
+        edges.append(end)
+    out = [{"start": a, "end": b, "bytes": {i: [0, 0] for i in ifaces}, "covered_s": 0.0} for a, b in zip(edges, edges[1:])]
+    if not out:
+        return out
+
+    def slot(t: datetime) -> int | None:
+        lo, hi = 0, len(out) - 1
+        while lo <= hi:
+            m = (lo + hi) // 2
+            if t < out[m]["start"]:
+                hi = m - 1
+            elif t >= out[m]["end"]:
+                lo = m + 1
+            else:
+                return m
+        return None
+
+    if step < 3600:  # raw samples (kept 7 days): each delta in the bucket of its sample time
+        rows = (await session.execute(select(WanSample.interface, WanSample.sample_ts, WanSample.delta_rx, WanSample.delta_tx,
+                                             WanSample.elapsed_s).where(
+            WanSample.interface.in_(ifaces), WanSample.sample_ts > start, WanSample.sample_ts <= end))).all()
+        seen: dict[datetime, float] = {}
+        for iface, t, rx, tx, el in rows:
+            k = slot(t - timedelta(microseconds=1))
+            if k is None:
+                continue
+            out[k]["bytes"][iface][0] += rx or 0
+            out[k]["bytes"][iface][1] += tx or 0
+            if el and el <= 600:
+                seen[t] = max(seen.get(t, 0.0), el)
+        for t, el in seen.items():
+            k = slot(t - timedelta(microseconds=1))
+            if k is not None:
+                out[k]["covered_s"] += el
+    else:
+        h0 = start.replace(minute=0, second=0, microsecond=0)
+        for iface, hour, rx, tx in (await session.execute(select(
+                WanHourly.interface, WanHourly.hour, WanHourly.rx_bytes, WanHourly.tx_bytes).where(
+                WanHourly.interface.in_(ifaces), WanHourly.hour >= h0, WanHourly.hour < end))).all():
+            for b in out[max(0, (slot(max(hour, start)) or 0)):]:
+                if b["start"] >= hour + timedelta(hours=1):
+                    break
+                f = _overlap(hour, b["start"], b["end"])
+                b["bytes"][iface][0] += int(rx * f)
+                b["bytes"][iface][1] += int(tx * f)
+        for hour, secs in (await session.execute(select(CoverageHourly.hour, CoverageHourly.covered_s).where(
+                CoverageHourly.hour >= h0, CoverageHourly.hour < end))).all():
+            for b in out[max(0, (slot(max(hour, start)) or 0)):]:
+                if b["start"] >= hour + timedelta(hours=1):
+                    break
+                b["covered_s"] += min(secs, 3600.0) * _overlap(hour, b["start"], b["end"])
+    for b in out:
+        span = max((b["end"] - b["start"]).total_seconds(), 1.0)
+        b["coverage_pct"] = round(min(100.0, 100 * b["covered_s"] / span), 1)
+    return out
+
+
+async def day_coverage(session: AsyncSession, first: date, last: date, z) -> dict[date, float]:
+    """Monitored share of each local day (0..100)."""
+    start, _ = day_bounds(first, z)
+    _, end = day_bounds(last, z)
+    out: dict[date, float] = defaultdict(float)
+    for hour, secs in (await session.execute(select(CoverageHourly.hour, CoverageHourly.covered_s).where(
+            CoverageHourly.hour >= start, CoverageHourly.hour < end))).all():
+        out[local_day(hour, z)] += min(float(secs or 0), 3600.0)
+    res = {}
+    d = first
+    while d <= last:
+        a, b = day_bounds(d, z)
+        res[d] = round(min(100.0, 100 * out.get(d, 0.0) / max((b - a).total_seconds(), 1.0)), 1)
+        d += timedelta(days=1)
+    return res
 
 
 # ---- WAN -------------------------------------------------------------------------------------
@@ -182,6 +287,7 @@ async def throughput(session: AsyncSession, ifaces: dict[str, str], start: datet
     for iface, t, rx, tx, secs, mrx in rows:
         if not secs:
             continue
+        rx, tx, secs, mrx = float(rx or 0), float(tx or 0), float(secs), float(mrx or 0)  # SUM() of BIGINT is numeric
         out[rev[iface]].append([int(t.timestamp() * 1000), round(rx * 8 / secs / 1e6, 2), round(tx * 8 / secs / 1e6, 2),
                                 round((mrx or 0) / 1e6, 1)])
     return {"resolution": res, "series": out}
@@ -201,54 +307,131 @@ async def plans(session: AsyncSession, s: NetworkSettings) -> dict[str, DataPlan
 def plan_dict(p: DataPlan) -> dict:
     return {"provider": p.provider, "display_name": p.display_name, "cycle_day": p.cycle_day, "allowance_gb": p.allowance_gb,
             "unlimited": p.unlimited, "warn_pcts": sorted(p.warn_pcts or []), "monthly_cost": p.monthly_cost,
-            "overage_cost_per_gb": p.overage_cost_per_gb, "overage_note": p.overage_note, "daily_alert_gb": p.daily_alert_gb}
+            "overage_cost_per_gb": p.overage_cost_per_gb, "overage_note": p.overage_note, "daily_alert_gb": p.daily_alert_gb,
+            "initial_used_gb": p.initial_used_gb,
+            "initial_used_cycle": p.initial_used_cycle.isoformat() if p.initial_used_cycle else None,
+            "billing_tz": p.billing_tz or ""}
 
 
-def plan_math(used: int, start: date, nxt: date, now: datetime, z: ZoneInfo, allowance_gb: float | None,
-              unlimited: bool, overage_cost_per_gb: float | None = None) -> dict:
-    """Used / remaining / projection for one billing cycle (decimal GB)."""
+MIN_HISTORY_S = 86400  # averages and projections need at least 24 monitored hours
+
+
+def plan_math(used: int, start: date, nxt: date, now: datetime, z, allowance_gb: float | None,
+              unlimited: bool, overage_cost_per_gb: float | None = None, *, offset_gb: float = 0.0,
+              covered_s: float | None = None, rolling_bytes: int | None = None, rolling_covered_s: float | None = None,
+              monitoring_start: datetime | None = None, monthly_cost: float | None = None) -> dict:
+    """Used / remaining / projection for one billing cycle (decimal GB).
+
+    used = bytes measured this cycle; offset_gb = what the provider counted before monitoring began.
+    Averages divide by monitored time (covered_s), never by calendar days, and need 24 monitored hours.
+    The projection uses the last 7 days' monitored average (rolling), else the whole cycle's.
+    covered_s None = coverage unknown (treated as fully monitored, for callers without coverage data).
+    """
     start_dt, _ = day_bounds(start, z)
     end_dt, _ = day_bounds(nxt, z)
     total_days = (nxt - start).days
-    elapsed_days = max((now - start_dt).total_seconds() / 86400, 1 / 24)
+    elapsed_s = max((now - start_dt).total_seconds(), 1.0)
     left_days = max((end_dt - now).total_seconds() / 86400, 0.0)
-    used_gb = used / 1e9
-    avg = used_gb / max(elapsed_days, 1.0) if elapsed_days >= 1 else used_gb
-    projected = used_gb + (used_gb / elapsed_days) * left_days
+    measured_gb = used / 1e9
+    used_gb = measured_gb + (offset_gb or 0.0)
+    cov = elapsed_s if covered_s is None else min(covered_s, elapsed_s)
+    enough = cov >= MIN_HISTORY_S
+    avg = measured_gb / (cov / 86400) if enough else None
+    roll = None
+    if rolling_bytes is not None and rolling_covered_s and rolling_covered_s >= MIN_HISTORY_S:
+        roll = (rolling_bytes / 1e9) / (rolling_covered_s / 86400)
+    rate = roll if roll is not None else avg
+    projected = used_gb + rate * left_days if rate is not None else None
+    mon_from = max(start_dt, monitoring_start) if monitoring_start else start_dt
+    partial = (monitoring_start is not None and monitoring_start > start_dt) or (covered_s is not None and cov < 0.95 * elapsed_s)
     out = {"cycle_start": start.isoformat(), "cycle_end": (nxt - timedelta(days=1)).isoformat(), "days_in_cycle": total_days,
-           "days_remaining": round(left_days, 1), "used_gb": round(used_gb, 3), "daily_avg_gb": round(avg, 3),
-           "projected_gb": round(projected, 2), "remaining_gb": None, "pct": None, "recommended_daily_gb": None,
-           "projected_overage_gb": None, "projected_overage_cost": None}
+           "days_remaining": round(left_days, 1), "used_gb": round(used_gb, 3), "measured_gb": round(measured_gb, 3),
+           "offset_gb": round(offset_gb or 0.0, 3),
+           "daily_avg_gb": round(avg, 3) if avg is not None else None,
+           "rolling7_avg_gb": round(roll, 3) if roll is not None else None,
+           "projected_gb": round(projected, 2) if projected is not None else None,
+           "insufficient_history": not enough, "monitored_hours": round(cov / 3600, 1),
+           "coverage_pct": round(min(100.0, 100 * cov / elapsed_s), 1), "monitoring_start": mon_from.isoformat(),
+           "partial": partial,
+           "remaining_gb": None, "pct": None, "recommended_daily_gb": None,
+           "projected_overage_gb": None, "projected_overage_cost": None,
+           "cost_per_gb": round(monthly_cost / used_gb, 2) if monthly_cost and used_gb >= 0.1 else None,
+           "projected_cost_per_gb": round(monthly_cost / projected, 2) if monthly_cost and projected and projected >= 0.1 else None}
     if allowance_gb and not unlimited:
         remaining = allowance_gb - used_gb
         out.update(remaining_gb=round(remaining, 3), pct=round(100 * used_gb / allowance_gb, 1),
                    recommended_daily_gb=round(max(remaining, 0) / max(left_days, 1 / 24), 3) if left_days > 0 else 0.0)
-        over = max(0.0, projected - allowance_gb)
-        out["projected_overage_gb"] = round(over, 2)
-        if overage_cost_per_gb:
-            out["projected_overage_cost"] = round(over * overage_cost_per_gb, 2)
+        if projected is not None:
+            over = max(0.0, projected - allowance_gb)
+            out["projected_overage_gb"] = round(over, 2)
+            if overage_cost_per_gb:
+                out["projected_overage_cost"] = round(over * overage_cost_per_gb, 2)
     return out
+
+
+async def monitoring_start(session: AsyncSession) -> datetime | None:
+    """When WAN monitoring began: the first monitored hour, else the first stored sample."""
+    first = (await session.execute(select(func.min(CoverageHourly.hour)).where(CoverageHourly.covered_s > 0))).scalar()
+    if first is None:
+        first = (await session.execute(select(func.min(WanHourly.hour)))).scalar()
+    return first
+
+
+async def covered_seconds(session: AsyncSession, start: datetime, end: datetime) -> float:
+    rows = (await session.execute(select(CoverageHourly.hour, CoverageHourly.covered_s).where(
+        CoverageHourly.hour >= start.replace(minute=0, second=0, microsecond=0), CoverageHourly.hour < end))).all()
+    total = 0.0
+    for hour, secs in rows:
+        total += min(secs, 3600.0) * _overlap(hour, start, end)  # partial hours pro rata
+    return total
+
+
+def billing_zone(p: DataPlan, z):
+    from .zones import Timeline
+
+    name = (p.billing_tz or "").strip()
+    if name:
+        zz = zone(name)
+        if zz.key == name:
+            return Timeline.fixed(zz)
+    return z
 
 
 async def plan_status(session: AsyncSession, s: NetworkSettings, now: datetime) -> list[dict]:
-    from . import timeline
+    from . import connections, timeline
 
     z = await timeline.load(session, s)
-    today = local_day(now, z)
     ifaces = interfaces(s)
+    mon = await monitoring_start(session)
     out = []
     for prov, p in (await plans(session, s)).items():
+        bz = billing_zone(p, z)
+        today = local_day(now, bz)
         start = cycle_start(today, p.cycle_day)
         nxt = next_cycle_start(start, p.cycle_day)
-        days = await wan_by_day(session, [ifaces[prov]], start, today, z)
-        rx = sum(v[ifaces[prov]][0] for v in days.values())
-        tx = sum(v[ifaces[prov]][1] for v in days.values())
+        start_dt, _ = day_bounds(start, bz)
+        w = (await wan_window(session, [ifaces[prov]], start_dt, now, open_end=True)).get(ifaces[prov], [0, 0])
+        rx, tx = w
+        covered = await covered_seconds(session, start_dt, now)
+        rw = (await wan_window(session, [ifaces[prov]], now - timedelta(days=7), now, open_end=True)).get(ifaces[prov], [0, 0])
+        r_cov = await covered_seconds(session, now - timedelta(days=7), now)
+        offset = p.initial_used_gb if p.initial_used_gb and p.initial_used_cycle == start else 0.0
+        math = plan_math(rx + tx, start, nxt, now, bz, p.allowance_gb, p.unlimited, p.overage_cost_per_gb,
+                         offset_gb=offset, covered_s=covered, rolling_bytes=rw[0] + rw[1], rolling_covered_s=r_cov,
+                         monitoring_start=mon, monthly_cost=p.monthly_cost)
+        days = await wan_by_day(session, [ifaces[prov]], start, today, bz)
+        peak = max(((d, sum(v.get(ifaces[prov], [0, 0]))) for d, v in days.items()), key=lambda x: x[1], default=None)
+        hist = await connections.history(session, max(start_dt, mon or start_dt), now, now)
+        share = connections.active_share(hist, max(start_dt, mon or start_dt), now)
+        tracked = sum(share.values())
         out.append({**plan_dict(p), "interface": ifaces[prov], "down_bytes": rx, "up_bytes": tx,
-                    **plan_math(rx + tx, start, nxt, now, z, p.allowance_gb, p.unlimited, p.overage_cost_per_gb)})
+                    "billing_tz_effective": bz.key, **math,
+                    "peak_day": {"date": peak[0].isoformat(), "gb": round(peak[1] / 1e9, 3)} if peak and peak[1] else None,
+                    "active_pct": round(100 * share.get(prov, 0.0) / tracked, 1) if tracked else None,
+                    "active_hours": round(share.get(prov, 0.0) / 3600, 1) if tracked else None})
     return out
 
 
-# ---- collector status ------------------------------------------------------------------------
 async def collector_status(session: AsyncSession) -> dict[str, CollectorStatus]:
     return {r.source: r for r in (await session.execute(select(CollectorStatus))).scalars()}
 
@@ -346,6 +529,31 @@ def health(st: dict[str, CollectorStatus], now: datetime, s: NetworkSettings) ->
     }
 
 
+def health_summary(h: dict) -> dict:
+    """One line for the Overview: ok, or which parts need attention."""
+    names = {"wan_collection": "WAN collection", "device_collection": "Device collection", "archive": "Archive database",
+             "sync": "PostgreSQL sync", "last_import": "Last import", "latest_interval": "Latest traffic interval"}
+    bad = [{"key": k, "name": n, "state": h[k]["state"], "detail": h[k].get("error")}
+           for k, n in names.items() if h.get(k, {}).get("state") in ("error", "stale")]
+    unknown = all(h.get(k, {}).get("state") == "unknown" for k in names)
+    state = "unknown" if unknown else ("error" if any(b["state"] == "error" for b in bad) else "warning" if bad else "ok")
+    return {"state": state, "problems": bad}
+
+
+async def live_series(session: AsyncSession, ifaces: dict[str, str], start: datetime, end: datetime) -> dict:
+    """Download/upload Mbps per provider from each WAN sample (about every 30 s) in [start, end]."""
+    rev = {v: k for k, v in ifaces.items()}
+    out: dict[str, list] = {p: [] for p in ifaces}
+    for iface, t, rx, tx in (await session.execute(select(WanSample.interface, WanSample.sample_ts, WanSample.rx_bps,
+                                                          WanSample.tx_bps).where(
+            WanSample.interface.in_(list(ifaces.values())), WanSample.sample_ts >= start, WanSample.sample_ts <= end)
+            .order_by(WanSample.sample_ts))).all():
+        if rx is None and tx is None:
+            continue
+        out[rev[iface]].append([int(t.timestamp() * 1000), round((rx or 0) / 1e6, 2), round((tx or 0) / 1e6, 2)])  # bits/s
+    return {"series": out, "from": start, "to": end}
+
+
 # ---- devices ---------------------------------------------------------------------------------
 async def device_totals(session: AsyncSession, first: date, last: date, z: ZoneInfo) -> dict[str, list]:
     """{device_key: [rx, tx, device_id, ip]} for local days first..last."""
@@ -374,6 +582,22 @@ async def device_totals(session: AsyncSession, first: date, last: date, z: ZoneI
     return out
 
 
+async def device_intervals_window(session: AsyncSession, start: datetime, end: datetime) -> dict[str, list]:
+    """{device_key: [rx, tx, device_id, ip]} from the BandwidthD intervals themselves (exact for short windows)."""
+    from .models import DeviceInterval
+
+    out: dict[str, list] = {}
+    for dev, ip, rx, tx in (await session.execute(select(
+            DeviceInterval.device_id, DeviceInterval.ip, func.sum(DeviceInterval.received_bytes), func.sum(DeviceInterval.sent_bytes))
+            .where(DeviceInterval.interval_ts > start, DeviceInterval.interval_ts <= end)
+            .group_by(DeviceInterval.device_id, DeviceInterval.ip))).all():
+        key = f"d:{dev}" if dev is not None else f"ip:{ip}"
+        e = out.setdefault(key, [0, 0, dev, None if dev is not None else ip])
+        e[0] += int(rx or 0)
+        e[1] += int(tx or 0)
+    return out
+
+
 async def device_window(session: AsyncSession, start: datetime, end: datetime, open_end: bool = False) -> dict[str, list]:
     out: dict[str, list] = {}
     h0 = start.replace(minute=0, second=0, microsecond=0)
@@ -385,6 +609,16 @@ async def device_window(session: AsyncSession, start: datetime, end: datetime, o
         e[0] += int(rx * frac)
         e[1] += int(tx * frac)
     return out
+
+
+DEFAULT_GROUPS = ("Personal", "Computers", "Gaming", "Media", "IoT", "Security", "Infrastructure", "Guests")
+UNGROUPED = "Ungrouped"  # shown for devices without a group; never stored
+
+
+def group_names(custom) -> list[str]:
+    """The default groups, then any custom names in use."""
+    extra = sorted({g for g in custom if g and g not in DEFAULT_GROUPS and g != UNGROUPED}, key=str.lower)
+    return [*DEFAULT_GROUPS, *extra]
 
 
 def display_name(d: NetDevice) -> str:
@@ -402,14 +636,35 @@ def canonical(devs: dict[int, NetDevice]) -> dict[int, int]:
     return out
 
 
+def _latest(*ts):
+    return max((t for t in ts if t is not None), default=None)
+
+
+def presence_of(members: list[NetDevice], now: datetime, src) -> dict:
+    """Presence of a device and the MACs merged into it: the best evidence of any of them."""
+    from . import presence
+
+    order = {k: i for i, k in enumerate(presence.STATES)}
+    best = min((presence.state(m, now, src) for m in members), key=lambda x: order[x[0]])
+    return {"status": best[0], "status_label": presence.LABELS[best[0]], "status_reason": best[1],
+            "last_activity_at": _latest(*(m.last_activity_at for m in members)),
+            "last_identity_at": _latest(*(m.last_identity_at for m in members)),
+            "router_seen_at": _latest(*(m.router_seen_at for m in members)),
+            "router_online": any(m.router_online for m in members) if src.router_fresh(now) else None}
+
+
 def online_state(d: NetDevice, now: datetime, devices_ok: bool) -> str:
-    if d.online_at and (now - d.online_at).total_seconds() <= ONLINE_SECONDS:
-        return "online"
-    return "offline" if devices_ok else "unknown"
+    """Kept for callers outside the device list: presence without the router's client list."""
+    from . import presence
+
+    return presence.state(d, now, presence.Sources(None, devices_ok))[0]
 
 
 async def device_rows(session: AsyncSession, totals: dict[str, list], now: datetime, *, include_hidden: bool,
-                      devices_ok: bool, owners: dict) -> list[dict]:
+                      devices_ok: bool, owners: dict, src=None) -> list[dict]:
+    from . import presence, vendor
+
+    src = src or presence.Sources(None, devices_ok)
     devs = {d.id: d for d in (await session.execute(select(NetDevice))).scalars()}
     canon = canonical(devs)
     agg: dict[str, dict] = {}
@@ -427,7 +682,9 @@ async def device_rows(session: AsyncSession, totals: dict[str, list], now: datet
             agg.setdefault(f"d:{d.id}", {"rx": 0, "tx": 0, "ip": d.last_ip})
     tracked = sum(e["rx"] + e["tx"] for e in agg.values()) or 0
     merged_macs: dict[int, list[str]] = defaultdict(list)
+    members: dict[int, list[NetDevice]] = defaultdict(list)
     for d in devs.values():
+        members[canon[d.id]].append(d)
         if d.mac:
             merged_macs[canon[d.id]].append(d.mac)
     rows = []
@@ -441,13 +698,17 @@ async def device_rows(session: AsyncSession, totals: dict[str, list], now: datet
                          "router_name": d.router_name, "icon": d.icon, "category": d.category,
                          "owner_id": str(d.owner_id) if d.owner_id else None, "owner": owners.get(d.owner_id),
                          "group": d.group_name, "hidden": d.hidden, "mac": d.mac, "macs": sorted(merged_macs.get(d.id, [])),
-                         "ip": d.last_ip, "status": online_state(d, now, devices_ok), "last_seen": d.last_seen,
+                         "ip": d.last_ip, "last_seen": d.last_seen, **presence_of(members[d.id], now, src),
+                         "vendor": vendor.vendor(d.mac), "randomized_mac": vendor.randomized(d.mac), "notes": d.notes or "",
                          "download_bytes": e["rx"], "upload_bytes": e["tx"], "total_bytes": total,
                          "pct": round(100 * total / tracked, 1) if tracked else 0.0, "unattributed": False})
         else:
             rows.append({"key": k, "id": None, "name": f"Unknown device ({e['ip']})", "custom_name": None, "hostname": None,
                          "router_name": None, "icon": None, "category": None, "owner_id": None, "owner": None, "group": None,
-                         "hidden": False, "mac": None, "macs": [], "ip": e["ip"], "status": "unknown", "last_seen": None,
+                         "hidden": False, "mac": None, "macs": [], "ip": e["ip"], "status": "unknown",
+                         "status_label": "Unknown", "status_reason": "no MAC address known for this IP", "last_seen": None,
+                         "last_activity_at": None, "last_identity_at": None, "router_seen_at": None, "router_online": None,
+                         "vendor": None, "randomized_mac": False, "notes": "",
                          "download_bytes": e["rx"], "upload_bytes": e["tx"], "total_bytes": total,
                          "pct": round(100 * total / tracked, 1) if tracked else 0.0, "unattributed": True})
     rows.sort(key=lambda r: (-r["total_bytes"], r["name"].lower()))

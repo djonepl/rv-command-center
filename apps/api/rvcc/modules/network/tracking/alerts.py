@@ -81,7 +81,8 @@ async def conditions(session: AsyncSession, s: NetworkSettings, now) -> list[Ale
                     f"network:plan:{p['provider']}:{p['cycle_start']}:{top}", sev,
                     f"{p['display_name']}: {p['pct']:.0f}% of the data plan used",
                     f"{p['used_gb']:.1f} of {p['allowance_gb']:g} GB this cycle, {p['days_remaining']:.0f} days left. "
-                    f"Projected {p['projected_gb']:.0f} GB by {p['cycle_end']}.", MODULE))
+                    + (f"Projected {p['projected_gb']:.0f} GB by {p['cycle_end']}." if p.get("projected_gb") is not None
+                     else "Not enough monitored history yet for a projection."), MODULE))
         if p["daily_alert_gb"] and today_by[p["provider"]] > p["daily_alert_gb"] * 1e9:
             out.append(AlertCondition(f"network:daily:{p['provider']}:{today}", "warning",
                                       f"{p['display_name']}: heavy use today",
@@ -94,16 +95,20 @@ async def conditions(session: AsyncSession, s: NetworkSettings, now) -> list[Ale
     # Unusual device usage: today vs its average over the previous 14 days
     if s.alert_device_factor:
         tot = await r.device_totals(session, today, today, z)
-        hist = {k: v for k, v in (await session.execute(
-            select(DeviceDaily.device_key, func.sum(DeviceDaily.rx_bytes + DeviceDaily.tx_bytes))
+        hist = {k: (v, n) for k, v, n in (await session.execute(
+            select(DeviceDaily.device_key, func.sum(DeviceDaily.rx_bytes + DeviceDaily.tx_bytes),
+                   func.count(func.distinct(DeviceDaily.day)))
             .where(DeviceDaily.day >= today - timedelta(days=14), DeviceDaily.day < today)
             .group_by(DeviceDaily.device_key))).all()}
+        cov = await r.day_coverage(session, today - timedelta(days=14), today - timedelta(days=1), z)
+        monitored_days = sum(float(c) for c in cov.values()) / 100  # only monitored days count towards "usual"
         names = {d.id: d for d in (await session.execute(select(NetDevice))).scalars()}
         for key, (rx, tx, dev_id, _ip) in tot.items():
             if dev_id is None or dev_id not in names or names[dev_id].hidden:
                 continue
             used = rx + tx
-            avg = (hist.get(key) or 0) / 14
+            past, _n = hist.get(key) or (0, 0)
+            avg = float(past or 0) / monitored_days if monitored_days >= 3 else 0  # needs a few days of history first
             if used >= s.alert_device_min_gb * 1e9 and avg > 0 and used >= s.alert_device_factor * avg:
                 out.append(AlertCondition(f"network:device:{dev_id}:{today}", "info",
                                           f"Unusual usage: {r.display_name(names[dev_id])}",
