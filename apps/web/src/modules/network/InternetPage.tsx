@@ -1,4 +1,7 @@
 import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { DataPlans, DeviceUsage, UsageDiagnostics, UsageHistory, UsageOverview } from "./UsagePanels";
+import { useOverview } from "./tracking";
 import { useMe } from "../../core/hooks";
 import { atLeast } from "../../core/types";
 import { PageHeader, SettingsButton } from "../../core/PageHeader";
@@ -13,23 +16,56 @@ const COLORS = ["#72c5b3", "#6ea8fe", "#e8c58b", "#c49cf0", "#f08a8a", "#9aacc1"
 const keyOf = (w: Wan) => w.interface ?? w.name;
 const dayLabel = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString([], { month: "short", day: "numeric" });
 
-/** Internet: which connection is used, the order the router tries them in, and the data each one used. */
+const TABS: [string, string][] = [["overview", "Overview"], ["history", "Usage history"], ["devices", "Devices"], ["plans", "Data plans"], ["diagnostics", "Diagnostics"]];
+
+/** Internet: live connection and priority, then usage tracking from the network archive:
+ * history per provider, device usage, data plans and collection diagnostics. */
 export function InternetPage() {
   const me = useMe().data!;
   const admin = atLeast(me.role, "admin");
-  const [days, setDays] = useState(30);
-  const usage = useNetworkUsage(days).data;
-  const net = useNetwork().data;
+  const adult = atLeast(me.role, "adult");
+  const [params, setParams] = useSearchParams();
+  const tab = params.get("tab") ?? "overview";
+  const tracked = useOverview().data?.has_data ?? false;
+  const tabs = TABS.filter(([k]) => k !== "diagnostics" || admin);
 
   return (
     <section className="net-page">
       <PageHeader title="Internet">
         {admin && <SettingsButton to="/settings/modules#network" />}
       </PageHeader>
-      <Connections admin={admin} />
+      <nav className="tabs net-tabs" aria-label="Internet sections">
+        {tabs.map(([k, label]) => (
+          <a key={k} href={`?tab=${k}`} className={tab === k ? "active" : ""} aria-current={tab === k ? "page" : undefined}
+            onClick={(e) => { e.preventDefault(); setParams(k === "overview" ? {} : { tab: k }); }}>{label}</a>
+        ))}
+      </nav>
+      {tab === "overview" && (
+        <>
+          <UsageOverview />
+          <Connections admin={admin} />
+          {!tracked && <LegacyUsage />}
+        </>
+      )}
+      {tab === "history" && <UsageHistory />}
+      {tab === "devices" && <DeviceUsage canEdit={adult} />}
+      {tab === "plans" && <DataPlans admin={admin} />}
+      {tab === "diagnostics" && admin && <UsageDiagnostics />}
+    </section>
+  );
+}
+
+/** The earlier estimate from the router's admin API (device counters while a link is in use), shown
+ * until the network archive has been imported. */
+function LegacyUsage() {
+  const [days, setDays] = useState(30);
+  const usage = useNetworkUsage(days).data;
+  const net = useNetwork().data;
+  return (
+    <>
       <UsageTable usage={usage} meter={net?.usage_meter} />
       <DailyChart usage={usage} days={days} setDays={setDays} colorOf={colorMap(usage)} />
-    </section>
+    </>
   );
 }
 

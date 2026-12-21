@@ -4,6 +4,25 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-21
+
+### Added
+- **Network usage tracking** (Internet page, new tabs Overview / Usage history / Devices / Data plans / Diagnostics). RVCC now imports the existing **rvcc-archive** collector's SQLite read-only every 30 seconds into PostgreSQL. It never runs SSH, never holds the router key and never writes to the archive. See docs/NETWORK-USAGE.md.
+  - **WAN usage** per connection (Starlink eth0, Cellular rmnet_mhi0) from cumulative counters: baseline first sample, reboots (boot id), counter resets, duplicates, out-of-order samples, glitches and 32-bit rollover handled without negative usage or spikes. LAN, guest and Tailscale are shown for information only and never counted.
+  - **Usage history** for today, yesterday, 7 / 30 days, this and last month, billing cycle or a custom range: download, upload and total per connection, stacked daily chart (with a table view), throughput charts, provider comparison, CSV export.
+  - **Devices**: per-device download/upload from BandwidthD interval totals (summed, never differenced, each interval stored once), identified by MAC with IP history so a reused IP never inherits old traffic. Sortable, searchable table, top consumers, detail view with daily history, IP history, rename, icon, category, owner, group, hide, merge and separate. Device numbers are labelled as estimates and never added to WAN totals.
+  - **Data plans** for Starlink and Cellular: allowance or unlimited, cycle reset day, thresholds, cost and overage. Shows used, remaining, days left, daily average, projection and recommended daily use.
+  - **Stays**: internet used per stay (Starlink, Cellular, combined, daily average, top devices) on past and current stays.
+  - **Health**: six indicators (WAN collection, device collection, archive database, PostgreSQL sync, last import, latest traffic interval). If the archive is unreadable the history stays visible and is marked stale.
+  - **Alerts**: plan thresholds (once per threshold per cycle), daily caps, unusual device use, collector offline, data stale, import failing. The existing failover alert can now be switched off.
+  - **Retention** for RVCC's own copy: raw WAN samples 7 days, device intervals 30 days, hourly 12 months, daily forever.
+
+### Upgrade notes
+- Migration 0023 adds the usage tables.
+- The stack now mounts `/opt/rvcc-archive/data` read-only into the API container at `/archive`. On SELinux hosts (AlmaLinux, Enforcing) set `RVCC_ARCHIVE_MOUNT_OPTS=ro,z`, and give uid 10001 read access to the directory (docs/NETWORK-USAGE.md, steps 2 and 3). Without the archive, everything else works and the Internet page says the archive is unavailable.
+- The first import catches up on everything in the archive (about 5 minutes for 30 days).
+- Tested with a generated 30-day archive and the real 10.100.0.137 sample (download 207,291,192 / upload 4,590,904 bytes), not yet against the live archive on Osiris.
+
 ## [0.28.0] - 2026-12-20
 
 ### Added

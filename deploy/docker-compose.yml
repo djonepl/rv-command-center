@@ -35,6 +35,14 @@ services:
       RVCC_DEMO_MODE: ${RVCC_DEMO_MODE:-false}
       RVCC_LOG_LEVEL: ${RVCC_LOG_LEVEL:-INFO}
       TZ: ${TZ:-UTC}
+      # Network usage: the existing rvcc-archive collector's SQLite, read-only (docs/NETWORK-USAGE.md).
+      RVCC_NETWORK_ARCHIVE_PATH: ${RVCC_NETWORK_ARCHIVE_PATH:-/archive/traffic.sqlite}
+      RVCC_NETWORK_ROUTER_ID: ${RVCC_NETWORK_ROUTER_ID:-main}
+    volumes:
+      # Only the archive's data directory, read-only. Never the collector's credentials or SSH key.
+      # On SELinux hosts (AlmaLinux) set RVCC_ARCHIVE_MOUNT_OPTS=ro,z. If the directory doesn't exist,
+      # Docker creates an empty one and the Internet page shows "Archive unavailable"; nothing else breaks.
+      - ${RVCC_ARCHIVE_DIR:-/opt/rvcc-archive/data}:/archive:${RVCC_ARCHIVE_MOUNT_OPTS:-ro}
 
   web:
     build: ../apps/web

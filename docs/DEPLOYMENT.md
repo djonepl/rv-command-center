@@ -24,6 +24,8 @@ Nothing is exposed to the internet. Use a VPN for remote access.
 | `RVCC_COOKIE_SECURE` | `auto` | `auto` marks sign-in cookies Secure whenever the browser used HTTPS. Leave it on `auto`. |
 | `RVCC_DEMO_MODE` | `false` | `true` runs the simulators (fake readings, a **Demo** badge) and allows demo data and demo users. Keep it `false` with real equipment: modules without a real provider then show "Not set up" instead of fake values. |
 | `TZ` | `UTC` | Server time zone, used for logs. |
+| `RVCC_ARCHIVE_DIR` | `/opt/rvcc-archive/data` | Host folder of the rvcc-archive collector's `traffic.sqlite`, mounted read-only for network usage. See [NETWORK-USAGE.md](NETWORK-USAGE.md). |
+| `RVCC_ARCHIVE_MOUNT_OPTS` | `ro` | Use `ro,z` on SELinux Enforcing hosts (AlmaLinux). |
 
 ## Option A: Portainer stack (recommended with Portainer)
 
