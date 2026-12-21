@@ -724,7 +724,7 @@ async def test_archive_error_kinds_and_alert_clears(tmp_path, archive, fixed_now
     async with db.session() as ses:
         conds = await alerts.conditions(ses, s, datetime.now(UTC))
         h = report.health(await report.collector_status(ses), datetime.now(UTC), s)
-    assert any(c.key == "network:archive" for c in conds) and h["archive"]["reason"] == "sqlite"
+    assert any(c.key == "network:archive" for c in conds) and h["archive"]["reason"] == out["kind"]  # the last failure
     archive.wan(T0, eth0=(0, 0))
     await archive.sync()  # a successful import clears it
     async with db.session() as ses:
