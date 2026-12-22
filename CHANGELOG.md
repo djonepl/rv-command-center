@@ -4,6 +4,11 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.31.1] - 2026-12-22
+
+### Changed
+- **TV floorplan fills the screen**: 94% of the width instead of 59%, and a little taller. The picture is stretched to fit; markers keep their size, shape and place on it. An alert banner doesn't cover it. Only TV mode changes.
+
 ## [0.31.0] - 2026-12-22
 
 ### Added

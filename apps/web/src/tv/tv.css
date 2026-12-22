@@ -290,7 +290,9 @@
 .tv .tv-slider:focus > .tv-small { opacity: 1; color: var(--glow); }
 
 /* ---- floorplan ---- */
-.tv-plan { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: calc(12 * var(--u)); }
+/* Right under the header; an alert banner is a little taller than the header, so then it starts lower. */
+.tv-plan { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: calc(11 * var(--u)); margin-top: calc(-15 * var(--u)); }
+.tv.alarmed .tv-plan { margin-top: 0; }
 .tv-plan-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; font-size: calc(10 * var(--u)); }
 .tv-plan-box { position: relative; flex: none; }
 .tv-plan-box > img { width: 100%; height: 100%; display: block; border-radius: calc(14 * var(--u)); }

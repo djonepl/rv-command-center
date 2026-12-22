@@ -11,7 +11,7 @@ import { hasMedia, isPlaying, stateText, useSonos } from "../../modules/sonos/da
 import { useAct, useOn, useTv } from "../context";
 import { Bottles, Bulb, Camera, Door, Drop, Outlet, Small, Speaker, Thermometer } from "../icons";
 import { bottles, lightText, pct, tankList, type Tone } from "../model";
-import { separate } from "../spread";
+import { fillPlan, separate } from "../spread";
 import { Empty, Heading, PagedGrid, Press, Tile } from "../ui";
 import { useOutletPress } from "./Details";
 import { useLightPress } from "./Lights";
@@ -125,6 +125,10 @@ function MarkerList({ markers, plan }: { markers: Marker[]; plan: boolean }) {
   );
 }
 
+/** Share of the page's width the picture takes: 94% of the screen. */
+const PLAN_WIDTH = 0.96;
+
+/** The picture may be stretched to fill the screen; markers are drawn over it at the same percentages, so they stay in place and round. */
 function Plan({ plan, markers }: { plan: { width: number; height: number; version: number }; markers: Marker[] }) {
   const { open } = useTv();
   const stage = useRef<HTMLDivElement>(null);
@@ -134,9 +138,8 @@ function Plan({ plan, markers }: { plan: { width: number; height: number; versio
   useLayoutEffect(() => {
     const el = stage.current!;
     const measure = () => {
-      const w = el.clientWidth, h = el.clientHeight, ratio = plan.width / plan.height;
       const unit = parseFloat(getComputedStyle(el).fontSize) || 1; // the stage's font size is one design unit × 10
-      const fit = w / h > ratio ? { w: h * ratio, h } : { w, h: w / ratio };
+      const fit = fillPlan(plan.width / plan.height, el.clientWidth * PLAN_WIDTH, el.clientHeight);
       setSize((s) => (s.w === fit.w && s.h === fit.h && s.unit === unit / 10 ? s : { ...fit, unit: unit / 10 }));
     };
     measure();
