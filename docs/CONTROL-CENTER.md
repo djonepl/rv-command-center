@@ -195,6 +195,8 @@ Weather alerts are supplemental. Never rely on them as your only severe weather 
 
 The board is a grid of equal columns: up to four on a big screen or the tablet in landscape, two in portrait, one on a phone. Cards are packed in your order, each into the lowest free spot, and stretch down to meet the card below or the end of their row, so neighbouring cards always line up without ragged gaps. A full-width card starts a new row; a row with fewer cards than columns spreads them across the whole width (two cards on a four-column board become two halves). Cards with nothing to show (an equipment card with no equipment) take no space.
 
+Televisions have their own interface at `/tv`, see [TV-MODE.md](TV-MODE.md).
+
 ## Wall tablet (kiosk)
 
 `/kiosk` is the wall display: full screen, always dark, a large clock, and the dashboard cards in big type. It:

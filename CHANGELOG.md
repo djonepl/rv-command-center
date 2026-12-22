@@ -4,6 +4,19 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-22
+
+### Added
+- **TV mode** at `/tv`, with `/tv/living-room`, `/tv/bedroom` and `/tv/bunkroom` for each TV: Home with nine live tiles, Lights with rooms and scenes, an interactive floorplan, Climate, Utilities, Media, alerts, and detail pages for weather, power, tanks, propane, protection and internet. Everything works with a remote's arrows, OK and Back. See [docs/TV-MODE.md](docs/TV-MODE.md).
+- **Ambient screen** after a time you choose per TV, with the clock, place, weather and main readings. Critical alerts appear on top of it. An optional folder of pictures on your own web server can change it by state and time of day (**Modules > Control Center > TV ambient pictures**).
+- **Settings for each TV**: start screen, ambient delay, page rotation, room, edge margin, text size, light buttons and view only.
+
+### Changed
+- A screen that wakes from sleep reconnects at once when its live connection has died, instead of waiting for the next retry. This applies to the dashboard and the wall tablet too.
+
+### Upgrade notes
+- No migration and no new container or environment variable.
+
 ## [0.30.0] - 2026-12-21
 
 ### Added

@@ -38,6 +38,7 @@ Open `http://<server-ip>:8088`. The first visit asks you to create the admin acc
 
 - [docs/CHECKLIST.md](docs/CHECKLIST.md): how the Checklist works (for the family)
 - [docs/CONTROL-CENTER.md](docs/CONTROL-CENTER.md): setting up equipment, stays, alerts and the wall tablet
+- [docs/TV-MODE.md](docs/TV-MODE.md): RVCC on a television with only the remote: setup on each TV, ambient pictures, settings
 - [docs/MAINTENANCE.md](docs/MAINTENANCE.md): vehicles, scheduled maintenance, the service log and reminders
 - [docs/HOME-ASSISTANT.md](docs/HOME-ASSISTANT.md): connecting Home Assistant (Argus) and the propane module
 - [docs/TBB-POWER.md](docs/TBB-POWER.md): the TBB solar charger and inverter through Home Assistant

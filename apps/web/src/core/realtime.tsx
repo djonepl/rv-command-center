@@ -24,6 +24,9 @@ const RealtimeContext = createContext<RealtimeValue>({
   subscribe: () => () => {},
 });
 
+/** The server pings every 30 s. A connection silent for longer than this is dead, even if the browser still calls it open. */
+const DEAD_AFTER_MS = 65_000;
+
 /** Keeps one WebSocket open to the RV server and refreshes cached data when events arrive. */
 export function RealtimeProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
@@ -36,18 +39,21 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     let retry = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let closed = false;
+    let heard = 0;
 
     const connect = () => {
       const proto = location.protocol === "https:" ? "wss" : "ws";
       ws = new WebSocket(`${proto}://${location.host}/api/ws`);
       ws.onopen = () => {
         retry = 0;
+        heard = Date.now();
         setConnection("online");
         setLastContact(new Date());
         // Anything may have changed while we were away.
         queryClient.invalidateQueries();
       };
       ws.onmessage = (msg) => {
+        heard = Date.now();
         setLastContact(new Date());
         const data = JSON.parse(msg.data);
         if (data.kind === "ping") ws?.send("pong");
@@ -69,8 +75,21 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       };
     };
     connect();
+    // A TV or tablet that slept comes back with a dead connection or a long retry wait: reconnect right away.
+    const onVisible = () => {
+      if (document.visibilityState !== "visible" || ws?.readyState === WebSocket.CONNECTING) return;
+      if (ws?.readyState === WebSocket.OPEN && Date.now() - heard < DEAD_AFTER_MS) return;
+      if (ws) ws.onopen = ws.onmessage = ws.onclose = null;
+      ws?.close();
+      clearTimeout(timer);
+      retry = 0;
+      setConnection("connecting");
+      connect();
+    };
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       closed = true;
+      document.removeEventListener("visibilitychange", onVisible);
       clearTimeout(timer);
       ws?.close();
     };

@@ -235,3 +235,19 @@ async def test_layout_half_width_cards(admin):
     assert r.status_code == 200 and r.json()["half"] == ["b", "c"]  # full width wins
     got = (await admin.get("/api/control-center/layout")).json()
     assert got["wide"] == ["a"] and got["half"] == ["b", "c"]
+
+
+async def test_tv_backgrounds_address(admin, make_client):
+    url = "/api/modules/control_center/settings"
+
+    async def put(value: str):
+        return await admin.put(url, json={"tv_backgrounds_url": value})
+
+    assert (await admin.get("/api/control-center/settings")).json()["tv_backgrounds_url"] == ""
+    for good, stored in [("http://apps.home/backgrounds", "http://apps.home/backgrounds/"), (" /backgrounds/ ", "/backgrounds/"), ("", "")]:
+        assert (await put(good)).status_code == 200
+        assert (await admin.get("/api/control-center/settings")).json()["tv_backgrounds_url"] == stored
+    # Every signed-in screen can read it, so nothing secret or unusable gets in.
+    for bad in ["http://me:secret@apps.home/", "http://apps.home/?key=1", "ftp://apps.home/", "//apps.home/", "javascript:alert(1)", "apps.home"]:
+        assert (await put(bad)).status_code == 422, bad
+    assert (await admin.get("/api/control-center/settings")).json()["tv_backgrounds_url"] == ""

@@ -46,6 +46,8 @@ export interface CCSettings {
   night_dim_start: number;
   night_dim_end: number;
   kiosk_return_seconds: number;
+  /** Optional folder of ambient pictures for the TVs ("" = the built-in one). */
+  tv_backgrounds_url?: string;
 }
 
 interface Envelope {
