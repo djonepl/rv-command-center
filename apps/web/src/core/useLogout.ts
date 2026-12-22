@@ -2,8 +2,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { post } from "./api";
 
-/** Signs out and returns to the sign-in screen. */
-export function useLogout() {
+/** Signs out and returns to the sign-in screen (at `to`, so a TV stays on /tv). */
+export function useLogout(to = "/") {
   const qc = useQueryClient();
   const navigate = useNavigate();
   return async () => {
@@ -12,6 +12,6 @@ export function useLogout() {
     // cache alone left the old user on screen, because nothing asked for "me" again.)
     qc.setQueryData(["me"], null);
     qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "me" });
-    navigate("/", { replace: true });
+    navigate(to, { replace: true });
   };
 }
