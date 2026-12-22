@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installRemote, keyOf, move, type RemoteOptions } from "./remote";
 import { pickFree, pickGrid, type Box } from "./spatial";
-import { separate } from "./spread";
+import { fillPlan, separate } from "./spread";
 
 const at = (x: number, y: number, w = 100, h = 100): Box => ({ left: x, top: y, right: x + w, bottom: y + h });
 
@@ -41,6 +41,15 @@ describe("arrow geometry", () => {
     }
     expect(separate(items, 200, 100)).toEqual(out);
     expect(separate([{ x: 50, y: 50, w: 20, h: 20 }], 200, 100)).toEqual([{ x: 50, y: 50 }]); // alone: exactly where it was placed
+  });
+});
+
+describe("floorplan size", () => {
+  it("fills the width, and stretches a picture only so far", () => {
+    expect(fillPlan(1.78, 1800, 650)).toEqual({ w: 1800, h: 650 }); // the uploaded plan: 1.56 times wider
+    expect(fillPlan(2.96, 1800, 650)).toEqual({ w: 1800, h: 650 }); // a wide one hardly changes
+    expect(fillPlan(1, 1800, 650)).toEqual({ w: 1105, h: 650 });
+    expect(fillPlan(8, 1600, 650)).toEqual({ w: 1600, h: 340 });
   });
 });
 

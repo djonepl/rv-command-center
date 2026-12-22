@@ -118,7 +118,7 @@ export function TvApp({ user, stale }: { user: User; stale: boolean }) {
   const style = { "--m": prefs.safeMargin, "--ts": prefs.textScale } as CSSProperties;
   return (
     <TvContext.Provider value={value}>
-      <div ref={root} className={`tv ${ambient ? "sleeping" : ""}`} style={style}>
+      <div ref={root} className={`tv ${ambient ? "sleeping" : ""} ${critical.length > 0 ? "alarmed" : ""}`} style={style}>
         <IconDefs />
         <div className="tv-screen" aria-hidden={ambient || undefined}>
           <Header link={link} waiting={waiting} />

@@ -1,3 +1,11 @@
+/** How far the floorplan picture may be stretched in one direction to fill the screen. */
+export const MAX_STRETCH = 1.7;
+
+/** The floorplan picture's size: it fills the space, stretched if needed, but never beyond recognition. */
+export function fillPlan(ratio: number, w: number, h: number): { w: number; h: number } {
+  return { w: Math.min(w, h * ratio * MAX_STRETCH), h: Math.min(h, (w / ratio) * MAX_STRETCH) };
+}
+
 export interface Spot { x: number; y: number; w: number; h: number }
 
 /**

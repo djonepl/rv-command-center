@@ -42,7 +42,7 @@ Set the app's address on each TCL to the one for its room. The app is a WebView 
 - **Down** from the last row reaches the bar with Home, Floorplan, Lights, Climate, Utilities, Media and Settings. **Up** returns to where you were.
 - **Right** at the edge of a page of tiles turns to the next page (dots show how many there are).
 - **Lights:** OK switches the whole room. Right moves to the small arrow, and OK there opens the lights one by one. Lights that dim or have colors open a panel; Left and Right change a slider, and the value is sent once, a moment after the last press.
-- **Floorplan:** arrows go to the nearest marker in that direction; the bar below says what it is and what OK does. **List** shows the same devices as tiles. It uses the picture and the positions set in RVCC under Compass (Place icons).
+- **Floorplan:** arrows go to the nearest marker in that direction; the bar below says what it is and what OK does. **List** shows the same devices as tiles. It uses the picture and the positions set in RVCC under Compass (Place icons). The picture is stretched to fill the screen (by 1.7 times at most), including any names drawn in it. A picture about 2.8 times as wide as it is high fits without stretching.
 - **Ambient:** appears after the time set for that TV. The first press only wakes the screen and never switches anything. Holding OK sends one command.
 - **Alerts:** a critical alert appears on top of everything, the ambient screen included. *Acknowledge* takes the focus, and OK is ignored for the first 1.2 seconds so that a press meant for something else can't dismiss it.
 
