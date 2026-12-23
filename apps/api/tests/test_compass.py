@@ -727,6 +727,71 @@ async def test_tank_and_gateway_alerts(admin, app, argus):
     assert conds["compass:gateway"].severity == "warning"
 
 
+def test_when_a_raised_tank_alert_may_end():
+    from rvcc.modules.compass import tank_alerts as ta
+    now = ha_cache.now()
+
+    def ago(**k):
+        return now - timedelta(**k)
+
+    def full_enough(v):
+        return v >= 66
+
+    # Flipping: counted from the last time it came down; a gap changes nothing.
+    pts = [[ago(hours=30), 66], [ago(hours=20), 33], [ago(hours=5), 66], [ago(hours=4), 33], [ago(hours=3), None], [ago(hours=2), 33]]
+    assert ta.good_since(pts, full_enough, now) == ago(hours=4)
+    assert ta.good_since([[ago(hours=1), 66]], full_enough, now) == now
+    # One step down is not enough until it lasts; empty is after ten minutes; a recorded dump at once.
+    assert not ta.may_clear("black", 33, 66, ago(hours=11), now, False)
+    assert ta.may_clear("black", 33, 66, ago(hours=12), now, False)
+    assert not ta.may_clear("black", 0, 66, ago(minutes=9), now, False)
+    assert ta.may_clear("black", 0, 66, ago(minutes=10), now, False)
+    assert ta.may_clear("black", 33, 66, now, now, True)
+    assert not ta.may_clear("fresh", 66, 33, ago(hours=2), now, False)
+    assert ta.may_clear("fresh", 100, 33, ago(minutes=10), now, False)
+
+
+async def test_tank_at_a_step_edge_raises_one_alert(admin, app, argus):
+    from rvcc.modules.compass.models import CompassSample
+    from rvcc.modules.control_center.models import Alert
+    tank = f"sensor.{GD}_black_tank_1_level"
+    set_entity(argus, tank, 66)
+    await setup(admin, app)
+
+    async def check(level):
+        set_entity(argus, tank, level)
+        await poll(app)
+        assert (await admin.post("/api/alerts/evaluate")).status_code == 204
+        async with db.session() as s:
+            return list((await s.execute(select(Alert).where(Alert.key == "compass:tank:black_1")
+                                         .order_by(Alert.raised_at))).scalars())
+
+    for level in (66, 33, 66, 33, "unavailable", 33, 66, 33):
+        rows = await check(level)
+        assert len(rows) == 1 and rows[0].cleared_at is None and rows[0].severity == "warning", level
+    assert "right now" in rows[0].detail
+    # Getting worse still escalates, and flipping at the full edge keeps it critical.
+    for level in (100, 66, 100, 66):
+        rows = await check(level)
+        assert len(rows) == 1 and rows[0].cleared_at is None and rows[0].severity == "critical", level
+    # Empty for a moment keeps it; empty for ten minutes ends it.
+    rows = await check(0)
+    assert rows[0].cleared_at is None
+    async with db.session() as s:
+        await s.execute(text("UPDATE compass_samples SET at = at - interval '11 minutes' WHERE device_key = 'black_1'"))
+        await s.execute(text("UPDATE cc_alerts SET raised_at = raised_at - interval '11 minutes'"))
+        await s.commit()
+    rows = await check(0)
+    assert len(rows) == 1 and rows[0].cleared_at is not None
+    # Filling up again after that is a new alert, and a dump logged by hand ends it at the next lower reading.
+    rows = await check(66)
+    assert len(rows) == 2 and rows[1].cleared_at is None
+    r = await admin.post("/api/compass/events", json={"device": "black_1", "kind": "dump"})
+    assert r.status_code == 201, r.text
+    rows = await check(33)
+    assert len(rows) == 2 and rows[1].cleared_at is not None
+
+
 # ---- Phase 2: floorplan ------------------------------------------------------------------------
 def png(w, h):
     import struct

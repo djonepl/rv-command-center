@@ -83,6 +83,11 @@ from Home Assistant's recorder for the last 10 days on first start, and kept for
 approaching full (warning) and full (critical), per tank thresholds, switchable per tank; and a
 warning while the gateway is disconnected or not authenticated.
 
+A tank at the edge of a step can flip between two readings for hours. A raised tank alert therefore
+stays one alert, and is announced once, until a dump or refill is recorded (by hand or detected), the
+tank has read two steps better for 10 minutes, or the better reading has lasted 12 hours (3 hours for
+fresh water). An unavailable sensor doesn't end it. Getting worse is still announced (0.31.3).
+
 ## Equipment and settings
 
 Every device is a kind plus one Home Assistant entity. The settings start with everything found
