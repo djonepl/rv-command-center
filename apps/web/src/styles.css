@@ -289,7 +289,7 @@ button.link { background: none; border: 0; color: var(--accent-2); text-align: l
 @media (max-width: 760px) { .pt-top { grid-template-columns: 1fr; } }
 .pt-filters { margin: 16px 0 12px; }
 .seg { display: inline-flex; gap: 0; } .seg button { border-radius: 0; margin-left: -1px; } .seg button:first-child { border-radius: 8px 0 0 8px; } .seg button:last-child { border-radius: 0 8px 8px 0; }
-.pt-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 14px; }
+.pt-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 14px; }
 .pt-charts .tile { margin: 0; }
 .pt-chart { margin: 0; }
 .pt-chart figcaption { margin-bottom: 6px; }
@@ -499,6 +499,34 @@ a.tk-col:hover { background: var(--panel-2); }
 .cp-event-form .field { margin: 0; min-width: 160px; }
 .cp-ev-btn { margin-right: 12px; }
 .cp-events tr.muted td { opacity: 0.55; }
+.cp-chart-head { margin-bottom: 8px; }
+.cp-pending { color: var(--warn); margin: 8px 0 0; }
+.cp-confirming { color: var(--warn); border-color: var(--warn); }
+/* Tanks page on phones: three gauges per row with the rest centred, and each table row as a small stacked card. */
+@media (max-width: 640px) {
+  .cp-page .tile { padding: 14px; }
+  .cp-page .tk-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px 8px; }
+  .cp-page .tk-col { flex: 0 0 calc((100% - 16px) / 3); min-width: 0; }
+  .cp-page .tk-col svg { max-width: 84px; }
+  .cp-tank-table, .cp-tank-table tbody, .cp-event-table, .cp-event-table tbody { display: block; margin-top: 0; }
+  .cp-tank-table thead, .cp-event-table thead { display: none; }
+  .cp-tank-table tr, .cp-event-table tr { display: grid; gap: 4px 12px; padding: 12px 0; border-bottom: 1px solid var(--border); align-items: center; }
+  .cp-tank-table tr:last-child, .cp-event-table tr:last-child { border-bottom: 0; }
+  .cp-tank-table td, .cp-event-table td { border: 0; padding: 0; overflow-wrap: break-word; }
+  .cp-tank-table tr { grid-template: "name status" auto "level changed" auto / 1fr auto; }
+  .cp-t-name { grid-area: name; font-weight: 600; } .cp-t-status { grid-area: status; text-align: right; }
+  .cp-t-level { grid-area: level; } .cp-t-changed { grid-area: changed; color: var(--muted); text-align: right; } .cp-t-type { display: none; }
+  .cp-event-table tr { grid-template: "tank tank source" auto "kind level act" auto "when when act" auto "note note note" auto / auto 1fr auto; }
+  .cp-ev-tank { grid-area: tank; font-weight: 600; } .cp-ev-source { grid-area: source; text-align: right; }
+  .cp-ev-kind { grid-area: kind; } .cp-ev-level { grid-area: level; } .cp-ev-when { grid-area: when; color: var(--muted); }
+  .cp-ev-note { grid-area: note; } .cp-ev-note:empty { display: none; }
+  .cp-ev-act { grid-area: act; text-align: right; } .cp-ev-act .cp-ev-btn { margin: 0; min-height: 44px; padding-left: 12px; }
+  .cp-event-form { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .cp-event-form .field { min-width: 0; }
+  .cp-event-form input, .cp-event-form select { width: 100%; min-width: 0; }
+  /* iOS sizes date inputs by their content and lets them spill out of the card. */
+  .cp-event-form input[type="datetime-local"] { -webkit-appearance: none; appearance: none; }
+}
 .cp-motion { list-style: none; margin: 4px 0 8px; padding: 0; }
 .cp-motion li { display: flex; gap: 10px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--border); }
 .cp-motion li:last-child { border-bottom: 0; }

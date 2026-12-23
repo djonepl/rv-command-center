@@ -217,6 +217,8 @@ export interface TankUsage {
   average_days_between: number | null;
   events_counted: number;
   steps_since_event: { level: number; at: string; days_after: number }[];
+  /** Seen on the sensor, but not held long enough to be recorded yet. */
+  pending: { kind: "dump" | "refill"; at: string; from_pct: number; to_pct: number; confirm_at: string } | null;
 }
 export interface UsageInfo { at: string; detect_events: boolean; settle_minutes: number; tanks: Record<string, TankUsage> }
 

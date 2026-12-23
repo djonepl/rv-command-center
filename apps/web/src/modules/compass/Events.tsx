@@ -31,6 +31,9 @@ export function TankUsage({ tanks, now }: { tanks: DeviceNow[]; now: number }) {
               </div>
               <div><span className="muted small">Usually every</span><strong>{days(x.average_days_between)}</strong></div>
             </div>
+            {x.pending && (
+              <p className="small cp-pending">{KIND_LABEL[x.pending.kind]} seen {since(x.pending.at, now)}, confirming.</p>
+            )}
             {x.steps_since_event.length > 0 && (
               <p className="small muted">
                 Since then: {x.steps_since_event.map((s) => `${stepName(s.level)} after ${days(s.days_after)}`).join(", ")}.
@@ -41,7 +44,7 @@ export function TankUsage({ tanks, now }: { tanks: DeviceNow[]; now: number }) {
       })}
       <p className="muted small cp-usage-note">
         {u.detect_events
-          ? `Dumps and refills are inferred when a level change holds for ${u.settle_minutes} minutes (grey/black dropping to empty, fresh rising to 2/3 or full). The sensors report in steps, so every figure is approximate. Dismiss a wrong guess, or log one by hand.`
+          ? `Dumps and refills are inferred when a level change holds for ${u.settle_minutes} minutes (grey/black dropping to empty, fresh rising to 2/3 or full). A grey or black tank going from 2/3 or full straight to empty only needs 10 minutes. The sensors report in steps, so every figure is approximate. Dismiss a wrong guess, or log one by hand.`
           : "Detection is off in the Compass settings; only logged dumps and refills count."}
       </p>
     </div>
@@ -54,6 +57,11 @@ export function TankEvents({ tanks }: { tanks: DeviceNow[] }) {
   const [showDismissed, setShowDismissed] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const events = useTankEvents(showDismissed).data?.events;
+  const usage = useTankUsage().data;
+  const waiting = tanks.flatMap((t) => {
+    const p = usage?.tanks[t.key]?.pending;
+    return p ? [{ ...p, key: t.key, name: t.name }] : [];
+  });
   const act = useEventActions(setMsg);
   const loggable = tanks.filter((t) => t.tank_type);
   const [device, setDevice] = useState("");
@@ -91,19 +99,30 @@ export function TankEvents({ tanks }: { tanks: DeviceNow[] }) {
         </form>
       )}
       {msg && <p className="small notice">{msg}</p>}
-      {!events ? <p className="muted">Loading…</p> : events.length === 0 ? <p className="muted small">No dumps or refills recorded yet.</p> : (
-        <table className="pt-table small">
+      {!events ? <p className="muted">Loading…</p> : events.length + waiting.length === 0 ? <p className="muted small">No dumps or refills recorded yet.</p> : (
+        <table className="pt-table small cp-event-table">
           <thead><tr><th>When</th><th>Tank</th><th>Event</th><th>Level</th><th>Source</th><th>Note</th><th /></tr></thead>
           <tbody>
+            {waiting.map((p) => (
+              <tr key={`waiting-${p.key}`}>
+                <td className="nowrap cp-ev-when">{when(p.at)}</td>
+                <td className="cp-ev-tank">{p.name}</td>
+                <td className="cp-ev-kind">{KIND_LABEL[p.kind]}</td>
+                <td className="nowrap cp-ev-level">{pctText(p.from_pct)} → {pctText(p.to_pct)}</td>
+                <td className="cp-ev-source"><span className="badge cp-confirming">Confirming</span></td>
+                <td className="cp-ev-note muted">Added after {new Date(p.confirm_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} if the level holds</td>
+                <td className="cp-ev-act" />
+              </tr>
+            ))}
             {events.map((e) => (
               <tr key={e.id} className={e.dismissed ? "muted" : ""}>
-                <td className="nowrap">{when(e.at)}</td>
-                <td>{e.device_name ?? e.device_key}</td>
-                <td>{KIND_LABEL[e.kind]}</td>
-                <td className="nowrap">{e.from_pct !== null && e.to_pct !== null ? `${pctText(e.from_pct)} → ${pctText(e.to_pct)}` : "—"}</td>
-                <td>{e.inferred ? <span className="badge" title="A best guess from the stepped level history">Inferred</span> : "Logged"}</td>
-                <td>{e.note}</td>
-                <td className="nowrap">
+                <td className="nowrap cp-ev-when">{when(e.at)}</td>
+                <td className="cp-ev-tank">{e.device_name ?? e.device_key}</td>
+                <td className="cp-ev-kind">{KIND_LABEL[e.kind]}</td>
+                <td className="nowrap cp-ev-level">{e.from_pct !== null && e.to_pct !== null ? `${pctText(e.from_pct)} → ${pctText(e.to_pct)}` : "—"}</td>
+                <td className="cp-ev-source">{e.inferred ? <span className="badge" title="A best guess from the stepped level history">Inferred</span> : "Logged"}</td>
+                <td className="cp-ev-note">{e.note}</td>
+                <td className="nowrap cp-ev-act">
                   {canLog && e.inferred && (
                     <button type="button" className="linkish cp-ev-btn" onClick={() => act.dismiss.mutate({ id: e.id, dismissed: !e.dismissed })}>
                       {e.dismissed ? "Restore" : "Not a " + e.kind}

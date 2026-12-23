@@ -171,7 +171,11 @@ The tank sensors report in steps, so dumps and refills are inferred cautiously a
 
 - A level only counts once it has held for *settle minutes* (20 by default). A short bounce such as
   2/3 to empty and straight back is ignored, and an unavailable gap is never read as empty.
-- Grey or black: a settled drop from at least 1/3 to empty is a dump.
+- Grey or black: a settled drop from at least 1/3 to empty is a dump. From 2/3 or full straight to
+  empty, 10 minutes of empty is enough, unless the level jumps straight back (0.31.2).
+- Until then the change is listed as **Confirming**, with the time it will be recorded (0.31.2).
+- One event within an hour of another for the same tank is the same event, so a dump you logged by
+  hand is not added again (0.31.2).
 - Fresh: a settled rise of at least one step that ends at 2/3 or full is a refill.
 
 Detection runs with the 5-minute history job over the last 45 days. A wrong guess can be marked
