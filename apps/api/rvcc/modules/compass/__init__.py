@@ -36,6 +36,7 @@ from rvcc.core.realtime import hub
 from rvcc.db import db as database
 from rvcc.db import get_db
 from rvcc.modules import homeassistant as ha
+from rvcc.modules.control_center.models import Alert
 from rvcc.modules.homeassistant import MODULE as HA, connection_info
 from rvcc.modules.homeassistant import cache as ha_cache
 from rvcc.modules.homeassistant.models import HAEntity
@@ -44,6 +45,7 @@ from . import floorplan as fp
 from . import history as hist
 from . import state as st
 from . import events as ev
+from . import tank_alerts
 from .models import CompassEvent, CompassFloorplan
 from .kinds import (DEFAULT_GATEWAY, DEFAULT_LIGHT_PRESETS, GATEWAY, KINDS, LIGHT_SOURCES, ROLES, SUBMODULES,
                     SUBMODULES_OFF_BY_DEFAULT, TANK_TYPES, default_devices, entity_domain)
@@ -53,6 +55,9 @@ log = logging.getLogger("rvcc.compass")
 MODULE = "compass"
 
 RoleName = Literal["viewer", "member", "adult", "admin"]
+
+
+SEVERITY_RANK = {"info": 0, "warning": 1, "critical": 2}
 
 
 class FloorplanPosition(BaseModel):
@@ -864,17 +869,51 @@ async def import_history(session: AsyncSession, reg, s: CompassSettings, days: i
     return await hist.import_history(session, s, series)
 
 
+async def _hold_tank_alert(session: AsyncSession, d: DeviceConfig, active: Alert, pct: float | None, now: datetime) -> bool:
+    """Whether a raised tank alert stays although the level reads better now (see tank_alerts.py)."""
+    if pct is None:
+        return True  # unavailable says nothing about the tank
+    rank = SEVERITY_RANK.get(active.severity, 0)
+
+    def at_level(v: float) -> bool:
+        return SEVERITY_RANK.get(st.tank_alert(d.tank_type, v, d.low_pct, d.approaching_pct, d.full_pct)[1] or "", -1) >= rank
+
+    threshold = d.low_pct if d.tank_type == "fresh" else d.full_pct if active.severity == "critical" else d.approaching_pct
+    if threshold is None:
+        return False
+    points = (await hist.series(session, [d.key], active.raised_at, now))[d.key]
+    emptied = (await session.execute(select(CompassEvent.id).where(
+        CompassEvent.device_key == d.key, CompassEvent.kind == ("refill" if d.tank_type == "fresh" else "dump"),
+        CompassEvent.dismissed.is_(False), CompassEvent.at >= active.raised_at).limit(1))).first() is not None
+    since = tank_alerts.good_since(points, at_level, now)
+    return not tank_alerts.may_clear(d.tank_type, pct, threshold, since, now, emptied)
+
+
 async def alert_conditions(session: AsyncSession, registry) -> list[AlertCondition]:
     """Tank levels past their thresholds, and a lost Compass gateway. Never from the unverified relay codes."""
     s = settings_from(registry)
     snap = await snapshot(session, registry, "admin", s=s)
+    active = {a.key: a for a in (await session.execute(
+        select(Alert).where(Alert.cleared_at.is_(None), Alert.key.like("compass:tank:%")))).scalars()}
     out = []
     for v in snap["devices"]:
         d = s.device(v["key"])
-        if v["kind"] != "holding_tank" or d is None or not d.alerts or not v.get("severity"):
+        if v["kind"] != "holding_tank" or d is None or not d.alerts:
+            continue
+        key = f"compass:tank:{d.key}"
+        a = active.get(key)
+        if (a is not None and SEVERITY_RANK.get(v.get("severity") or "", -1) < SEVERITY_RANK.get(a.severity, 0)
+                and await _hold_tank_alert(session, d, a, v["value"], snap["at"])):
+            # Same alert, not cleared and raised again, so it isn't announced again.
+            detail = a.detail if v["value"] is None else (
+                f"{v['fill_label']} ({round(v['value'])}%) right now. The sensor reports in steps and can jump back and "
+                f"forth, so this stays until a {'refill' if d.tank_type == 'fresh' else 'dump'} or a lasting change.")
+            out.append(AlertCondition(key, a.severity, a.title, detail, MODULE, None))
+            continue
+        if not v.get("severity"):
             continue
         words = {"low": "low" if v["value"] else "empty", "approaching": "approaching full", "full": "full"}[v["level"]]
-        out.append(AlertCondition(f"compass:tank:{d.key}", v["severity"], f"{d.name} {words}",
+        out.append(AlertCondition(key, v["severity"], f"{d.name} {words}",
                                   f"{v['fill_label']} ({round(v['value'])}%). The sensor reports in steps.", MODULE, None))
     h = snap["health"]
     if h["status"] in ("disconnected", "auth_problem") and s.submodule_on("gateway"):

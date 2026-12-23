@@ -4,6 +4,15 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.31.3] - 2026-12-23
+
+### Fixed
+- **Tank alerts no longer repeat when a tank sits between two sensor steps** (a black tank flipping between 1/3 and 2/3 was announced again and again). A raised tank alert now stays one alert until a dump or refill is recorded, the tank has read two steps better (2/3 to empty) for 10 minutes, or the lower reading has lasted 12 hours (3 hours for fresh water). Getting worse, such as 2/3 to full, is still announced.
+- A tank sensor dropping out for a moment doesn't end and repeat its alert either.
+
+### Upgrade notes
+- No migration.
+
 ## [0.31.2] - 2026-12-22
 
 ### Fixed
