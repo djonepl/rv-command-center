@@ -40,17 +40,17 @@ export function TanksPage() {
         when you enter a tank's own capacity, and are estimates.
       </p>
       <div className="tile">
-        <table className="pt-table small">
+        <table className="pt-table small cp-tank-table">
           <thead><tr><th>Tank</th><th>Type</th><th>Level</th><th>Status</th><th className="tbb-entity">Entity</th><th>Last change</th></tr></thead>
           <tbody>
             {tanks.map((t) => (
               <tr key={t.key} id={t.key} className={t.severity ? `lvl-${t.severity}` : ""}>
-                <td>{t.name}</td>
-                <td>{tankTypeLabel(t)}</td>
-                <td>{t.available ? `${pctText(t.value)} · ${t.fill_label}` : t.found ? `Unavailable (${t.state})` : "Not found"}</td>
-                <td>{levelLabel(t) ?? (t.available ? "Normal" : "—")}</td>
+                <td className="cp-t-name">{t.name}</td>
+                <td className="cp-t-type">{tankTypeLabel(t)}</td>
+                <td className="cp-t-level">{t.available ? `${pctText(t.value)} · ${t.fill_label}` : t.found ? `Unavailable (${t.state})` : "Not found"}</td>
+                <td className="cp-t-status">{levelLabel(t) ?? (t.available ? "Normal" : "—")}</td>
                 <td className="tbb-entity"><code>{t.entity_id}</code></td>
-                <td className="nowrap">{t.last_changed ? since(t.last_changed, now) : "—"}</td>
+                <td className="nowrap cp-t-changed">{t.last_changed ? since(t.last_changed, now) : "—"}</td>
               </tr>
             ))}
           </tbody>
@@ -66,7 +66,7 @@ export function TanksPage() {
             const s = h.series[t.key];
             return (
               <div key={t.key} className="tile">
-                <div className="row"><strong className="grow">{t.name}</strong>
+                <div className="row cp-chart-head"><strong className="grow">{t.name}</strong>
                   <span className="small muted">{s.last_change ? `Last change ${since(s.last_change.at, now)}: ${pctText(s.last_change.from)} → ${pctText(s.last_change.to)}` : "No change recorded"}</span></div>
                 <StepChart points={s.points} start={h.start} end={h.end} color={COLORS[t.tank_type ?? "fresh"]} label={`${t.name} level history`}
                   levelNames={["E", "1/3", "2/3", "F"]} />
@@ -77,7 +77,7 @@ export function TanksPage() {
             const s = h.series[d.key];
             return (
               <div key={d.key} className="tile">
-                <div className="row"><strong className="grow">{d.name}</strong><span className="small muted">On {runtime(s.on_seconds)} in this period</span></div>
+                <div className="row cp-chart-head"><strong className="grow">{d.name}</strong><span className="small muted">On {runtime(s.on_seconds)} in this period</span></div>
                 <StepChart points={s.points.map(([t, v]) => [t, v === null ? null : v * 100])} start={h.start} end={h.end} color="var(--accent-2)"
                   label={`${d.name} on/off history`} height={80} levels={[0, 100]} levelNames={["Off", "On"]} />
               </div>

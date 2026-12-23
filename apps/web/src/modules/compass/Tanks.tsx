@@ -13,7 +13,8 @@ export function TankColumn({ d, size = 1, now, to }: { d: DeviceNow; size?: numb
       <TankGauge percent={d.value} type={d.tank_type} severity={d.severity} size={size}
         label={`${d.name}: ${d.available ? d.fill_label ?? pctText(d.value) : "no reading"}`} />
       <strong className="tk-pct">{d.available ? pctText(d.value) : "—"}</strong>
-      <span className="small">{d.available ? d.fill_label : d.found ? "Unavailable" : "Not found"}</span>
+      {/* The badge already says it when both read the same ("Empty"). */}
+      {(!d.available || d.fill_label !== warn) && <span className="small">{d.available ? d.fill_label : d.found ? "Unavailable" : "Not found"}</span>}
       {warn && <span className={`badge tk-warn sev-${d.severity}`}>{d.severity === "critical" ? "⚠ " : ""}{warn}</span>}
       {d.estimated_gal != null && <span className="small muted" title="Estimated from a stepped sensor and the capacity you entered">≈ {d.estimated_gal} of {d.capacity_gal} gal (est.)</span>}
       <span className={`small tk-avail ${d.available ? "good" : "notice"}`} title={d.reported_at ? `Last report ${new Date(d.reported_at).toLocaleString()}` : undefined}>

@@ -4,9 +4,12 @@ The tank sensors report in steps (empty, 1/3, 2/3, full), so detection is delibe
 
 - A level only counts once it has held for `settle_minutes` (a setting, 20 by default). A brief
   bounce such as 66 -> 33 -> 66 is ignored.
-- Grey/black: a settled drop from at least 1/3 to empty is an inferred dump.
+- Grey/black: a settled drop from at least 1/3 to empty is an inferred dump. A drop of two steps or
+  more (2/3 or full to empty) is unlikely to be sensor bounce at a step edge, so empty only has to
+  hold for QUICK_SETTLE, unless the level then jumps straight back. That also catches a tank that starts filling again soon after the dump.
 - Fresh: a settled rise of at least one step that ends at 2/3 or full is an inferred refill.
 - An unavailable gap is skipped, never read as empty.
+- Until a change has held long enough it is `pending`: shown as "confirming", not yet recorded.
 
 Inferred events are always labelled inferred and can be dismissed. They never complete checklist
 tasks or trigger anything; they only fill "last dump" and "last refill" and the usage figures.
@@ -17,6 +20,8 @@ from datetime import datetime, timedelta
 
 EMPTY = 1.0
 STEP = 30.0  # a rise or drop of one sensor step (33 %), with margin
+QUICK_SETTLE = timedelta(minutes=10)
+SAME_EVENT = timedelta(minutes=60)  # two records this close together are the same dump or refill
 
 
 @dataclass(frozen=True)
@@ -27,14 +32,25 @@ class Inferred:
     to_pct: float
 
 
-def settled(points: list[tuple[datetime, float | None]], settle: timedelta, now: datetime) -> list[tuple[datetime, float]]:
-    """Levels that held for at least `settle`, in order, with consecutive repeats merged. Gaps are skipped."""
+def hold_needed(prev: float | None, v: float, tank_type: str | None, settle: timedelta) -> timedelta:
+    """How long level `v` must hold to count, coming from the settled level `prev`."""
+    if tank_type in ("grey", "black") and prev is not None and v <= EMPTY and prev - v >= 2 * STEP:
+        return min(QUICK_SETTLE, settle)
+    return settle
+
+
+def settled(points: list[tuple[datetime, float | None]], tank_type: str | None, settle: timedelta,
+            now: datetime) -> list[tuple[datetime, float]]:
+    """Levels that held long enough, in order, with consecutive repeats merged. Gaps are skipped."""
     out: list[tuple[datetime, float]] = []
     for i, (at, v) in enumerate(points):
         if v is None:
             continue
         until = points[i + 1][0] if i + 1 < len(points) else now
-        if until - at < settle:
+        prev = out[-1][1] if out else None
+        following = next((x for _, x in points[i + 1:] if x is not None), None)
+        jumped_back = prev is not None and following is not None and following >= prev
+        if until - at < (settle if jumped_back else hold_needed(prev, v, tank_type, settle)):
             continue
         if out and out[-1][1] == v:
             continue
@@ -43,7 +59,7 @@ def settled(points: list[tuple[datetime, float | None]], settle: timedelta, now:
 
 
 def infer(points: list[tuple[datetime, float | None]], tank_type: str | None, settle: timedelta, now: datetime) -> list[Inferred]:
-    levels = settled(points, settle, now)
+    levels = settled(points, tank_type, settle, now)
     found: list[Inferred] = []
     for (_, prev), (at, cur) in zip(levels, levels[1:], strict=False):
         if tank_type in ("grey", "black") and prev >= 33 - 2 and cur <= EMPTY:
@@ -51,6 +67,25 @@ def infer(points: list[tuple[datetime, float | None]], tank_type: str | None, se
         elif tank_type == "fresh" and cur - prev >= STEP and cur >= 66 - 2:
             found.append(Inferred("refill", at, prev, cur))
     return found
+
+
+def recorded(kind: str, at: datetime, known: list[tuple[str, datetime]]) -> bool:
+    """Whether this dump or refill is already in the log, inferred, dismissed or logged by hand."""
+    return any(k == kind and abs(at - t) < SAME_EVENT for k, t in known)
+
+
+def pending(points: list[tuple[datetime, float | None]], tank_type: str | None, settle: timedelta,
+            known: list[tuple[str, datetime]]) -> dict | None:
+    """The dump or refill the newest reading will become if it holds, unless it is already recorded."""
+    if not points or points[-1][1] is None:
+        return None
+    at = points[-1][0]
+    found = infer(points, tank_type, settle, at + settle)
+    if not found or found[-1].at != at or recorded(found[-1].kind, at, known):
+        return None
+    f = found[-1]
+    return {"kind": f.kind, "at": at, "from_pct": f.from_pct, "to_pct": f.to_pct,
+            "confirm_at": at + hold_needed(f.from_pct, f.to_pct, tank_type, settle)}
 
 
 def usage(points: list[tuple[datetime, float | None]], events: list[dict], tank_type: str | None, now: datetime) -> dict:

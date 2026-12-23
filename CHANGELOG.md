@@ -4,6 +4,17 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.31.2] - 2026-12-22
+
+### Fixed
+- **Tanks page on phones**: the dump and refill list no longer runs off the side of the screen (which also shrank the whole page). The tank details and the event list are stacked rows, the gauges are centred, the log form fits, and "Empty" isn't shown twice under a gauge.
+- **Dumps show up right away**: a dump or refill the sensor has just seen is listed at once as *Confirming*, with the time it will be recorded.
+- **Dumps are recorded sooner**: a grey or black tank going from 2/3 or full to empty counts after 10 minutes of empty instead of the 20-minute setting. A tank that started filling again within 20 minutes of a dump was missed before; such dumps in the last 45 days are added on the first run.
+- A dump logged by hand is not added a second time by detection within an hour of it.
+
+### Upgrade notes
+- No migration.
+
 ## [0.31.1] - 2026-12-22
 
 ### Changed

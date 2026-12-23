@@ -40,6 +40,32 @@ def test_brief_bounce_and_gaps_are_not_dumps():
     assert ev.infer([(now - 2 * H, 66.0), (now - timedelta(minutes=5), 0.0)], "grey", SETTLE, now) == []
 
 
+def test_two_step_drop_counts_after_ten_minutes():
+    now = ha_cache.now()
+    m = timedelta(minutes=1)
+    # Luke's case, 2026-12-22: 66 for hours, a minute at 33 while draining, then empty.
+    drain = [(now - 3 * H, 66.0), (now - 13 * m, 33.0), (now - 12 * m, 0.0)]
+    assert [(f.from_pct, f.at) for f in ev.infer(drain, "grey", SETTLE, now)] == [(66, now - 12 * m)]
+    assert ev.infer(drain, "grey", SETTLE, now - 4 * m) == []
+    # Filling again before 20 minutes no longer hides the dump.
+    assert len(ev.infer([(now - 5 * H, 66.0), (now - H, 0.0), (now - 48 * m, 33.0)], "grey", SETTLE, now)) == 1
+    # Straight back to where it was is a bounce, even after 12 minutes.
+    assert ev.infer([(now - 5 * H, 66.0), (now - H, 0.0), (now - 48 * m, 66.0)], "grey", SETTLE, now) == []
+    # One step can be sensor bounce, so it still needs the full time.
+    assert ev.infer([(now - 3 * H, 33.0), (now - 12 * m, 0.0)], "grey", SETTLE, now) == []
+
+
+def test_pending_until_recorded():
+    now = ha_cache.now()
+    m = timedelta(minutes=1)
+    points = [(now - 3 * H, 33.0), (now - 8 * m, 0.0)]
+    p = ev.pending(points, "grey", SETTLE, [])
+    assert p == {"kind": "dump", "at": now - 8 * m, "from_pct": 33, "to_pct": 0, "confirm_at": now + 12 * m}
+    assert ev.pending(points, "grey", SETTLE, [("dump", now)]) is None  # logged by hand already
+    assert ev.pending(points + [(now, None)], "grey", SETTLE, []) is None
+    assert ev.pending(points[:1], "grey", SETTLE, []) is None
+
+
 def test_fresh_refill_needs_a_rise_to_two_thirds_or_full():
     t0 = ha_cache.now() - timedelta(days=2)
     found = ev.infer(pts(t0, 33, 0, 100, 66, 33, 66), "fresh", SETTLE, ha_cache.now())
@@ -91,6 +117,28 @@ async def test_inferred_dump_listed_dismissed_and_not_re_added(admin, app, argus
     assert len((await admin.get("/api/compass/events?include_dismissed=true")).json()["events"]) == 1
     r = await admin.delete(f"/api/compass/events/{evs[0]['id']}")
     assert r.status_code == 409  # inferred events are dismissed, not deleted
+
+
+async def test_fresh_dump_is_pending_then_recorded_once(admin, app, argus):
+    await setup(admin, app)
+    m = timedelta(minutes=1)
+    now = ha_cache.now()
+    await seed("grey_2", 33, 0, step=3 * H, start=now - 3 * H - 8 * m)
+    assert await detect(app) == 0
+    u = (await admin.get("/api/compass/usage")).json()["tanks"]
+    assert u["grey_2"]["pending"]["kind"] == "dump" and u["grey_2"]["pending"]["from_pct"] == 33
+    await seed("grey_2", 66, 0, step=3 * H, start=now - 3 * H - 12 * m)
+    assert await detect(app) == 1
+    u = (await admin.get("/api/compass/usage")).json()["tanks"]
+    assert u["grey_2"]["pending"] is None and u["grey_2"]["last_event"]["from_pct"] == 66
+
+
+async def test_hand_logged_dump_is_not_inferred_again(admin, app, argus):
+    await setup(admin, app)
+    await seed("grey_2", 66, 0, step=2 * H, start=ha_cache.now() - 150 * timedelta(minutes=1))
+    at = (ha_cache.now() - timedelta(minutes=10)).isoformat()
+    assert (await admin.post("/api/compass/events", json={"device": "grey_2", "kind": "dump", "at": at})).status_code == 201
+    assert await detect(app) == 0
 
 
 async def test_detection_can_be_turned_off(admin, app, argus):

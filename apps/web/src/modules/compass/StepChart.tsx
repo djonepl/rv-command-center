@@ -25,7 +25,7 @@ export function StepChart({ points, start, end, color, height = 120, label, leve
   if (cur) segs.push(cur);
   const days = (t1 - t0) / 86400000;
   const ticks = Array.from({ length: 5 }, (_, i) => t0 + ((t1 - t0) * i) / 4);
-  const fmt = (t: number) => (days > 1.5 ? new Date(t).toLocaleDateString([], { month: "short", day: "numeric" }) : new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+  const fmt = (t: number) => (days > 1.5 ? new Date(t).toLocaleDateString([], { month: "short", day: "numeric" }) : new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }));
   return (
     <svg className="step-chart" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label}>
       {levels.map((l, i) => (

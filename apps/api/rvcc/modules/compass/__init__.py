@@ -998,22 +998,26 @@ def _tanks(s: CompassSettings) -> list[DeviceConfig]:
 
 
 async def detect_events(session: AsyncSession, s: CompassSettings, now: datetime) -> int:
-    """Add inferred dumps/refills found in the recent history. Existing ones (dismissed too) are never re-added."""
+    """Add inferred dumps/refills found in the recent history. One already in the log around that time
+    (dismissed or logged by hand too) is never added again."""
     tanks = _tanks(s)
     if not tanks:
         return 0
     start = now - timedelta(days=DETECT_DAYS)
     pts = await hist.series(session, [d.key for d in tanks], start, now)
-    have = set((await session.execute(select(CompassEvent.device_key, CompassEvent.kind, CompassEvent.at)
-                                      .where(CompassEvent.source == "inferred", CompassEvent.at >= start))).all())
+    known: dict[str, list] = {d.key: [] for d in tanks}
+    for key, kind, at in (await session.execute(select(CompassEvent.device_key, CompassEvent.kind, CompassEvent.at)
+                                                .where(CompassEvent.device_key.in_(list(known)),
+                                                       CompassEvent.at >= start - ev.SAME_EVENT))).all():
+        known[key].append((kind, at))
     n = 0
     for d in tanks:
         for f in ev.infer([(at, v) for at, v in pts[d.key]], d.tank_type, timedelta(minutes=s.settle_minutes), now):
-            if (d.key, f.kind, f.at) in have:
+            if ev.recorded(f.kind, f.at, known[d.key]):
                 continue
             session.add(CompassEvent(device_key=d.key, kind=f.kind, at=f.at, source="inferred", from_pct=f.from_pct,
                                      to_pct=f.to_pct, note="", dismissed=False, created_at=now))
-            have.add((d.key, f.kind, f.at))
+            known[d.key].append((f.kind, f.at))
             n += 1
     if n:
         await session.commit()
@@ -1109,7 +1113,7 @@ async def delete_event(event_id: int, request: Request, user: User = Depends(req
 @router.get("/usage")
 async def tank_usage(request: Request, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict:
     """Per tank: last dump (grey/black) or refill (fresh), days since, average days between, and when the
-    level reached each step afterwards. Built from stepped sensors, so every figure is approximate."""
+    level reached each step afterwards, plus a dump or refill still being confirmed. Built from stepped sensors, so every figure is approximate."""
     s = settings_from(request.app.state.registry)
     tanks = _visible_tanks(s, user.role)
     now = ha_cache.now()
@@ -1117,11 +1121,13 @@ async def tank_usage(request: Request, user: User = Depends(current_user), db: A
     for d in tanks.values():
         start = now - timedelta(days=d.keep_days)
         pts = (await hist.series(db, [d.key], start, now))[d.key]
-        rows = (await db.execute(select(CompassEvent).where(CompassEvent.device_key == d.key,
-                                                            CompassEvent.dismissed.is_(False))
+        points = [(at, v) for at, v in pts]
+        rows = (await db.execute(select(CompassEvent).where(CompassEvent.device_key == d.key)
                                  .order_by(CompassEvent.at))).scalars().all()
-        u = ev.usage([(at, v) for at, v in pts], [_event_dict(e) for e in rows], d.tank_type, now)
-        out[d.key] = {"name": d.name, "tank_type": d.tank_type, **u}
+        u = ev.usage(points, [_event_dict(e) for e in rows], d.tank_type, now)
+        waiting = ev.pending(points, d.tank_type, timedelta(minutes=s.settle_minutes),
+                             [(e.kind, e.at) for e in rows]) if s.detect_events else None
+        out[d.key] = {"name": d.name, "tank_type": d.tank_type, **u, "pending": waiting}
     return {"at": now, "detect_events": s.detect_events, "settle_minutes": s.settle_minutes, "tanks": out}
 
 
