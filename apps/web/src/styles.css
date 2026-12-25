@@ -1105,6 +1105,7 @@ main:has(.cc-board) { max-width: 1680px; }
 .sd-avg { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; margin-bottom: 6px; }
 .sd-avg strong { font-size: 22px; }
 .sd-avg-inline strong { font-size: 18px; }
+.sd-group + .sd-group { margin-top: 12px; } .sd-group h4 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
 .sd-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .sd-line { width: 100%; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; background: var(--panel-2); border: 1px solid transparent; color: var(--text); text-align: left; font: inherit; min-height: 0; }
 .sd-line.sd-wet { border-color: var(--bad); } .sd-line.sd-open { border-color: var(--warn); }

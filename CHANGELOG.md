@@ -11,6 +11,9 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 - **Email reports page** for adults and admins: when the next reports go out, previews that send nothing, and the list of emails. Admins can send a report at once or send a failed one again.
 - Sending is tried again for three days when there is no internet.
 
+### Changed
+- **Leak sensors and doors are grouped**: the "Leaks & doors" card on the dashboard and wall tablet lists the leak sensors together and the doors and hatches together, each under its own heading. The device list in Settings and the TV's Protection page keep them together too; on the TV, anything wet, offline or open still comes first.
+
 ### Upgrade notes
 - Migration 0026 (two new tables). Nothing is sent until the Mailgun key, the sender and the recipients are entered under **Modules > Email reports**.
 

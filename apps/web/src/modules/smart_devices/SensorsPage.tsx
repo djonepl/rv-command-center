@@ -7,7 +7,7 @@ import { errorMessage } from "../../core/api";
 import { DeviceDetail, DeviceTile } from "./DeviceViews";
 import { DeviceEditor } from "./DeviceEditor";
 import { READINESS_LABEL } from "./cards";
-import { fmt1, useSmart } from "./data";
+import { byGroup, fmt1, useSmart } from "./data";
 import type { SmartDevice } from "./types";
 
 /** Climate, leak monitoring, doors and hatches with travel readiness. One card per physical device. */
@@ -98,7 +98,7 @@ export function SmartDevicesSettings() {
           <table className="pt-table small sd-table">
             <thead><tr><th>Device</th><th>Type</th><th>Room</th><th>Status</th><th>Floor plan</th><th /></tr></thead>
             <tbody>
-              {q.data.devices.map((d) => (
+              {byGroup(q.data.devices).map((d) => (
                 <tr key={d.key} className={d.enabled ? "" : "muted"}>
                   <td><strong>{d.name}</strong>{d.manufacturer || d.model ? <div className="muted">{[d.manufacturer, d.model].filter(Boolean).join(" ")}</div> : null}</td>
                   <td>{d.type_label}</td>

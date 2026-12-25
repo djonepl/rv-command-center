@@ -84,6 +84,13 @@ describe("readings", () => {
     expect(m.protectionSummary([], false)).toEqual(m.LOADING);
   });
 
+  it("keeps leak sensors together and doors together, after anything that needs a look", () => {
+    const leak = (key: string, state: string) => ({ key, name: key, room: "", leak: { state, active: state === "wet", since: null } });
+    const door = (key: string, state: string) => ({ key, name: key, room: "", contact: { state, open_since: null } });
+    const devices = [door("Hatch", "closed"), leak("Sink", "dry"), door("Entry", "open"), leak("Bath", "dry"), door("Bay", "closed"), leak("Kitchen", "wet")];
+    expect(m.guards({ devices } as unknown as SmartNow, undefined).map((g) => g.id)).toEqual(["Kitchen", "Entry", "Sink", "Bath", "Hatch", "Bay"]);
+  });
+
   it("shows battery volts, never a percentage made from them", () => {
     const tbb = { devices: [{ key: "s", name: "Solar", kind: "solar_charger", status: "online", measures: [{ key: "battery_voltage", value: 13.28, status: "ok", unit: "V" }] }] } as unknown as TBBNow;
     const info = m.powerInfo([], tbb, undefined);
