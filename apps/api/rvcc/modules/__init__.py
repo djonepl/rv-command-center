@@ -6,6 +6,7 @@ from rvcc.core.contract import ModuleManifest
 CATEGORIES: dict[str, str] = {
     "control_center": "Apps", "checklist": "Apps",
     "alerts": "Alerts & notifications", "announcements": "Alerts & notifications",
+    "email_reports": "Alerts & notifications",
     "power": "Power & tanks", "tbb_power": "Power & tanks", "propane": "Power & tanks", "rv_sensors": "Power & tanks",
     "compass": "RV systems & smart home", "homeassistant": "RV systems & smart home", "outlets": "RV systems & smart home",
     "cameras": "RV systems & smart home", "sonos": "RV systems & smart home",
@@ -24,6 +25,7 @@ def builtin_manifests() -> list[ModuleManifest]:
     from rvcc.modules.checklist import manifest as checklist
     from rvcc.modules.compass import manifest as compass
     from rvcc.modules.control_center import manifest as control_center
+    from rvcc.modules.email_reports import manifest as email_reports
     from rvcc.modules.location import manifest as location
     from rvcc.modules.homeassistant import manifest as homeassistant
     from rvcc.modules.maintenance import manifest as maintenance
@@ -43,7 +45,7 @@ def builtin_manifests() -> list[ModuleManifest]:
     from rvcc.modules.weather import manifest as weather
 
     manifests = [control_center, checklist, power, rv_sensors, location, weather, network, starlink, unifi, reservations, trips, maintenance,
-            homeassistant, propane, tbb_power, compass, smart_devices, shopping, cameras, outlets, sonos, automations, alerts, announcements]
+            homeassistant, propane, tbb_power, compass, smart_devices, shopping, cameras, outlets, sonos, automations, alerts, announcements, email_reports]
     for m in manifests:
         if m.category == "Other":
             m.category = CATEGORIES.get(m.id, "Other")

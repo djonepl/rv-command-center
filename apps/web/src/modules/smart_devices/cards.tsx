@@ -8,7 +8,7 @@ import type { CardProps } from "../control_center/cards";
 import { useAlerts } from "../control_center/data";
 import { BatteryText, DeviceDetail } from "./DeviceViews";
 import { SmartIcon } from "./SmartIcon";
-import { duration, fmt1, humText, isStale, tempText, useSmart, wetLeaks } from "./data";
+import { duration, fmt1, humText, isStale, safetyGroups, tempText, useSmart, wetLeaks } from "./data";
 import type { SmartDevice, SmartNow } from "./types";
 
 function Head({ title, to, badge }: { title: string; to: string; badge?: React.ReactNode }) {
@@ -72,34 +72,39 @@ export function SmartClimateCard({ kiosk }: CardProps) {
 export function SafetyCard({ kiosk }: CardProps) {
   const q = useSmart();
   const [open, setOpen] = useState<SmartDevice | null>(null);
-  const items = (q.data?.devices ?? []).filter((d) => (d.leak || d.contact) && d.dashboard);
+  const groups = safetyGroups(q.data?.devices ?? []);
   const r = q.data?.readiness;
   return (
     <section className={`tile cc-card sd-card ${kiosk ? "sd-card-kiosk" : ""}`}>
       <Head title="Leaks & doors" to="/sensors" />
       {!q.data ? <p className="muted cc-empty">{q.isError ? "Sensors unavailable." : "Loading…"}</p>
-        : items.length === 0 ? <p className="muted cc-empty">No leak or door sensors on the dashboard.</p> : (
+        : groups.length === 0 ? <p className="muted cc-empty">No leak or door sensors on the dashboard.</p> : (
           <>
             {r && r.status !== "none" && <p className={`sd-ready sd-ready-${r.status}`}>{READINESS_LABEL[r.status]}</p>}
-            <ul className="sd-list">
-              {items.map((d) => {
-                const wet = d.leak?.active;
-                const open = d.contact?.state === "open";
-                const off = d.leak ? (!wet && d.leak.state !== "dry") : d.contact?.state !== "open" && d.contact?.state !== "closed";
-                return (
-                  <li key={d.key}>
-                    <button type="button" className={`sd-line ${wet ? "sd-wet" : open ? "sd-open" : off ? "sd-tile-off" : ""}`} onClick={() => setOpen(d)}>
-                      <SmartIcon name={wet ? "leak" : d.icon} open={open} size={18} />
-                      <span className="grow sd-line-name">{d.name}</span>
-                      <strong className="sd-line-val">
-                        {d.leak ? (wet ? "WATER DETECTED" : d.leak.label) : `${d.contact!.label}${open && d.contact!.open_seconds ? ` · ${duration(d.contact!.open_seconds)}` : ""}`}
-                      </strong>
-                      {d.battery && d.battery.status !== "normal" && <BatteryText d={d} />}
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
+            {groups.map((g) => (
+              <div key={g.title} className="sd-group">
+                <h4>{g.title}</h4>
+                <ul className="sd-list">
+                  {g.items.map((d) => {
+                    const wet = d.leak?.active;
+                    const open = d.contact?.state === "open";
+                    const off = d.leak ? (!wet && d.leak.state !== "dry") : d.contact?.state !== "open" && d.contact?.state !== "closed";
+                    return (
+                      <li key={d.key}>
+                        <button type="button" className={`sd-line ${wet ? "sd-wet" : open ? "sd-open" : off ? "sd-tile-off" : ""}`} onClick={() => setOpen(d)}>
+                          <SmartIcon name={wet ? "leak" : d.icon} open={open} size={18} />
+                          <span className="grow sd-line-name">{d.name}</span>
+                          <strong className="sd-line-val">
+                            {d.leak ? (wet ? "WATER DETECTED" : d.leak.label) : `${d.contact!.label}${open && d.contact!.open_seconds ? ` · ${duration(d.contact!.open_seconds)}` : ""}`}
+                          </strong>
+                          {d.battery && d.battery.status !== "normal" && <BatteryText d={d} />}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ))}
           </>
         )}
       {open && <DeviceDetail d={q.data?.devices.find((x) => x.key === open.key) ?? open} onClose={() => setOpen(null)} />}

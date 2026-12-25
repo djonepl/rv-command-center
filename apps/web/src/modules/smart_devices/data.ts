@@ -57,6 +57,19 @@ export function useInvalidateSmart() {
 /** Leak sensors with an active leak right now (wet, or offline after reading wet). Dry, offline and unknown are not leaks. */
 export const wetLeaks = (now: SmartNow) => now.devices.filter((d) => d.enabled && d.leak?.active);
 
+const groupRank = (d: SmartDevice) => (d.climate ? 0 : d.leak ? 1 : d.contact ? 2 : 3);
+/** Same kinds next to each other: climate, leak sensors, doors and hatches, the rest. Keeps the chosen order within a kind. */
+export const byGroup = (devices: SmartDevice[]) => [...devices].sort((a, b) => groupRank(a) - groupRank(b));
+
+/** Leak sensors, then doors and hatches, for the dashboard card. A kind without sensors is left out. */
+export function safetyGroups(devices: SmartDevice[]): { title: string; items: SmartDevice[] }[] {
+  const shown = devices.filter((d) => d.dashboard);
+  return [
+    { title: "Leak sensors", items: shown.filter((d) => d.leak) },
+    { title: "Doors & hatches", items: shown.filter((d) => d.contact && !d.leak) },
+  ].filter((g) => g.items.length > 0);
+}
+
 // ---- formatting ----
 export const fmt1 = (v: number | null | undefined) => (v === null || v === undefined || !Number.isFinite(v) ? "—" : v.toFixed(1));
 

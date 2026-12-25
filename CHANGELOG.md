@@ -4,6 +4,19 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-25
+
+### Added
+- **Email reports** through your own Mailgun account: a weekly report (Monday 8:00 by default) and a report for each stay at check-out time on the day you leave. They cover internet use, solar energy, propane, tanks, temperatures, alerts, maintenance and the next stays. See [docs/EMAIL-REPORTS.md](docs/EMAIL-REPORTS.md).
+- **Email reports page** for adults and admins: when the next reports go out, previews that send nothing, and the list of emails. Admins can send a report at once or send a failed one again.
+- Sending is tried again for three days when there is no internet.
+
+### Changed
+- **Leak sensors and doors are grouped**: the "Leaks & doors" card on the dashboard and wall tablet lists the leak sensors together and the doors and hatches together, each under its own heading. The device list in Settings and the TV's Protection page keep them together too; on the TV, anything wet, offline or open still comes first.
+
+### Upgrade notes
+- Migration 0026 (two new tables). Nothing is sent until the Mailgun key, the sender and the recipients are entered under **Modules > Email reports**.
+
 ## [0.31.3] - 2026-12-23
 
 ### Fixed

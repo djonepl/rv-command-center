@@ -195,7 +195,7 @@ export function bottles(p: PropaneNow | undefined): Bottle[] {
 // ---- protection --------------------------------------------------------------------------------
 export interface Guard { id: string; name: string; room: string; kind: "leak" | "contact"; state: "wet" | "dry" | "open" | "closed" | "unavailable"; device: SmartDevice | null; since: string | null }
 export const GUARD_TEXT: Record<Guard["state"], string> = { wet: "Water detected", dry: "Dry", open: "Open", closed: "Closed", unavailable: "Unavailable" };
-const GUARD_RANK: Record<Guard["state"], number> = { wet: 0, unavailable: 1, open: 2, closed: 3, dry: 3 };
+const GUARD_RANK: Record<Guard["state"], number> = { wet: 0, unavailable: 1, open: 2, dry: 3, closed: 4 };
 
 export function guards(smart: SmartNow | undefined, safety: EquipmentWithReading[] | undefined): Guard[] {
   const out: Guard[] = [];
@@ -210,7 +210,8 @@ export function guards(smart: SmartNow | undefined, safety: EquipmentWithReading
     out.push({ id: `eq:${e.id}`, name: e.name, room: "", kind: e.kind === "leak" ? "leak" : "contact", device: null, since: null,
       state: v === null ? "unavailable" : e.kind === "leak" ? (v ? "wet" : "dry") : v ? "open" : "closed" });
   }
-  return out.sort((a, b) => GUARD_RANK[a.state] - GUARD_RANK[b.state]);
+  // Anything that needs a look first, then the leak sensors together and the doors together.
+  return out.sort((a, b) => GUARD_RANK[a.state] - GUARD_RANK[b.state] || Number(a.kind === "contact") - Number(b.kind === "contact"));
 }
 
 export function protectionSummary(list: Guard[], loaded: boolean): Summary {

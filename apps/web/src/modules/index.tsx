@@ -16,6 +16,7 @@ import { TripsPage } from "./trips/TripsPage";
 import { InternetPage } from "./network/InternetPage";
 import { SensorsPage } from "./smart_devices/SensorsPage";
 import { DeviceHealthPage } from "./smart_devices/DeviceHealthPage";
+import { EmailReportsPage } from "./email_reports/EmailReportsPage";
 import { AutomationsPage } from "./automations/AutomationsPage";
 
 /**
@@ -37,6 +38,7 @@ export const modulePages: Record<string, { path: string; element: ReactNode }[]>
   cameras: [{ path: "/cameras", element: <CamerasPage /> }],
   outlets: [{ path: "/outlets", element: <OutletsPage /> }],
   announcements: [{ path: "/announcements", element: <AnnouncementsPage /> }],
+  email_reports: [{ path: "/email-reports", element: <EmailReportsPage /> }],
   network: [{ path: "/internet", element: <InternetPage /> }],
   smart_devices: [{ path: "/sensors", element: <SensorsPage /> }, { path: "/device-health", element: <DeviceHealthPage /> }],
   automations: [{ path: "/automations", element: <AutomationsPage /> }],
