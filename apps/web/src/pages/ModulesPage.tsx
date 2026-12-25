@@ -8,6 +8,7 @@ import { CameraListSettings } from "../modules/cameras/CamerasSettings";
 import { OutletsSettingsEditor } from "../modules/outlets/OutletsSettings";
 import { SonosSettingsEditor } from "../modules/sonos/SonosSettings";
 import { CompassSettings } from "../modules/compass/CompassSettings";
+import { RecipientsSettings } from "../modules/email_reports/RecipientsSettings";
 import { HAPanel } from "../modules/homeassistant/HAPanel";
 import { PropaneSettings } from "../modules/propane/PropaneSettings";
 import { ShoppingListsSettings } from "../modules/shopping/ShoppingSettings";
@@ -26,6 +27,7 @@ const CUSTOM_SETTINGS: Record<string, (m: ModuleInfo) => ReactNode> = {
   cameras: (m) => <><ModuleSettings module={m} /><CameraListSettings /></>,
   outlets: (m) => <><ModuleSettings module={m} /><OutletsSettingsEditor /></>,
   announcements: (m) => <><ModuleSettings module={m} /><AnnouncementsSettingsEditor /></>,
+  email_reports: (m) => <><ModuleSettings module={m} /><RecipientsSettings /></>,
   sonos: (m) => <><ModuleSettings module={m} /><SonosSettingsEditor /></>,
 };
 

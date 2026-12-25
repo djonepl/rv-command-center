@@ -1229,3 +1229,7 @@ main:has(.cc-board) { max-width: 1680px; }
 .net-dev-filters { flex-wrap: wrap; gap: 10px; margin-bottom: 8px; }
 .net-hatch-line { stroke: var(--muted); stroke-width: 1.5; opacity: 0.45; }
 .net-missing { opacity: 0.6; }
+
+/* ---- 0.32.0: email reports ------------------------------------------------------------------ */
+.er-view { width: 100%; height: min(75vh, 900px); margin-top: 12px; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
+.er-stay { width: 100%; min-width: 0; }
