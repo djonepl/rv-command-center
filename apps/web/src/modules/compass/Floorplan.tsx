@@ -27,7 +27,7 @@ const LONG_PRESS_MS = 500;
 /** A small marker for non-light equipment placed on the plan (tank %, pump/heater on/off). */
 function Marker({ d }: { d: DeviceNow }) {
   if (d.kind === "holding_tank") {
-    return <span className={`fp-chip tk-col-${d.tank_type} ${d.severity ? `fp-${d.severity}` : ""}`}>{d.available && d.value != null ? `${Math.round(d.value)}%` : "?"}</span>;
+    return <span className={`fp-chip tk-col-${d.tank_type} ${d.severity ? `fp-${d.severity}` : ""}`} title={d.valve_open ? `${d.name}: left open` : undefined}>{d.available && d.value != null ? `${Math.round(d.value)}%` : "?"}</span>;
   }
   const on = d.is_on;
   return <span className={`fp-chip ${on ? "fp-chip-on" : ""}`}>{d.name}: {on == null ? "?" : on ? "on" : "off"}</span>;

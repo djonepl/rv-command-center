@@ -45,7 +45,7 @@ from . import floorplan as fp
 from . import history as hist
 from . import state as st
 from . import events as ev
-from . import tank_alerts
+from . import tank_alerts, valves
 from .models import CompassEvent, CompassFloorplan
 from .kinds import (DEFAULT_GATEWAY, DEFAULT_LIGHT_PRESETS, GATEWAY, KINDS, LIGHT_SOURCES, ROLES, SUBMODULES,
                     SUBMODULES_OFF_BY_DEFAULT, TANK_TYPES, default_devices, entity_domain)
@@ -435,6 +435,8 @@ async def snapshot(session: AsyncSession, registry, role: str, *, include_hidden
     ids = sorted({d.entity_id for d in s.devices} | {e for e in s.gateway.values() if e} | extra)
     cached = await _cached(session, ids)
     health = st.gateway_health(s.gateway, cached, conn["state"])
+    marked = await valves.open_now(session)
+    valve_ends = await valves.ends_at(session, registry, at) if marked else None
     devices = []
     for d in sorted(s.devices, key=lambda x: (x.order, x.name)):
         c = cached.get(d.entity_id, st.MISSING)
@@ -446,6 +448,11 @@ async def snapshot(session: AsyncSession, registry, role: str, *, include_hidden
                                                  d.power_on_entity)
         if view.get("brightness_pct") is not None:
             _last_brightness[d.entity_id] = view["brightness_pct"]
+        if d.tank_type == "grey":
+            mark = marked.get(d.key)
+            view["valve_open"] = {"since": mark.opened_at, "ends_at": valve_ends} if mark else None
+            if mark and view["level"] == "approaching":
+                view.update(level="ok", severity=None)  # it is draining, not filling up
         view["visible"] = visible(s, d, role, view)
         if not view["visible"] and not include_hidden:
             continue
@@ -845,6 +852,12 @@ async def sample_job(ctx: JobContext) -> None:
         if time.monotonic() - _pruned["at"] > 3600:
             _pruned["at"] = time.monotonic()
             await hist.prune(session, s, ha_cache.now())
+        left = await valves.close_after_leaving(session, ctx.registry, ha_cache.now())
+        if left:
+            for m in left:
+                audit.record(session, "compass.valve_closed", target=m.device_key, detail={"by": m.closed_by})
+            await session.commit()
+            await _broadcast(ha_cache.now())
         if s.detect_events:
             if await detect_events(session, s, ha_cache.now()):
                 await _broadcast(ha_cache.now())
@@ -902,6 +915,8 @@ async def alert_conditions(session: AsyncSession, registry) -> list[AlertConditi
             continue
         key = f"compass:tank:{d.key}"
         a = active.get(key)
+        if v.get("valve_open") and a is not None and a.severity != "critical":
+            a = None  # opening the valve settles "approaching full" at once
         if (a is not None and SEVERITY_RANK.get(v.get("severity") or "", -1) < SEVERITY_RANK.get(a.severity, 0)
                 and await _hold_tank_alert(session, d, a, v["value"], snap["at"])):
             # Same alert, not cleared and raised again, so it isn't announced again.
@@ -913,8 +928,10 @@ async def alert_conditions(session: AsyncSession, registry) -> list[AlertConditi
         if not v.get("severity"):
             continue
         words = {"low": "low" if v["value"] else "empty", "approaching": "approaching full", "full": "full"}[v["level"]]
-        out.append(AlertCondition(key, v["severity"], f"{d.name} {words}",
-                                  f"{v['fill_label']} ({round(v['value'])}%). The sensor reports in steps.", MODULE, None))
+        detail = f"{v['fill_label']} ({round(v['value'])}%). The sensor reports in steps."
+        if v.get("valve_open"):
+            detail += " It is marked as left open, so check the valve and the sewer hose."
+        out.append(AlertCondition(key, v["severity"], f"{d.name} {words}", detail, MODULE, None))
     h = snap["health"]
     if h["status"] in ("disconnected", "auth_problem") and s.submodule_on("gateway"):
         out.append(AlertCondition("compass:gateway", "warning", f"Compass gateway: {h['label'].lower()}",
@@ -1049,9 +1066,11 @@ async def detect_events(session: AsyncSession, s: CompassSettings, now: datetime
                                                 .where(CompassEvent.device_key.in_(list(known)),
                                                        CompassEvent.at >= start - ev.SAME_EVENT))).all():
         known[key].append((kind, at))
+    opened = await valves.periods(session, [d.key for d in tanks])
     n = 0
     for d in tanks:
-        for f in ev.infer([(at, v) for at, v in pts[d.key]], d.tank_type, timedelta(minutes=s.settle_minutes), now):
+        for f in ev.infer([(at, v) for at, v in pts[d.key]], d.tank_type, timedelta(minutes=s.settle_minutes), now,
+                          opened[d.key]):
             if ev.recorded(f.kind, f.at, known[d.key]):
                 continue
             session.add(CompassEvent(device_key=d.key, kind=f.kind, at=f.at, source="inferred", from_pct=f.from_pct,
@@ -1149,6 +1168,28 @@ async def delete_event(event_id: int, request: Request, user: User = Depends(req
     return {"deleted": event_id}
 
 
+class ValveIn(BaseModel):
+    open: bool
+
+
+@router.put("/tanks/{key}/valve")
+async def set_valve(key: str, body: ValveIn, request: Request, user: User = Depends(require_role(Role.member)),
+                    db: AsyncSession = Depends(get_db)) -> dict:
+    """Mark a grey tank's valve as left open, or closed again. Only a note: no valve is operated."""
+    reg = request.app.state.registry
+    d = _visible_tanks(settings_from(reg), user.role).get(key)
+    if d is None:
+        raise HTTPException(404, detail={"code": "not_found", "message": "No such tank."})
+    if d.tank_type != "grey":
+        raise HTTPException(422, detail={"code": "not_grey", "message": f"Only grey tanks can be left open, not {d.name}."})
+    if await valves.mark(db, key, body.open, ha_cache.now()):
+        audit.record(db, "compass.valve_opened" if body.open else "compass.valve_closed", actor_id=user.id, target=key,
+                     detail={"by": "person"})
+        await db.commit()
+        await _broadcast(ha_cache.now())
+    return (await _view_for(db, reg, user, key))[0] or {}
+
+
 @router.get("/usage")
 async def tank_usage(request: Request, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict:
     """Per tank: last dump (grey/black) or refill (fresh), days since, average days between, and when the
@@ -1156,6 +1197,7 @@ async def tank_usage(request: Request, user: User = Depends(current_user), db: A
     s = settings_from(request.app.state.registry)
     tanks = _visible_tanks(s, user.role)
     now = ha_cache.now()
+    opened = await valves.periods(db, list(tanks))
     out = {}
     for d in tanks.values():
         start = now - timedelta(days=d.keep_days)
@@ -1163,9 +1205,9 @@ async def tank_usage(request: Request, user: User = Depends(current_user), db: A
         points = [(at, v) for at, v in pts]
         rows = (await db.execute(select(CompassEvent).where(CompassEvent.device_key == d.key)
                                  .order_by(CompassEvent.at))).scalars().all()
-        u = ev.usage(points, [_event_dict(e) for e in rows], d.tank_type, now)
+        u = ev.usage(points, [_event_dict(e) for e in rows], d.tank_type, now, opened[d.key])
         waiting = ev.pending(points, d.tank_type, timedelta(minutes=s.settle_minutes),
-                             [(e.kind, e.at) for e in rows]) if s.detect_events else None
+                             [(e.kind, e.at) for e in rows], opened[d.key]) if s.detect_events else None
         out[d.key] = {"name": d.name, "tank_type": d.tank_type, **u, "pending": waiting}
     return {"at": now, "detect_events": s.detect_events, "settle_minutes": s.settle_minutes, "tanks": out}
 
@@ -1579,9 +1621,12 @@ async def checklist_status(request: Request, user: User = Depends(current_user),
                           "text": v["state"] if v["available"] else "Unavailable", "available": v["available"],
                           "note": "Movement status, not position" if v["kind"] != "leveler" else None})
         elif v["kind"] == "holding_tank":
+            text = v["fill_label"] if v["value"] is not None else "Unavailable"
+            is_open = bool(v.get("valve_open"))  # worth a look before driving off
             items.append({"key": v["key"], "group": "tanks", "name": v["name"],
-                          "text": v["fill_label"] if v["value"] is not None else "Unavailable",
-                          "available": v["value"] is not None, "severity": v.get("severity")})
+                          "text": f"{text}, valve left open" if is_open else text,
+                          "available": v["value"] is not None,
+                          "severity": v.get("severity") or ("warning" if is_open else None)})
         elif v["kind"] in ("water_pump", "tank_heater"):
             text = "Unavailable" if v.get("is_on") is None else ("On" if v["is_on"] else "Off")
             items.append({"key": v["key"], "group": "water", "name": v["name"], "text": text,
@@ -1594,7 +1639,7 @@ async def checklist_status(request: Request, user: User = Depends(current_user),
 
 
 manifest = ModuleManifest(
-    id=MODULE, name="Compass Connect", version="0.14.0",
+    id=MODULE, name="Compass Connect", version="0.15.0",
     description="Grand Design Compass Connect (Lippert OneControl) through Home Assistant: lights with dimming, "
                 "scenes and a floorplan, holding tanks with history, alerts and dump/refill tracking, water pump and tank heater, "
                 "slide/awning/leveler status, gateway health and raw diagnostics. Commands only for lights, water pump and tank heater; "

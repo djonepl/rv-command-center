@@ -413,6 +413,9 @@ a.tk-col:hover { background: var(--panel-2); }
 .tk-name { font-weight: 650; font-size: 14px; letter-spacing: .02em; }
 .tk-pct { font-size: 26px; font-variant-numeric: tabular-nums; line-height: 1.1; }
 .tk-warn { color: var(--warn); border-color: var(--warn); }
+.tk-open { color: var(--accent-2); border-color: var(--accent-2); }
+.cp-valves > .row { padding: 8px 0; } .cp-valves > .row + .row { border-top: 1px solid var(--border); }
+.switch .cp-valve-state { min-width: 52px; }
 .tk-warn.sev-critical { color: var(--bad); border-color: var(--bad); font-weight: 650; }
 .tk-avail { font-size: 12px; }
 .tk-note { margin: 6px 0 0; text-align: center; }
@@ -441,7 +444,7 @@ a.tk-col:hover { background: var(--panel-2); }
 .cp-tanks-card .tk-name { font-size: 12px; line-height: 1.2; min-height: 2.4em; display: flex; align-items: flex-end; }
 .cp-tanks-card .tk-pct { font-size: 20px; }
 .cp-tanks-card .tk-col > .small { font-size: 12px; line-height: 1.25; }
-.cp-tanks-card .tk-warn { font-size: 11px; padding: 1px 6px; white-space: normal; }
+.cp-tanks-card .tk-warn, .cp-tanks-card .tk-open { font-size: 11px; padding: 1px 6px; white-space: normal; }
 .tk-col svg { max-width: 100%; height: auto; }
 .cp-page .tk-row { grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); }
 @media (max-width: 640px) { .cp-page .tbb-entity { display: none; } .cp-page .tk-pct { font-size: 22px; } }

@@ -73,6 +73,8 @@ export interface DeviceNow {
   severity?: "warning" | "critical" | null;
   capacity_gal?: number | null;
   estimated_gal?: number | null;
+  /** Grey tanks: marked as left open. ends_at: check-out of the current stay, when the mark ends by itself. */
+  valve_open?: { since: string; ends_at: string | null } | null;
   thresholds?: { low_pct: number | null; approaching_pct: number | null; full_pct: number | null };
   // water pump, tank heater
   on_seconds_24h?: number | null;

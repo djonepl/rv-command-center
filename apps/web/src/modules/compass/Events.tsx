@@ -2,14 +2,10 @@ import { useState } from "react";
 import { useMe } from "../../core/hooks";
 import { atLeast } from "../../core/types";
 import { since } from "../tbb_power/data";
-import { days, pctText, stepName, useEventActions, useTankEvents, useTankUsage } from "./data";
+import { dayTime, days, pctText, stepName, useEventActions, useTankEvents, useTankUsage } from "./data";
 import type { DeviceNow, TankEvent } from "./types";
 
 const KIND_LABEL = { dump: "Dump", refill: "Refill" } as const;
-
-function when(at: string): string {
-  return new Date(at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-}
 
 /** Usage per tank: last dump (grey/black) or refill (fresh), how long ago, the usual gap, and how fast it filled. */
 export function TankUsage({ tanks, now }: { tanks: DeviceNow[]; now: number }) {
@@ -31,6 +27,7 @@ export function TankUsage({ tanks, now }: { tanks: DeviceNow[]; now: number }) {
               </div>
               <div><span className="muted small">Usually every</span><strong>{days(x.average_days_between)}</strong></div>
             </div>
+            {t.valve_open && <p className="small muted">Valve left open: dumps and fill times are paused.</p>}
             {x.pending && (
               <p className="small cp-pending">{KIND_LABEL[x.pending.kind]} seen {since(x.pending.at, now)}, confirming.</p>
             )}
@@ -105,7 +102,7 @@ export function TankEvents({ tanks }: { tanks: DeviceNow[] }) {
           <tbody>
             {waiting.map((p) => (
               <tr key={`waiting-${p.key}`}>
-                <td className="nowrap cp-ev-when">{when(p.at)}</td>
+                <td className="nowrap cp-ev-when">{dayTime(p.at)}</td>
                 <td className="cp-ev-tank">{p.name}</td>
                 <td className="cp-ev-kind">{KIND_LABEL[p.kind]}</td>
                 <td className="nowrap cp-ev-level">{pctText(p.from_pct)} → {pctText(p.to_pct)}</td>
@@ -116,7 +113,7 @@ export function TankEvents({ tanks }: { tanks: DeviceNow[] }) {
             ))}
             {events.map((e) => (
               <tr key={e.id} className={e.dismissed ? "muted" : ""}>
-                <td className="nowrap cp-ev-when">{when(e.at)}</td>
+                <td className="nowrap cp-ev-when">{dayTime(e.at)}</td>
                 <td className="cp-ev-tank">{e.device_name ?? e.device_key}</td>
                 <td className="cp-ev-kind">{KIND_LABEL[e.kind]}</td>
                 <td className="nowrap cp-ev-level">{e.from_pct !== null && e.to_pct !== null ? `${pctText(e.from_pct)} → ${pctText(e.to_pct)}` : "—"}</td>

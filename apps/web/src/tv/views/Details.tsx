@@ -188,7 +188,7 @@ export function TanksView() {
             <span className="tv-title">{t.name}<small>{TANK_LABEL[t.type]}</small></span>
             <strong className="tv-main">{pct(t.value)}</strong>
             <Bar value={t.value} tone={t.severity ?? ""} />
-            <span className={`tv-note ${t.value === null || t.severity ? "warn" : ""}`}>{t.value === null ? "No reading" : [level, t.note === level ? null : t.note, t.stale ? "old reading" : null].filter(Boolean).join(" · ")}</span>
+            <span className={`tv-note ${t.value === null || t.severity ? "warn" : ""}`}>{t.value === null ? "No reading" : [level, t.note === level ? null : t.note, d?.valve_open ? "left open" : null, t.stale ? "old reading" : null].filter(Boolean).join(" · ")}</span>
           </Reading>
         );
       }} />

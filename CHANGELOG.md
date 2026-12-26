@@ -4,6 +4,15 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-26
+
+### Added
+- **Gray tanks left open**: a switch per gray tank on the Tanks page for when you leave its valve open on full hookups. The tank shows **Left open** on the Tanks page, the dashboard and the TV. While it is on, "approaching full" is not raised, and dumps and fill times are not tracked, so the usual averages stay right. A full reading still raises its alert, because an open tank should never be full.
+- The switch goes back to closed by itself at the check-out time of the stay, or when the RV leaves. The travel checklist's RV status and the email reports say when a tank is still marked open.
+
+### Upgrade notes
+- Migration 0028 (one new table). All tanks start as closed.
+
 ## [0.33.0] - 2026-12-26
 
 ### Added
