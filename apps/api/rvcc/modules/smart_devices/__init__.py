@@ -602,6 +602,15 @@ async def _spoken_text(session: AsyncSession, kind: str, d: SmartDevice, alert) 
     return f"{alert.title}. {alert.detail}"
 
 
+async def _authored(session: AsyncSession, kind: str, d: SmartDevice) -> bool:
+    """Whether a person wrote what this device says (its own message, or a changed standard message)."""
+    if config_for(d).announce_message:
+        return True
+    row = await session.get(ModuleState, MODULE)
+    field = {"leak": "leak_message", "open": "open_message", "offline": "offline_message"}.get(kind)
+    return bool(field and row and (row.settings or {}).get(field) not in (None, SmartSettings.model_fields[field].default))
+
+
 async def announcement_override(session: AsyncSession, alert):
     """How a smart-device alert is spoken: by default only leaks (through the destinations' filters), always
     with the device's own message on its speakers (on), or never (off)."""
@@ -616,7 +625,7 @@ async def announcement_override(session: AsyncSession, alert):
         return Override("skip")
     if cfg.announce == "on":
         return Override("custom", text=await _spoken_text(session, kind, d, alert),
-                        destinations=cfg.announce_destinations or None)
+                        destinations=cfg.announce_destinations or None, authored=await _authored(session, kind, d))
     if kind == "leak":  # default: only a leak is spoken (the destinations decide), with the device's wording
         return Override("text", text=await _spoken_text(session, kind, d, alert))
     # Lukas, 2026-12-19: doors, hatches, offline sensors and batteries are not announced by themselves. To hear
@@ -653,7 +662,8 @@ async def repeat_announcements(session: AsyncSession, registry, now: datetime) -
                 d.runtime = rt
             continue
         text = await _spoken_text(session, kind, d, a)
-        await ann.queue_text(session, text, cfg.announce_destinations or None, kind="repeat", alert=a, now=now)
+        await ann.queue_text(session, text, cfg.announce_destinations or None, kind="repeat", alert=a, now=now,
+                             authored=await _authored(session, kind, d))
         rep.update(count=rep["count"] + 1, last_at=now.isoformat())
         rt["repeat"] = rep
         d.runtime = rt

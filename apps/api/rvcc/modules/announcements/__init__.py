@@ -23,6 +23,10 @@ the announcement stays "queued" until its clip is ready, so everything that can 
 announcement still can. Critical alerts and repeats never wait for it: they always use Piper, straight away. Any
 failure before Home Assistant is called falls back to Piper; after that nothing is ever sent twice.
 
+Wording: the Atlas module may rephrase what an Atlas speaker says about info alerts, warnings and recoveries
+(register_wording). It is asked while an announcement is queued, after every filter, for at most WORDING_SECONDS;
+without an answer the original words are used. Critical announcements never go near it.
+
 Never announced: alerts from before the module was turned on, events older than
 max_event_age_seconds (for example after a restart), and anything a browser does (browsers only
 see the result). Destinations have a "type" so a Fully Kiosk tablet can be added later.
@@ -263,6 +267,7 @@ class Override:
     mode: str
     text: str | None = None
     destinations: list[str] | None = None
+    authored: bool = False  # a person wrote this text, so it is not reworded
 
 
 OverrideFn = Callable[[AsyncSession, Alert], Awaitable[Override | None]]
@@ -284,6 +289,86 @@ async def override_for(session: AsyncSession, alert: Alert) -> Override | None:
         if ov is not None:
             return ov
     return None
+
+
+# ---- wording: an optional step that rephrases an announcement (the Atlas module) ----------------------------
+@dataclass(frozen=True)
+class WordingRequest:
+    """One event about to be announced. alert is a copy of its fields, never a database object."""
+
+    kind: str  # alert, repeat, recovery, manual
+    severity: str
+    text: str  # the original words
+    now: datetime
+    alert: dict | None = None
+    authored: bool = False  # a person wrote the text
+    event_id: str | None = None  # an event that is not an alert (shore power, good morning)
+
+
+@dataclass(frozen=True)
+class Wording:
+    text: str
+    speech: str | None = None  # the same words as the voice should get them (respelled names)
+    id: uuid.UUID | None = None
+
+
+WordingFn = Callable[[WordingRequest], Awaitable[Wording | None]]
+SpeechFn = Callable[[str], Awaitable[str | None]]
+SpokenFn = Callable[[uuid.UUID], Awaitable[None]]
+_wording: dict[str, Callable] = {}
+WORDING_SECONDS = 1.5  # after this the original words are used
+
+
+def register_wording(reword: WordingFn, pronounce: SpeechFn, spoken: SpokenFn) -> None:
+    _wording.update(reword=reword, pronounce=pronounce, spoken=spoken)
+
+
+async def _wording_call(name: str, *args):
+    """Run a wording hook within the time limit. Any problem means: no rewording."""
+    fn = _wording.get(name)
+    if fn is None:
+        return None
+    try:
+        async with asyncio.timeout(WORDING_SECONDS):
+            return await fn(*args)
+    except TimeoutError:
+        log.warning("announcement wording (%s) took too long, using the original words", name)
+    except Exception:  # noqa: BLE001
+        log.exception("announcement wording (%s) failed, using the original words", name)
+    return None
+
+
+_ALERT_FIELDS = ("key", "module", "severity", "title", "detail", "entity_id", "raised_at", "cleared_at")
+
+
+class _Reworder:
+    """Rewords one event for every speaker that will use Atlas: asked once, so they all say the same.
+
+    Critical announcements never get here in any form: they keep their original words and are not delayed."""
+
+    def __init__(self, s: AnnouncementSettings, kind: str, severity: str, now: datetime, alert: Alert | None = None,
+                 authored: bool = False, event_id: str | None = None) -> None:
+        self.s, self.kind, self.severity, self.now, self.authored, self.event_id = s, kind, severity, now, authored, event_id
+        self.alert = {f: getattr(alert, f) for f in _ALERT_FIELDS} if alert is not None else None
+        self._asked: dict[str, Wording | None] = {}
+
+    async def apply(self, d: Delivery, dest: Destination, authored: bool = False) -> None:
+        if d.status != "queued" or self.severity == "critical" or d.severity == "critical" or not _speaks_atlas(self.s, dest):
+            return
+        if authored:  # this speaker has words of its own
+            d.speech_text = await _wording_call("pronounce", d.message)
+            return
+        if d.message not in self._asked:
+            self._asked[d.message] = await _wording_call("reword", WordingRequest(
+                self.kind, self.severity, d.message, self.now, self.alert, self.authored, self.event_id))
+        w = self._asked[d.message]
+        if w is not None:
+            d.original_message, d.message, d.speech_text, d.wording_id = d.message, w.text, w.speech, w.id
+
+
+def _speaks_atlas(s: AnnouncementSettings, dest: Destination) -> bool:
+    """Routine announcements on this speaker are meant to be in Atlas's voice (also when Piper has to step in)."""
+    return dest.voice == voices.ATLAS and s.atlas_enabled and s.atlas_routine and voices.PROVIDERS[voices.ATLAS].available()
 
 
 # ---- queueing ---------------------------------------------------------------------------------------------
@@ -358,6 +443,7 @@ async def handle_raised(session: AsyncSession, evt: Event, now: datetime | None 
         tz = await local_tz(session)
         local = now.astimezone(tz)
         ov = await override_for(session, alert)
+        reword = _Reworder(s, "alert", alert.severity, now, alert, authored=bool(ov and ov.authored))
         for dest in s.destinations if not (ov and ov.mode == "skip") else []:
             if not dest.enabled:
                 continue
@@ -391,6 +477,7 @@ async def handle_raised(session: AsyncSession, evt: Event, now: datetime | None 
                 st = AlertState(alert_id=alert.id, destination_key=dest.key, alert_key=alert.key, first_at=now, repeats=0)
                 session.add(st)
             st.severity, st.last_at, st.repeats = alert.severity, now, 0
+            await reword.apply(d, dest, authored=bool(dest.message_template) and not (ov and ov.text))
             out.append(await enqueue(session, s, d, now))
     _mark(session, evt, now)
     await session.commit()
@@ -398,12 +485,14 @@ async def handle_raised(session: AsyncSession, evt: Event, now: datetime | None 
 
 
 async def queue_text(session: AsyncSession, text: str, destinations: list[str] | None, *, kind: str = "alert",
-                     alert: Alert | None = None, severity: str | None = None, now: datetime | None = None) -> list[Delivery]:
+                     alert: Alert | None = None, severity: str | None = None, now: datetime | None = None,
+                     authored: bool = False, event_id: str | None = None) -> list[Delivery]:
     """Queue a message chosen by another module or an alert rule's "announce" action.
 
     destinations None = every enabled destination. With kind "alert" and an alert, the once-per-severity rule
     applies (an alert already announced at this level on a destination is not queued again there), so an
     alert rule and the destination filters never both speak the same alert. Quiet hours apply. Commits.
+    authored: a person wrote the text, so Atlas doesn't reword it. event_id: what happened, when there is no alert.
     """
     now = now or ha_cache.now()
     s = await _settings_db(session)
@@ -413,6 +502,7 @@ async def queue_text(session: AsyncSession, text: str, destinations: list[str] |
     text = logic.clean_text(text)
     if not text:
         return out
+    reword = _Reworder(s, kind, sev, now, alert, authored, event_id)
     for dest in s.destinations:
         if not dest.enabled or (destinations is not None and dest.key not in destinations):
             continue
@@ -428,6 +518,7 @@ async def queue_text(session: AsyncSession, text: str, destinations: list[str] |
         if logic.quiet_blocks(local, dest.quiet_hours, dest.quiet_start, dest.quiet_end, dest.quiet_allow, sev,
                               "repeat" if kind == "repeat" else "alert"):
             d.status, d.detail, d.finished_at = "skipped", "Quiet hours.", now
+        await reword.apply(d, dest)
         out.append(await enqueue(session, s, d, now))
     try:
         await session.commit()
@@ -462,6 +553,7 @@ async def handle_cleared(session: AsyncSession, evt: Event, now: datetime | None
         local = now.astimezone(tz)
         states = (await session.execute(select(AlertState).where(AlertState.alert_id == alert_id,
                                                                  AlertState.recovery_at.is_(None)))).scalars().all()
+        reword = _Reworder(s, "recovery", "info", now, alert)
         for st in states:
             st.recovery_at = now
             dest = s.destination(st.destination_key)
@@ -476,6 +568,7 @@ async def handle_cleared(session: AsyncSession, evt: Event, now: datetime | None
             if logic.quiet_blocks(local, dest.quiet_hours, dest.quiet_start, dest.quiet_end, dest.quiet_allow, "info",
                                   "recovery"):
                 d.status, d.detail, d.finished_at = "skipped", "Quiet hours.", now
+            await reword.apply(d, dest)
             out.append(await enqueue(session, s, d, now))
     _mark(session, evt, now)
     await session.commit()
@@ -569,6 +662,11 @@ def _urgent(d: Delivery) -> bool:
     return d.severity == "critical" or d.kind == "repeat"
 
 
+def _say(d: Delivery) -> str:
+    """The words for the voice: the message, with names respelled when somebody set a pronunciation."""
+    return d.speech_text or d.message
+
+
 async def _critical_waiting(session: AsyncSession, key: str) -> bool:
     return bool(await session.scalar(select(func.count()).select_from(Delivery).where(
         Delivery.destination_key == key, Delivery.status == "queued",
@@ -590,7 +688,7 @@ async def _piper_because(session: AsyncSession, s: AnnouncementSettings, dest: D
     by_person = d.kind == "test" or (d.kind == "manual" and d.requested_by is not None)
     if not by_person and not s.atlas_routine:
         return "routine_off"
-    if not provider.supports(voices.Utterance(d.message)):
+    if not provider.supports(voices.Utterance(_say(d))):
         return "unsupported_text"
     if voices.outcome(d.id) is None and not voices.rendering(d.id):
         if voices.paused(dest.voice) and d.kind != "test":
@@ -656,6 +754,8 @@ async def process_queue(session: AsyncSession, registry, now: datetime | None = 
 
 async def _process(session: AsyncSession, registry, now: datetime | None) -> list[Delivery]:
     now = now or ha_cache.now()
+    if registry is not None:
+        _registry_ref["registry"] = registry
     s = settings_from(registry)
     armed = await armed_at(session)
     changed = False
@@ -709,19 +809,24 @@ async def _process(session: AsyncSession, registry, now: datetime | None) -> lis
             if reason is None:
                 made = voices.outcome(d.id)
                 if made is None:
-                    voices.start(d.id, dest.voice, voices.Utterance(d.message))
+                    voices.start(d.id, dest.voice, voices.Utterance(_say(d)))
                 if made is None or await _critical_waiting(session, key):
                     taken.discard(key)
                     generating.add(key)
                     continue
                 reason = made.reason
         clip = made.clip if made else None
+        # Meant for Piper after all (the alert became critical, or Atlas was turned off meanwhile): original words.
+        # When Atlas was meant to speak but can't, Piper says what Atlas would have said.
+        words = {}
+        if dest.voice == voices.PIPER or reason in voices.BY_DESIGN:
+            words = {"message": d.original_message or d.message, "original_message": None, "speech_text": None, "wording_id": None}
         # Claimed in one statement: if it was cancelled in the meantime, it is not sent.
         claimed = await session.execute(
             update(Delivery).where(Delivery.id == d.id, Delivery.status == "queued")
             .values(status="sending", sent_at=ha_cache.now(), voice_requested=dest.voice,
                     voice_used=dest.voice if clip else voices.PIPER, voice_reason=reason,
-                    voice_ms=made.ms if made else None, voice_cached=clip.cached if clip else None)
+                    voice_ms=made.ms if made else None, voice_cached=clip.cached if clip else None, **words)
             .execution_options(synchronize_session=False))
         await session.commit()
         await session.refresh(d)
@@ -733,9 +838,9 @@ async def _process(session: AsyncSession, registry, now: datetime | None) -> lis
         try:
             if player is None:
                 raise PlaybackError(f"No player for destination kind {dest.type}.")
-            d.detail, d.status = (await player(session, registry, s, dest, d.message, clip))[:500], "accepted"
+            d.detail, d.status = (await player(session, registry, s, dest, _say(d), clip))[:500], "accepted"
             speaking = (2.0 + clip.duration_seconds + s.gap_seconds if clip  # the clip's length is known
-                        else logic.speaking_seconds(d.message, s.seconds_per_word, s.gap_seconds))
+                        else logic.speaking_seconds(_say(d), s.seconds_per_word, s.gap_seconds))
             _busy_until[key] = _time.monotonic() + speaking
         except PlaybackError as exc:
             d.status, d.detail = "failed", str(exc)[:500]
@@ -744,6 +849,8 @@ async def _process(session: AsyncSession, registry, now: datetime | None) -> lis
             d.status, d.detail = "failed", f"Unexpected error: {exc.__class__.__name__}"
         d.finished_at = ha_cache.now()
         await session.commit()
+        if d.status == "accepted" and d.wording_id is not None:
+            await _wording_call("spoken", d.wording_id)
         attempted.append(d)
         changed = True
     await _housekeeping(session, s, now)
@@ -765,7 +872,8 @@ router = APIRouter(prefix="/api/announcements", tags=["announcements"])
 def delivery_out(d: Delivery) -> dict:
     return {"id": str(d.id), "kind": d.kind, "destination_key": d.destination_key, "destination_name": d.destination_name,
             "alert_id": str(d.alert_id) if d.alert_id else None, "alert_key": d.alert_key, "severity": d.severity,
-            "module": d.module, "message": d.message, "priority": d.priority, "status": d.status, "detail": d.detail,
+            "module": d.module, "message": d.message, "original_message": d.original_message,
+            "priority": d.priority, "status": d.status, "detail": d.detail,
             "created_at": d.created_at, "sent_at": d.sent_at, "finished_at": d.finished_at,
             "voice_requested": d.voice_requested, "voice_used": d.voice_used, "voice_reason": d.voice_reason,
             "voice_reason_text": voices.REASON_TEXT.get(d.voice_reason) if d.voice_reason else None,
@@ -866,7 +974,10 @@ async def repeat(delivery_id: uuid.UUID, request: Request, user: User = Depends(
     now = ha_cache.now()
     # A critical message stays critical, so it is said again at once and never waits for a generated voice.
     severity = "critical" if old.severity == "critical" else "info"
-    d = await enqueue(db, s, _new("manual", dest, severity, old.message, now, by=user.id), now)
+    again = _new("manual", dest, severity, old.message, now, by=user.id)
+    if severity != "critical":
+        again.speech_text = old.speech_text  # the exact same words; only the audio may be made again
+    d = await enqueue(db, s, again, now)
     audit.record(db, "announcement.repeat", actor_id=user.id, target=f"{MODULE}:{dest.key}",
                  detail={"of": str(old.id), "message": old.message[:120]})
     return {"deliveries": await _queue_now(db, reg, [d]), "note": ACCEPTED_NOTE}
@@ -917,9 +1028,12 @@ async def announce(body: ManualIn, request: Request, user: User = Depends(curren
                                          "message": f"Unknown destination {', '.join(unknown)}." if unknown
                                          else "No destination is turned on."})
     now = ha_cache.now()
-    out = [await enqueue(db, s, _new("manual", d, "info", logic.render(s.template_manual, {"message": body.message,
-                                                                                         "destination": d.name}),
-                                     now, by=user.id), now) for d in dests]
+    new = [_new("manual", d, "info", logic.render(s.template_manual, {"message": body.message, "destination": d.name}), now,
+                by=user.id) for d in dests]
+    for n, d in zip(new, dests, strict=True):  # a person's own words are never changed, only names respelled for the voice
+        if d.voice == voices.ATLAS and s.atlas_enabled:
+            n.speech_text = await _wording_call("pronounce", n.message)
+    out = [await enqueue(db, s, n, now) for n in new]
     if not any(d.message for d in out):
         raise HTTPException(400, detail={"code": "empty", "message": "Nothing to say."})
     audit.record(db, "announcement.manual", actor_id=user.id, target=MODULE,
@@ -1027,7 +1141,7 @@ async def clear_queue(request: Request, user: User = Depends(require_role(Role.a
 
 
 manifest = ModuleManifest(
-    id=MODULE, name="Announcements", version="0.3.0",
+    id=MODULE, name="Announcements", version="0.4.0",
     description="Speaks alerts on Home Assistant speakers (Piper TTS or the Atlas voice, Sonos announce with music resuming): "
                 "per-speaker volume, severity and module filters, quiet hours, cool-downs, templates, recovery messages, repeats "
                 "for unacknowledged critical alerts, manual and test announcements, a log of everything spoken "
@@ -1045,5 +1159,6 @@ manifest = ModuleManifest(
 def _reset() -> None:
     """Tests: forget in-memory state."""
     _busy_until.clear()
+    _registry_ref.clear()
     voices._reset()
     _maintenance["at"] = 0.0

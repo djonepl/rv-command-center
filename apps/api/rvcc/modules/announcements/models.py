@@ -44,6 +44,10 @@ class Delivery(Base):
     voice_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)  # why they differ (voices.REASON_TEXT)
     voice_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)  # time to generate the clip
     voice_cached: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    # Atlas's personality (0.35.0). Empty when the alert's own words are spoken.
+    original_message: Mapped[str | None] = mapped_column(Text, nullable=True)  # message before Atlas reworded it
+    speech_text: Mapped[str | None] = mapped_column(Text, nullable=True)  # what the voice gets, when names are respelled
+    wording_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True)  # atlas_activity row, for counting what was used
 
 
 class AlertState(Base):

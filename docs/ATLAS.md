@@ -1,4 +1,142 @@
-# Atlas voice
+This page has two parts: Atlas's personality (what Atlas says) and [the voice](#the-voice-phase-1) (how it sounds).
+
+# Atlas's personality
+
+Since 0.35.0 the **Atlas** module chooses Atlas's words. Settings are under **Settings › Atlas** (admins).
+
+> Before: Attention. Grey Tank 1 approaching full. About 2/3 full (66%). The sensor reports in steps.
+>
+> After: Good morning, humans. Grey tank one is approximately two thirds full. Much washing happening, question?
+
+The dashboard and the alerts keep all technical information. Only the spoken words change.
+
+## How an announcement gets its words
+
+1. A module raises an alert, and the Announcements module decides as before: severity, filters, cool-down, quiet hours, speaker. **None of these rules changed.**
+2. A critical announcement goes out now, with its original words and Piper. It never reaches the steps below.
+3. For a speaker with Atlas's voice, the engine recognises the event (for example `tank.grey.approaching`) and reads the current values from the module that owns them.
+4. It picks an approved phrase from the local database, fills in the values and stores the choice.
+5. The Atlas renderer and Home Assistant do the rest, exactly as described in Phase 1 below.
+
+Everything here works without the internet. The engine has 1.5 seconds. When it has no answer by then, or anything goes wrong, the original words are spoken.
+
+### Where personality applies
+
+| Announcement | Words |
+|---|---|
+| Info, warnings, cleared messages on Atlas speakers | Atlas's |
+| Atlas can't speak (renderer offline, slow) | Atlas's words, said by Piper |
+| Critical alerts and their reminders, on any speaker | Original, always |
+| Speakers set to Piper | Original |
+| Typed messages, Say again | Exactly as typed or said before |
+| Messages written in rules, automations, device settings or a speaker's template | As written. A switch can add a word or two around those from rules, automations and devices |
+
+It needs **Use Atlas** and **Also for info alerts, warnings and automations**. **Settings › Atlas › General** says what is missing.
+
+### How much character
+
+- News and good news may use the full intensity from the settings (75% by default). Warnings get 85% of it.
+- The same alert again within 12 hours: at most 40%. From the third time on only plain phrases.
+- Soon after another announcement, and for warnings while driving, Atlas is calmer.
+- None of the last three phrases for an event is used again while there is another. Catchphrases heard in the last four announcements become unlikely.
+- "Good morning, humans." comes once per part of the day, with the first alert, never at night.
+- Several speakers say the same words.
+
+### What Atlas knows
+
+Time of day, parked or traveling, weather, internet, shore power, battery, doors, inside temperature, tanks and propane, as far as the modules report them **now**. Old or missing readings are left out: a phrase that needs a value nobody knows is not used. **Settings › Atlas › Personality** shows the current list.
+
+## The library
+
+371 built-in phrases for 54 events, at least six each. In **Announcement library** an admin can edit, turn off, listen, add, generate, approve, reject and restore.
+
+- `{tank}`, `{level}` and so on are filled in with current values. Unknown or missing placeholders are refused.
+- Built-in phrases can be turned off or changed, not deleted. An RVCC update refreshes the ones nobody changed.
+- An alert without phrases of its own uses those of its kind, or the general ones around its own text.
+
+## Family profiles
+
+Lukas, Erica, Oliver, Owen, Phoebe and Memphis are entered once by the update; after that they are ordinary profiles to edit or delete. Names are only used in messages for somebody (**Announcements › Say something**: Dinner is ready, Time to leave and so on). Atlas never says that a person caused something. A pronunciation only changes what the voice gets, not the logs.
+
+## Optional announcements, off by default
+
+- **Shore power stopped / is back**, from the inverter's input voltage, after two minutes.
+- **Good morning** at a time you choose.
+
+Both follow quiet hours.
+
+## OpenAI (optional)
+
+OpenAI can write new phrases. It is **off by default** and never needed to speak.
+
+- **When:** an admin presses **Generate more with AI**, or a new kind of event was seen (up to five phrases, one event per five minutes at most, a failure is tried again after six hours).
+- **Approval:** new phrases wait as "pending" and are never spoken before an admin approves them. Until then the existing ones are used.
+- **Checks:** right placeholders, length, no numbers, addresses, names or words that wake another assistant.
+- **It only returns text.** Nothing connects it to equipment, automations or settings.
+
+### What is sent
+
+The instructions for Atlas's style, a neutral description of the kind of event, the names and meaning of its placeholders, and up to twelve built-in or generated phrases that nobody edited. **Never** readings, alert texts, names, places, positions, tokens or your own phrases. Events you named yourself (alert rules) need a description you write for this purpose; it is refused when it contains a family name, address, position or entity id. Requests ask OpenAI not to store them (`store: false`).
+
+### Set-up
+
+1. Make a key at platform.openai.com, in a project of its own. Setting a low limit there as well is wise.
+2. Either enter it under **Settings › Atlas › Intelligence**, or as a file on the server, which wins and is not in the database or its backups:
+
+   ```sh
+   sudo install -m 0400 -o 10001 -g 10001 /dev/stdin /opt/rvcc-secrets/openai_api_key
+   ```
+
+   Paste the key, press Enter and then Ctrl+D. The folder is the one from the voice set-up below. `RVCC_OPENAI_API_KEY_FILE` changes the path inside the container.
+3. Press **Test connection**. It checks the key and the model and costs nothing.
+4. Turn on **Generate phrases with OpenAI**.
+
+A key entered in the app is stored like the other device passwords: in the database, never returned by the API or shown again.
+
+### Spending limits
+
+| Limit | Default |
+|---|---|
+| Monthly budget | $5.00 |
+| Requests per day | 20 |
+| Model | `gpt-6-luna`, $0.10 in and $0.50 out per million tokens |
+| Most one request can cost with that model | about half a cent |
+
+- Before a request, the most it could cost is reserved in the database under a lock, so two requests can't both spend the last cent. If it doesn't fit, nothing is sent.
+- Afterwards the reservation becomes the real cost from the reported tokens, plus 10%. If the answer never arrives, the full reservation stays counted.
+- Requests are never repeated by themselves.
+- A model without a known price can't be used until you enter one. Prices are from [OpenAI's list](https://developers.openai.com/api/docs/pricing) on 2026-12-26; check them when you change the model.
+- The month and day are UTC. A new month starts at zero.
+- These are RVCC's estimates. OpenAI's bill is what counts.
+
+## Deploying 0.35.0
+
+1. Back up: `docker exec rvcc-db-1 pg_dump -U rvcc -Fc rvcc > ~/rvcc-backups/rvcc-$(date +%Y%m%d-%H%M%S).dump`
+2. **Pull and redeploy** in Portainer. Migration 0029 runs on start. No new variable is needed.
+3. Open **Settings › Atlas**. General should say **Active**.
+
+## Rolling back the personality
+
+1. **At once, in the app:** turn off **Personality**, or the whole Atlas module under Modules. Atlas's voice then says the original words again.
+2. **Back to 0.34.0:** make a backup, revert the pull request on `main`, run `docker exec rvcc-api-1 alembic downgrade 0028`, then **Pull and redeploy** straight away. The downgrade deletes the library, the profiles, the activity and the spending record; the announcement history stays.
+
+## For developers
+
+- `rvcc/modules/atlas/`: `events.py` (occasions and placeholders), `library.py` (phrases), `facts.py` (values per alert), `context.py` (what is known now), `templates.py` (checks, filling, weights), `engine.py` (choice), `ai.py` (generation and budget). `rvcc/adapters/openai.py` is the only code that contacts OpenAI.
+- The Announcements module knows nothing about Atlas's personality. It offers `register_wording()`: rewording, pronunciation, and a note that something was spoken.
+- Migration 0029: tables `atlas_templates`, `atlas_activity`, `atlas_family`, `atlas_event_types`, `atlas_ai_requests`, `atlas_state`, and three columns that may be empty on `announcements_deliveries`.
+
+### Prepared for later, not built
+
+| Later | Builds on |
+|---|---|
+| Briefings, trips, campgrounds, maintenance, water and propane predictions | A source in `context.SOURCES`, an event in `events.py`, phrases in the library |
+| Polish | `language` on templates and profiles. The voice speaks English only, so Polish can't be chosen as the primary language yet |
+| Memories | A table of its own with approval per memory. Nothing is remembered about conversations now |
+| Two-way voice, TV | The same engine and the voice providers in `voices.py` |
+| Controlling equipment | Would go through the existing permission checks of each module, with a person's confirmation. Atlas has no such path today |
+
+# The voice (Phase 1)
 
 Atlas is our own text-to-speech voice (a custom-trained Piper model). It runs as a separate container, the **Atlas renderer**, on the same Docker host and works without the internet. Since 0.33.0 the Announcements module can speak with it.
 
@@ -18,7 +156,7 @@ The clip is made just before playing because its address works for 180 seconds. 
 
 | Message | Voice on an Atlas speaker |
 |---|---|
-| Typed by a person, Say again, tests | Atlas |
+| Typed by a person, Say again, family messages, tests | Atlas |
 | Info alerts, warnings, cleared messages, automations | Piper, until **Also for info alerts, warnings and automations** is on |
 | Critical alerts, reminders, critical automations | **Always Piper**, at once |
 
@@ -30,7 +168,7 @@ The clip is made just before playing because its address works for 180 seconds. 
 
 ### Fallback to Piper
 
-Piper says the original text, with the speaker's volume, when Atlas is not set up, offline, busy or too slow, rejects the token, or answers something RVCC doesn't accept, and when the text is longer than 300 characters or has unprintable characters. The reason is in the history.
+Piper says the same text, with the speaker's volume, when Atlas is not set up, offline, busy or too slow, rejects the token, or answers something RVCC doesn't accept, and when the text is longer than 300 characters or has unprintable characters. The reason is in the history.
 
 - The renderer gets one request per message. After a timeout it is skipped for a minute, so a hanging renderer doesn't slow down every message. A test always tries it.
 - Fallback happens only **before** Home Assistant is called. If Home Assistant's answer is an error or unclear, the message is marked failed and not sent again, because the speaker may already have played it.
@@ -120,7 +258,7 @@ The renderer is attached to `rvcc_default`, which belongs to the RVCC stack. **P
 2. Remove and recreate the RVCC stack.
 3. Run `docker compose up -d` in `/opt/atlas-renderer`.
 
-## Rollback
+## Rolling back the voice
 
 Take the smallest step that solves the problem. Everything returns to Piper in each case.
 
@@ -161,4 +299,4 @@ Migration 0027 adds five columns that may be empty to `announcements_deliveries`
 - `rvcc/modules/announcements/voices.py`: the voice providers and the background generation (two at a time). A new voice is a class with `available`, `supports`, `timeout` and `render`, an entry in `PROVIDERS`, and an option in `Destination.voice`.
 - The queue in `announcements/__init__.py` decides who may use a voice and always sends the final call.
 
-Phase 2 (personality, templates, languages) belongs in front of `render()`: a step that turns one `Utterance` into another within the same time limit, while Piper keeps the original text as the fallback. Nothing of that exists yet, and nothing here uses a cloud service.
+Rewording happens before `render()`, in the Atlas module (see the first part of this page).

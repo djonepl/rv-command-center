@@ -4,7 +4,7 @@ import type { Delivery } from "./types";
 
 const d = (over: Partial<Delivery>): Delivery => ({
   id: "1", kind: "manual", destination_key: "kitchen", destination_name: "Kitchen", alert_id: null, alert_key: null, severity: "info",
-  module: null, message: "Dinner", priority: 25, status: "accepted", detail: null, created_at: "", sent_at: null, finished_at: null,
+  module: null, message: "Dinner", original_message: null, priority: 25, status: "accepted", detail: null, created_at: "", sent_at: null, finished_at: null,
   voice_requested: "piper", voice_used: "piper", voice_reason: null, voice_reason_text: null, voice_fallback: false, voice_ms: null, voice_cached: null,
   generating: false, ...over,
 });

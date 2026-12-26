@@ -13,7 +13,7 @@ export function useAnnouncementsOn(): boolean {
 
 /** Where a spoken line came from: the alert (and whether it has cleared since), or who asked for it. */
 function source(d: SpokenItem): string {
-  if (d.kind === "manual") return "Typed by a person";
+  if (d.kind === "manual") return d.original_message ? `Atlas's words for “${d.original_message}”` : "Typed by a person";
   if (d.kind === "test") return "Test";
   const name = d.alert_title ?? d.alert_key ?? "";
   const base = d.kind === "recovery" ? `Cleared: ${name}` : d.kind === "repeat" ? `Reminder: ${name}` : name;

@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { useEffect, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, errorMessage, post, put } from "../core/api";
@@ -28,6 +29,7 @@ const CUSTOM_SETTINGS: Record<string, (m: ModuleInfo) => ReactNode> = {
   outlets: (m) => <><ModuleSettings module={m} /><OutletsSettingsEditor /></>,
   announcements: (m) => <><ModuleSettings module={m} /><AnnouncementsSettingsEditor /></>,
   email_reports: (m) => <><ModuleSettings module={m} /><RecipientsSettings /></>,
+  atlas: () => <p><Link to="/settings/atlas" className="button-link">Open Settings › Atlas</Link></p>,
   sonos: (m) => <><ModuleSettings module={m} /><SonosSettingsEditor /></>,
 };
 

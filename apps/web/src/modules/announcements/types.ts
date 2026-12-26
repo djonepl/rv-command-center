@@ -12,6 +12,8 @@ export interface Delivery {
   severity: Severity;
   module: string | null;
   message: string;
+  /** The words before Atlas rephrased them, or null when they were not changed. */
+  original_message: string | null;
   priority: number;
   status: DeliveryStatus;
   detail: string | null;

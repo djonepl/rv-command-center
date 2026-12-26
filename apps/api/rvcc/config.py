@@ -28,6 +28,9 @@ class Settings(BaseSettings):
     atlas_media_url: str = "http://10.100.0.11:8098"  # where the speakers fetch the clips
     atlas_token_file: str = "/run/secrets/atlas_token"
     atlas_timeout_seconds: float = 15.0
+    # Optional OpenAI key for generating Atlas's announcement templates (docs/ATLAS.md). A key in this file is used
+    # before one entered in the app.
+    openai_api_key_file: str = "/run/secrets/openai_api_key"
 
     # A typing mistake in an optional voice must not keep the RV's server from starting.
     @field_validator("atlas_enabled", mode="before")

@@ -261,7 +261,8 @@ async def announce(session: AsyncSession, registry, a: Action, alert: dict) -> N
     if missing:
         raise RuntimeError(f"unknown announcement destination {', '.join(missing)}")
     queued = await ann.queue_text(session, text, a.destinations or None, kind="manual" if test or row is None else "alert",
-                                  alert=None if test else row, severity=alert.get("severity") or "info")
+                                  alert=None if test else row, severity=alert.get("severity") or "info",
+                                  authored=bool(a.message) or test or row is None)
     if not queued:
         raise RuntimeError("nothing queued (no enabled destination, or already announced)")
 

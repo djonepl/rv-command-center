@@ -44,6 +44,8 @@ services:
       RVCC_ATLAS_MEDIA_URL: ${RVCC_ATLAS_MEDIA_URL:-http://10.100.0.11:8098}
       RVCC_ATLAS_TOKEN_FILE: ${RVCC_ATLAS_TOKEN_FILE:-/run/secrets/atlas_token}
       RVCC_ATLAS_TIMEOUT_SECONDS: ${RVCC_ATLAS_TIMEOUT_SECONDS:-15}
+      # Optional: a file with an OpenAI key for generating phrases. Without it the key can be entered in the app.
+      RVCC_OPENAI_API_KEY_FILE: ${RVCC_OPENAI_API_KEY_FILE:-/run/secrets/openai_api_key}
     volumes:
       # Only the archive's data directory, read-only. Never the collector's credentials or SSH key.
       # On SELinux hosts (AlmaLinux) set RVCC_ARCHIVE_MOUNT_OPTS=ro,z. If the directory doesn't exist,

@@ -641,7 +641,8 @@ async def _announce(session: AsyncSession, registry, x: Action, info: dict) -> N
         raise RuntimeError(f"unknown speaker {', '.join(missing)}")
     text = ann_logic.render(x.message, {"title": info.get("title", ""), "detail": info.get("trigger", ""),
                                         "severity": info.get("severity", ""), "module": MODULE, "entity": ""})
-    queued = await ann.queue_text(session, text, x.destinations or None, kind="manual", severity=info.get("severity") or "info")
+    queued = await ann.queue_text(session, text, x.destinations or None, kind="manual", severity=info.get("severity") or "info",
+                                  authored=True)
     if not queued:
         raise RuntimeError("nothing queued (no speaker turned on)")
 
