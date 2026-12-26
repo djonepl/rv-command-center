@@ -193,6 +193,24 @@ the usual gap between the last few, and when the level reached each step afterwa
 "about 1/3 after 1.5 days"). All of it is approximate. Nothing here switches equipment or ticks a
 checklist task.
 
+## Gray tanks left open (0.34.0)
+
+There is no valve sensor, so members and up mark a grey tank as **left open** with a switch on the Tanks
+page (`compass_open_valves`, one row per open period). It is only a note: no valve is operated. While a
+tank is marked open:
+
+- "approaching full" is not raised, and one already raised ends. **Full still alerts**, with a hint to
+  check the valve and the sewer hose.
+- Drops to empty are not dumps, except the first one after opening when the tank already had something
+  in it. A dump logged by hand always counts.
+- Gaps between dumps that touch an open period are left out of the usual gap, and fill steps stop when it
+  was opened.
+
+The mark ends by itself, checked by the 5-minute history job, at the check-out time of a stay
+(Reservations module) or when Trips records that the RV left, whichever comes first. If you stay longer,
+change the stay's departure, or switch it on again. The checklist's RV status flags a tank that is still
+marked open. Black and fresh tanks don't have the switch.
+
 ## Slides, awnings and leveling (0.13.0)
 
 Read only. The slide, awning and leveler sensors report **movement status** (such as "Stopped"),
@@ -232,6 +250,7 @@ example, "Stopped" does not say a slide is in).
   `{"device": "black_1", "kind": "dump", "at": "...", "note": "..."}` (member+),
   `PATCH /api/compass/events/{id}` with `{"dismissed": true}` (member+), `DELETE /api/compass/events/{id}`
   (manual entries only: their author or an admin).
+- `PUT /api/compass/tanks/{key}/valve` with `{"open": true}` (member+, grey tanks only).
 - `GET /api/compass/usage`: per tank last event, days since, average days between, steps since.
 - `GET /api/compass/diagnostics` (admin): raw entities, gateway health, discovered entities.
 - `GET /api/compass/checklist-status`: the read-only facts shown on the checklist.

@@ -236,7 +236,7 @@ async def tanks(c: Ctx) -> Section | None:
     if not c.on("compass"):
         return None
     from rvcc.modules import compass
-    from rvcc.modules.compass import history
+    from rvcc.modules.compass import history, valves
     from rvcc.modules.compass.models import CompassEvent
 
     s = compass.settings_from(c.registry)
@@ -244,7 +244,9 @@ async def tanks(c: Ctx) -> Section | None:
     if not devs:
         return None
     levels = await history.series(c.session, list(devs), c.start, c.end)
-    rows = [(d.name, f"{levels[k][-1][1]:.0f}%") for k, d in devs.items() if levels.get(k) and levels[k][-1][1] is not None]
+    opened = {k for k, ps in (await valves.periods(c.session, list(devs))).items()
+              if any(a < c.end and (b is None or b >= c.end) for a, b in ps)}
+    rows = [(d.name, f"{levels[k][-1][1]:.0f}%{', valve left open' if k in opened else ''}") for k, d in devs.items() if levels.get(k) and levels[k][-1][1] is not None]
     events = (await c.session.execute(select(CompassEvent).where(
         CompassEvent.device_key.in_(list(devs)), CompassEvent.dismissed.is_(False), CompassEvent.at >= c.start,
         CompassEvent.at < c.end).order_by(CompassEvent.at))).scalars().all()

@@ -3,7 +3,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import BigInteger, Boolean, DateTime, Float, ForeignKey, Index, Integer, LargeBinary, String
+from sqlalchemy import BigInteger, Boolean, DateTime, Float, ForeignKey, Index, Integer, LargeBinary, String, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from rvcc.db import Base
@@ -61,3 +61,21 @@ class CompassEvent(Base):
     dismissed: Mapped[bool] = mapped_column(Boolean, default=False)
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("core_users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class CompassOpenValve(Base):
+    """A period in which a grey tank's valve was left open, as marked by hand (there is no valve sensor).
+
+    closed_at is None while it is open. closed_by: "person", "check_out" (the stay ended) or "departure"
+    (the RV left the place).
+    """
+
+    __tablename__ = "compass_open_valves"
+    __table_args__ = (Index("ux_compass_open_valves_open", "device_key", unique=True,
+                            postgresql_where=text("closed_at IS NULL")),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    device_key: Mapped[str] = mapped_column(String(32), index=True)
+    opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    closed_by: Mapped[str | None] = mapped_column(String(16), nullable=True)

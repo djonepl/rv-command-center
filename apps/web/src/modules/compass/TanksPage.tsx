@@ -10,6 +10,7 @@ import { since } from "../tbb_power/data";
 import { HealthPanel } from "./Health";
 import { TankEvents, TankUsage } from "./Events";
 import { TankRow, tankTypeLabel } from "./Tanks";
+import { TankValves } from "./Valves";
 import { LeakSection } from "../smart_devices/LeakSection";
 import { isTank, levelLabel, pctText, runtime, useCompass, useCompassHistory } from "./data";
 
@@ -35,6 +36,7 @@ export function TanksPage() {
       {tanks.length === 0 ? <p className="muted">No tanks are enabled.</p> : (
         <div className="tile"><TankRow tanks={tanks} size={1.35} now={now} /></div>
       )}
+      <TankValves tanks={tanks} />
       <p className="muted small">
         The tank sensors report in steps (empty, about 1/3, about 2/3, full), not a precise level. Gallons only appear
         when you enter a tank's own capacity, and are estimates.
@@ -48,7 +50,7 @@ export function TanksPage() {
                 <td className="cp-t-name">{t.name}</td>
                 <td className="cp-t-type">{tankTypeLabel(t)}</td>
                 <td className="cp-t-level">{t.available ? `${pctText(t.value)} · ${t.fill_label}` : t.found ? `Unavailable (${t.state})` : "Not found"}</td>
-                <td className="cp-t-status">{levelLabel(t) ?? (t.available ? "Normal" : "—")}</td>
+                <td className="cp-t-status">{levelLabel(t) ?? (t.valve_open ? "Left open" : t.available ? "Normal" : "—")}</td>
                 <td className="tbb-entity"><code>{t.entity_id}</code></td>
                 <td className="nowrap cp-t-changed">{t.last_changed ? since(t.last_changed, now) : "—"}</td>
               </tr>

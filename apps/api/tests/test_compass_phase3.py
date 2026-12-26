@@ -3,16 +3,18 @@ status and the read-only checklist panel. Against a mocked Home Assistant."""
 
 from datetime import timedelta
 
-from sqlalchemy import text
+from sqlalchemy import select, text
 
 from rvcc.db import db
 from rvcc.modules import compass
 from rvcc.modules.compass import events as ev
 from rvcc.modules.compass import history as hist
-from rvcc.modules.compass.models import CompassEvent, CompassSample
+from rvcc.modules.compass.models import CompassEvent, CompassOpenValve, CompassSample
 from rvcc.modules.homeassistant import cache as ha_cache
+from rvcc.modules.reservations.models import Stay
+from rvcc.modules.trips.models import TripStop
 
-from .test_compass import GD, argus, make_user, setup, st  # noqa: F401  (argus is a fixture)
+from .test_compass import GD, alerts_now, argus, make_user, poll, set_entity, setup, st  # noqa: F401  (argus is a fixture)
 
 H = timedelta(hours=1)
 SETTLE = timedelta(minutes=20)
@@ -215,3 +217,141 @@ async def test_events_table_exists():
         s.add(CompassEvent(device_key="x", kind="dump", at=ha_cache.now(), source="manual", note="", dismissed=False,
                            created_at=ha_cache.now()))
         await s.commit()
+
+
+# ---- grey tanks left open --------------------------------------------------------------------------
+def test_open_valve_drops_are_not_dumps_except_the_first():
+    now = ha_cache.now()
+    t0 = now - timedelta(days=2)
+    points = pts(t0, 66, 0, 33, 0, 33, 0)
+    opened = [(t0 + H / 2, t0 + 4.5 * H)]  # opened with 66 % in it, closed at 33 %
+    assert [f.at for f in ev.infer(points, "grey", SETTLE, now, opened)] == [t0 + H, t0 + 5 * H]
+    assert [f.at for f in ev.infer(points, "grey", SETTLE, now, [(t0 + H / 2, None)])] == [t0 + H]
+    assert len(ev.infer(points, "grey", SETTLE, now)) == 3
+    late = [(now - 5 * H, 33.0), (now - timedelta(minutes=5), 0.0)]
+    assert ev.pending(late, "grey", SETTLE, []) is not None
+    assert ev.pending(late, "grey", SETTLE, [], [(now - 6 * H, None)]) is None
+
+
+def test_usage_leaves_open_time_out():
+    now = ha_cache.now()
+
+    def ago(d):
+        return now - timedelta(days=d)
+
+    events = [{"kind": "dump", "at": ago(d)} for d in (20, 16, 6)]
+    points = [(ago(6), 0.0), (ago(5), 33.0), (ago(1), 66.0)]
+    u = ev.usage(points, events, "grey", now, [(ago(15), ago(8)), (ago(2), None)])
+    assert u["average_days_between"] == 4.0  # not the 10 days that include the open week
+    assert [s["level"] for s in u["steps_since_event"]] == [33.0]
+
+
+async def valve(client, key, is_open):
+    return await client.put(f"/api/compass/tanks/{key}/valve", json={"open": is_open})
+
+
+async def tank(client, key):
+    return next(d for d in (await client.get("/api/compass/current")).json()["devices"] if d["key"] == key)
+
+
+async def test_marking_a_grey_tank_open_quiets_it(admin, app, argus, make_client):
+    grey = f"sensor.{GD}_grey_tank_1_level"
+    set_entity(argus, grey, 66)
+    await setup(admin, app)
+    assert (await admin.post("/api/alerts/evaluate")).status_code == 204
+    assert "compass:tank:grey_1" in {c.key for c in await alerts_now(app)}
+
+    assert (await valve(admin, "black_1", True)).status_code == 422
+    assert (await valve(admin, "nope", True)).status_code == 404
+    viewer = await make_user(admin, make_client, "kiddo", "viewer")
+    assert (await valve(viewer, "grey_1", True)).status_code == 403
+    member = await make_user(admin, make_client, "teen", "member")
+    r = await valve(member, "grey_1", True)
+    assert r.status_code == 200 and r.json()["valve_open"]["since"] and r.json()["severity"] is None
+    since = r.json()["valve_open"]["since"]
+    assert (await valve(admin, "grey_1", True)).json()["valve_open"]["since"] == since  # already open: unchanged
+    assert (await tank(admin, "grey_2"))["valve_open"] is None and "valve_open" not in await tank(admin, "black_1")
+    assert "compass:tank:grey_1" not in {c.key for c in await alerts_now(app)}  # the raised one ends too
+    item = next(i for i in (await admin.get("/api/compass/checklist-status")).json()["items"] if i["key"] == "grey_1")
+    assert item["severity"] == "warning" and "left open" in item["text"]
+
+    # An open tank should never be full: that still alerts.
+    set_entity(argus, grey, 100)
+    await poll(app)
+    cond = {c.key: c for c in await alerts_now(app)}["compass:tank:grey_1"]
+    assert cond.severity == "critical" and "sewer hose" in cond.detail
+
+    set_entity(argus, grey, 66)
+    await poll(app)
+    assert (await valve(member, "grey_1", False)).json()["valve_open"] is None
+    assert {c.key: c for c in await alerts_now(app)}["compass:tank:grey_1"].severity == "warning"
+
+
+async def test_no_dumps_recorded_while_open(admin, app, argus):
+    await setup(admin, app)
+    async with db.session() as s:
+        s.add(CompassOpenValve(device_key="grey_1", opened_at=ha_cache.now() - timedelta(days=4)))
+        await s.commit()
+    await seed("grey_1", 33, 0, 33, 0)
+    await seed("grey_2", 33, 0)
+    assert await detect(app) == 1
+    evs = (await admin.get("/api/compass/events")).json()["events"]
+    assert [e["device_key"] for e in evs] == ["grey_2"]
+
+
+async def _open_since(hours):
+    async with db.session() as s:
+        s.add(CompassOpenValve(device_key="grey_1", opened_at=ha_cache.now() - timedelta(hours=hours)))
+        await s.commit()
+
+
+async def _run_job(app):
+    from rvcc.core.contract import JobContext
+    await compass.sample_job(JobContext("compass", {}, registry=app.state.registry))
+    async with db.session() as s:
+        return (await s.execute(select(CompassOpenValve).order_by(CompassOpenValve.id.desc()).limit(1))).scalar_one()
+
+
+def _stay(out_at, nights=3):
+    return Stay(name="Full hookups", arrival_date=(out_at - timedelta(days=nights)).date(), departure_date=out_at.date(),
+                check_out_time=out_at.time().replace(second=0, microsecond=0), timezone="UTC", hookups=[], extra={})
+
+
+async def test_mark_ends_at_check_out(admin, app, argus):
+    await setup(admin, app)
+    assert (await admin.post("/api/modules/reservations/enable")).status_code == 200
+    now = ha_cache.now()
+    async with db.session() as s:
+        stay = _stay(now + timedelta(days=1))
+        s.add(stay)
+        await s.commit()
+        await _open_since(30)
+        assert (await _run_job(app)).closed_at is None
+        assert (await tank(admin, "grey_1"))["valve_open"]["ends_at"] is not None
+        out_at = now - 2 * H
+        stay.departure_date, stay.check_out_time = out_at.date(), out_at.time().replace(second=0, microsecond=0)
+        await s.commit()
+    row = await _run_job(app)
+    assert row.closed_by == "check_out" and row.closed_at == out_at.replace(second=0, microsecond=0)
+    # Staying on: switched on again after check-out, it stays on.
+    assert (await valve(admin, "grey_1", True)).status_code == 200
+    assert (await _run_job(app)).closed_at is None
+
+
+async def test_mark_ends_when_the_rv_leaves(admin, app, argus):
+    await setup(admin, app)
+    for m in ("location", "trips"):
+        assert (await admin.post(f"/api/modules/{m}/enable")).status_code == 200
+    now = ha_cache.now()
+    await _open_since(30)
+    stop = dict(name="Site", latitude=30.0, longitude=-97.0, address={}, extra={}, notes="")
+    async with db.session() as s:
+        s.add_all([TripStop(arrived_at=now - 90 * H, departed_at=now - 40 * H, source="auto", **stop),  # before it was opened
+                   TripStop(arrived_at=now - 39 * H, departed_at=now - 3 * H, source="manual", **stop)])
+        await s.commit()
+    assert (await _run_job(app)).closed_at is None
+    async with db.session() as s:
+        s.add(TripStop(arrived_at=now - 39 * H, departed_at=now - H, source="auto", **stop))
+        await s.commit()
+    row = await _run_job(app)
+    assert row.closed_by == "departure" and row.closed_at == now - H

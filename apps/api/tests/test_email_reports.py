@@ -7,12 +7,12 @@ from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
-from sqlalchemy import select
+from sqlalchemy import insert, select
 
 from rvcc.adapters import AdapterError, mailgun
 from rvcc.db import db
 from rvcc.modules import email_reports as er
-from rvcc.modules.compass.models import CompassEvent, CompassSample
+from rvcc.modules.compass.models import CompassEvent, CompassOpenValve, CompassSample
 from rvcc.modules.control_center.models import Alert
 from rvcc.modules.email_reports import data, render, schedule
 from rvcc.modules.email_reports.models import EmailMessage
@@ -345,7 +345,10 @@ async def test_tank_events_and_levels(admin, app):
               CompassEvent(at=at + timedelta(hours=5), dismissed=True, **ev))
     async with db.session() as session:
         sec = await data.tanks(data.Ctx(session, app.state.registry, MONDAY - timedelta(days=7), MONDAY, TZ, MONDAY))
+        await session.execute(insert(CompassOpenValve).values(device_key=d.key, opened_at=at))
+        opened = await data.tanks(data.Ctx(session, app.state.registry, MONDAY - timedelta(days=7), MONDAY, TZ, MONDAY))
     assert sec.rows == [(d.name, "33%")]
+    assert opened.rows == [(d.name, "33%, valve left open")]
     assert sec.items == [f"{d.name} dumped Sat 8:00 AM"]
 
 

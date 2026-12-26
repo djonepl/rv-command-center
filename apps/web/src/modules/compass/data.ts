@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, errorMessage, patch, post } from "../../core/api";
+import { api, errorMessage, patch, post, put } from "../../core/api";
 import type { ChecklistStatus, CompassHistory, CompassNow, DeviceNow, Diagnostics, HealthStatus, KindsInfo, TankEvent, UsageInfo } from "./types";
 
 // Under ["compass"] so the live sync refreshes it whenever Home Assistant reports a change.
@@ -74,6 +74,7 @@ export const isDimmable = (d: DeviceNow) => d.kind === "dimmable_light" || d.kin
 export const inControls = (d: DeviceNow) => isLight(d) && d.show_controls !== false;
 export const onPlan = (d: DeviceNow) => !isLight(d) || d.show_floorplan !== false;
 export const isTank = (d: DeviceNow) => d.kind === "holding_tank";
+export const isGrey = (d: DeviceNow) => isTank(d) && d.tank_type === "grey";
 
 /** Lights grouped by room, rooms in the order of their first light. */
 export function byRoom(devices: DeviceNow[]): [string, DeviceNow[]][] {
@@ -158,6 +159,22 @@ export function useEventActions(onError?: (msg: string) => void) {
     dismiss: useMutation({ mutationFn: ({ id, dismissed }: { id: number; dismissed: boolean }) => patch<TankEvent>(`/api/compass/events/${id}`, { dismissed }), ...done }),
     remove: useMutation({ mutationFn: (id: number) => api(`/api/compass/events/${id}`, { method: "DELETE" }), ...done }),
   };
+}
+
+/** Mark a grey tank's valve as left open, or closed again. */
+export function useValve(onError?: (msg: string) => void) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ key, open }: { key: string; open: boolean }) => put<DeviceNow>(`/api/compass/tanks/${encodeURIComponent(key)}/valve`, { open }),
+    onError: (err) => onError?.(errorMessage(err)),
+    // Returned, so the switch stays in its new position until the fresh state is here.
+    onSettled: () => qc.invalidateQueries({ queryKey: ["compass"] }),
+  });
+}
+
+/** "Dec 26, 8:05 PM". */
+export function dayTime(at: string): string {
+  return new Date(at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
 /** "3.5 days", "1 day", "—". */
