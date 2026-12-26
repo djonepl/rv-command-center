@@ -4,6 +4,25 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-12-26
+
+### Added
+- **Atlas voice**: announcements can be spoken with Atlas, our own offline voice, instead of Home Assistant's Piper. Choose the voice per speaker under **Modules > Announcements**. It is off until it is set up on the server and turned on. See [docs/ATLAS.md](docs/ATLAS.md).
+- **Atlas Voice settings**: connection and renderer status, the last voice made (time, cache, last failure), a connection test that plays nothing, and a voice test with your own message.
+- **Voice column in the announcement history**: which voice spoke, how long it took to make, whether it came from the cache, and why Piper stepped in.
+
+### Safety
+- Critical alerts and their reminders never use Atlas and never wait for it: they go to Home Assistant's text-to-speech straight away, also while Atlas is still generating another message.
+- When Atlas is offline, busy, slow or answers something unexpected, Piper says the original message. Nothing is sent a second time once Home Assistant has been asked to play it.
+- Atlas starts with messages typed by a person and tests. Info alerts, warnings and automations have their own switch, off by default.
+
+### Changed
+- "Say again" on a critical announcement keeps it critical (it was logged as info), so it is also spoken at once.
+
+### Upgrade notes
+- Migration 0027 adds five empty columns to the announcement history. Existing speakers keep Piper and their volume.
+- The API container gets a new read-only folder mount, `/opt/rvcc-secrets` on the host. Docker creates it empty if it is missing, and nothing changes until you set up Atlas.
+
 ## [0.32.0] - 2026-12-25
 
 ### Added

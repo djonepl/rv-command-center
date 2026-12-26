@@ -2,8 +2,9 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, errorMessage, put } from "../../core/api";
 import { useModules } from "../../core/hooks";
-import { newDestination, useTestDestination } from "./data";
-import type { DestinationConfig, Severity } from "./types";
+import { AtlasVoice } from "./AtlasVoice";
+import { ATLAS_VOLUME, newDestination, useTestDestination } from "./data";
+import type { DestinationConfig, Severity, Voice } from "./types";
 
 interface Entity { entity_id: string; name: string | null; state: string | null }
 const SEVERITIES: Severity[] = ["info", "warning", "critical"];
@@ -46,8 +47,9 @@ export function AnnouncementsSettingsEditor() {
     <div className="settings an-settings">
       <datalist id="an-players">{(players.data?.items ?? []).map((e) => <option key={e.entity_id} value={e.entity_id}>{e.name ?? ""}{e.state ? ` (${e.state})` : ""}</option>)}</datalist>
       <datalist id="an-tts">{(tts.data?.items ?? []).map((e) => <option key={e.entity_id} value={e.entity_id}>{e.name ?? ""}</option>)}</datalist>
+      <AtlasVoice speakers={settings.data?.values.destinations ?? []} />
       <h4>Speakers</h4>
-      <p className="muted small">Each speaker is a Home Assistant media player. Messages are spoken with the text-to-speech entity (Piper runs locally) and
+      <p className="muted small">Each speaker is a Home Assistant media player. Messages are spoken with its voice (Piper and Atlas both run locally) and
         played as an announcement: music ducks and resumes. Templates may use {PLACEHOLDERS}.</p>
       {list.map((d, i) => (
         <fieldset key={i} className="an-set-dest">
@@ -58,14 +60,19 @@ export function AnnouncementsSettingsEditor() {
             <label className="field"><span>Short id</span><input className="mono" value={d.key} maxLength={32} onChange={(e) => upd(i, { key: e.target.value })} /></label>
           </div>
           <div className="row">
-            <label className="field grow"><span>Media player</span><input className="mono" list="an-players" value={d.media_player} placeholder="media_player.kitchen_kitchen" onChange={(e) => upd(i, { media_player: e.target.value.trim() })} /></label>
-            <label className="field"><span>Text-to-speech</span><input className="mono" list="an-tts" value={d.tts_entity} placeholder="tts.piper" onChange={(e) => upd(i, { tts_entity: e.target.value.trim() })} /></label>
+            <label className="field grow an-player"><span>Media player</span><input className="mono" list="an-players" value={d.media_player} placeholder="media_player.kitchen_kitchen" onChange={(e) => upd(i, { media_player: e.target.value.trim() })} /></label>
+            <label className="field"><span>Voice</span>
+              <select value={d.voice ?? "piper"} onChange={(e) => upd(i, { voice: e.target.value as Voice })}>
+                <option value="piper">Home Assistant Piper</option><option value="atlas">Atlas</option>
+              </select></label>
+            <label className="field"><span>{d.voice === "atlas" ? "Fallback text-to-speech" : "Text-to-speech"}</span><input className="mono" list="an-tts" value={d.tts_entity} placeholder="tts.piper" onChange={(e) => upd(i, { tts_entity: e.target.value.trim() })} /></label>
             <label className="field"><span>Language (optional)</span><input className="mono" value={d.language ?? ""} placeholder="default" style={{ width: 110 }} onChange={(e) => upd(i, { language: e.target.value.trim() || null })} /></label>
           </div>
           <div className="row">
             <label className="field"><span>Volume {d.volume === null ? "(speaker's own)" : `${d.volume}%`}</span>
               <input type="range" min={0} max={100} step={5} value={d.volume ?? 40} disabled={d.volume === null} onChange={(e) => upd(i, { volume: Number(e.target.value) })} /></label>
             <label className="check small"><input type="checkbox" checked={d.volume === null} onChange={(e) => upd(i, { volume: e.target.checked ? null : 40 })} /> Keep the speaker's volume</label>
+            {d.voice === "atlas" && d.volume !== ATLAS_VOLUME && <button type="button" onClick={() => upd(i, { volume: ATLAS_VOLUME })}>Use {ATLAS_VOLUME}% (suggested for Atlas)</button>}
           </div>
           <div className="row small">
             <span>Announce</span>

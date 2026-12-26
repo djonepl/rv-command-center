@@ -842,6 +842,11 @@ a.tk-col:hover { background: var(--panel-2); }
 /* Announcements */
 .an-settings fieldset { border: 1px solid var(--border); border-radius: 10px; padding: 10px; margin: 0 0 10px; display: flex; flex-direction: column; gap: 6px; }
 .an-settings .row { flex-wrap: wrap; gap: 8px; align-items: center; }
+.an-settings .an-player { min-width: min(240px, 100%); }
+.an-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px 16px; margin: 4px 0; }
+.an-facts dt { color: var(--muted); }
+.an-facts dd { margin: 0; }
+.an-facts .wide { grid-column: 1 / -1; }
 .an-dest { border-top: 1px solid var(--border); padding: 8px 0; align-items: center; }
 .an-dest:first-of-type { border-top: 0; }
 .an-page .row { flex-wrap: wrap; gap: 8px; }

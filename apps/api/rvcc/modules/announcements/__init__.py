@@ -17,6 +17,12 @@ Flow:
    true and a TTS media-source URL (Piper), through the Home Assistant module's server-side client
    and token. Home Assistant answering 200 means it accepted the request, not that anyone heard it.
 
+Voices (voices.py): each destination speaks with Piper (Home Assistant's TTS) or Atlas (our own renderer, which
+first generates a clip, see docs/ATLAS.md). Generation happens in the background, outside the queue's lock, and
+the announcement stays "queued" until its clip is ready, so everything that can cancel or overtake a waiting
+announcement still can. Critical alerts and repeats never wait for it: they always use Piper, straight away. Any
+failure before Home Assistant is called falls back to Piper; after that nothing is ever sent twice.
+
 Never announced: alerts from before the module was turned on, events older than
 max_event_age_seconds (for example after a restart), and anything a browser does (browsers only
 see the result). Destinations have a "type" so a Fully Kiosk tablet can be added later.
@@ -24,6 +30,7 @@ see the result). Destinations have a "type" so a Fully Kiosk tablet can be added
 
 import asyncio
 import logging
+import re
 import time as _time
 import uuid
 from collections.abc import Awaitable, Callable
@@ -34,11 +41,11 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator, model_validator
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from rvcc.adapters import AdapterError
+from rvcc.adapters import AdapterError, atlas
 from rvcc.core import audit
 from rvcc.core.contract import JobContext, JobSpec, ModuleManifest, NavEntry
 from rvcc.core.deps import current_user, require_role
@@ -52,7 +59,7 @@ from rvcc.modules.control_center.models import Alert
 from rvcc.modules.homeassistant import cache as ha_cache
 from rvcc.modules.homeassistant.models import HAEntity
 
-from . import logic
+from . import logic, voices
 from .logic import SEVERITY_RANK
 from .models import AlertState, Delivery, ProcessedEvent
 
@@ -75,6 +82,8 @@ class Destination(BaseModel):
     enabled: bool = Field(True, title="Announce here")
     media_player: str = Field(min_length=14, max_length=255, title="Home Assistant media player")
     tts_entity: str = Field("tts.piper", min_length=5, max_length=255, title="Text-to-speech entity")
+    voice: Literal["piper", "atlas"] = Field("piper", title="Voice",
+                                             description="Atlas falls back to the text-to-speech entity when it is not available.")
     language: str | None = Field(None, max_length=12, title="Language (empty = the TTS default)")
     media_content_type: Literal["music", "audio/mpeg"] = Field("music", title="Media content type")
     volume: int | None = Field(40, ge=0, le=100, title="Announcement volume (%)",
@@ -160,6 +169,10 @@ class AnnouncementSettings(BaseModel):
     gap_seconds: float = Field(2, ge=0, le=30, title="Pause between announcements (seconds)")
     request_timeout_seconds: float = Field(10, ge=2, le=60, title="Home Assistant request timeout (seconds)")
     history_days: int = Field(30, ge=1, le=365, title="Keep delivery history (days)")
+    # Shown in the Atlas Voice section, not in the generic form. The server's RVCC_ATLAS_ENABLED must be on as well.
+    atlas_enabled: bool = Field(False, title="Use Atlas", json_schema_extra={"ui_hidden": True})
+    atlas_routine: bool = Field(False, title="Also use Atlas for routine announcements (info, warnings, automations)",
+                                json_schema_extra={"ui_hidden": True})
 
     @field_validator("template_info", "template_warning", "template_critical", "template_repeat", "template_recovery",
                      "template_manual")
@@ -500,16 +513,21 @@ class PlaybackError(Exception):
     pass
 
 
+# Home Assistant can quote the address it was given in an error. Clip addresses must not reach the history or logs.
+_CLIP_IN_TEXT = re.compile(r"\S*/clips/\S*")
+
+
 async def play_ha_media_player(session: AsyncSession, registry, s: AnnouncementSettings, dest: Destination,
-                               text: str) -> str:
-    """One media_player.play_media call with announce: true (Sonos overlays the message and resumes music)."""
-    for eid in (dest.media_player, dest.tts_entity):
+                               text: str, clip: voices.Clip | None = None) -> str:
+    """One media_player.play_media call with announce: true (Sonos overlays the message and resumes music).
+    Plays the clip when there is one, else Home Assistant speaks the text with the destination's TTS entity."""
+    for eid in (dest.media_player,) if clip else (dest.media_player, dest.tts_entity):
         row = await session.get(HAEntity, eid)
         if row is None or not row.present:
             raise PlaybackError(f"{eid} is not in Home Assistant (refresh entities under Modules › Home Assistant).")
     data: dict = {"entity_id": dest.media_player, "announce": True,
-                  "media_content_id": logic.build_media_id(dest.tts_entity, text, dest.language),
-                  "media_content_type": dest.media_content_type}
+                  "media_content_id": clip.url if clip else logic.build_media_id(dest.tts_entity, text, dest.language),
+                  "media_content_type": "music" if clip else dest.media_content_type}
     if dest.volume is not None:
         data["extra"] = {"volume": dest.volume}
     try:
@@ -519,11 +537,11 @@ async def play_ha_media_player(session: AsyncSession, registry, s: AnnouncementS
     except ha.NotSetUp as exc:
         raise PlaybackError(f"Home Assistant not set up: {exc}") from exc
     except AdapterError as exc:
-        raise PlaybackError(str(exc)) from exc
+        raise PlaybackError(_CLIP_IN_TEXT.sub("[audio]", str(exc))) from None if clip else exc
     return ACCEPTED_NOTE
 
 
-Player = Callable[[AsyncSession, object, AnnouncementSettings, Destination, str], Awaitable[str]]
+Player = Callable[[AsyncSession, object, AnnouncementSettings, Destination, str, voices.Clip | None], Awaitable[str]]
 PLAYERS: dict[str, Player] = {"ha_media_player": play_ha_media_player}
 
 
@@ -544,6 +562,41 @@ async def _stale(session: AsyncSession, d: Delivery) -> str | None:
         return "Acknowledged before it was announced."
     if d.kind == "repeat" and a.severity != "critical":
         return "No longer critical."
+    return None
+
+
+def _urgent(d: Delivery) -> bool:
+    return d.severity == "critical" or d.kind == "repeat"
+
+
+async def _critical_waiting(session: AsyncSession, key: str) -> bool:
+    return bool(await session.scalar(select(func.count()).select_from(Delivery).where(
+        Delivery.destination_key == key, Delivery.status == "queued",
+        (Delivery.severity == "critical") | (Delivery.kind == "repeat"))))
+
+
+async def _piper_because(session: AsyncSession, s: AnnouncementSettings, dest: Destination, d: Delivery,
+                         now: datetime) -> str | None:
+    """Why this announcement goes straight to Piper although its speaker is set to another voice, or None."""
+    if _urgent(d):
+        return "critical"
+    if d.alert_id is not None:
+        # Fresh from the database: the alert may have become critical since this was queued.
+        if await session.scalar(select(Alert.severity).where(Alert.id == d.alert_id)) == "critical" and d.kind == "alert":
+            return "critical"
+    provider = voices.PROVIDERS[dest.voice]
+    if not s.atlas_enabled or not provider.available():
+        return "disabled"
+    by_person = d.kind == "test" or (d.kind == "manual" and d.requested_by is not None)
+    if not by_person and not s.atlas_routine:
+        return "routine_off"
+    if not provider.supports(voices.Utterance(d.message)):
+        return "unsupported_text"
+    if voices.outcome(d.id) is None and not voices.rendering(d.id):
+        if voices.paused(dest.voice) and d.kind != "test":
+            return "paused"
+        if s.queue_timeout_seconds - (now - d.created_at).total_seconds() <= provider.timeout() + 2:
+            return "short_on_time"  # waiting for a clip could make it expire unspoken
     return None
 
 
@@ -626,11 +679,15 @@ async def _process(session: AsyncSession, registry, now: datetime | None) -> lis
     attempted: list[Delivery] = []
     queued = (await session.execute(select(Delivery).where(Delivery.status == "queued")
                                     .order_by(Delivery.priority.desc(), Delivery.created_at))).scalars().all()
+    voices.forget({d.id for d in queued})
     taken: set[str] = set()
+    generating: set[str] = set()  # speakers whose next message waits for its clip; only urgent ones pass it
     for d in queued:
         key = d.destination_key
         if key in taken or _busy_until.get(key, 0.0) > _time.monotonic():
             continue  # one at a time per speaker
+        if key in generating and not _urgent(d):
+            continue
         taken.add(key)
         dest = s.destination(key)
         why = None
@@ -646,14 +703,40 @@ async def _process(session: AsyncSession, registry, now: datetime | None) -> lis
             changed = True
             taken.discard(key)
             continue
-        d.status, d.sent_at = "sending", ha_cache.now()
+        reason, made = None, None
+        if dest.voice != voices.PIPER:
+            reason = await _piper_because(session, s, dest, d, now)
+            if reason is None:
+                made = voices.outcome(d.id)
+                if made is None:
+                    voices.start(d.id, dest.voice, voices.Utterance(d.message))
+                if made is None or await _critical_waiting(session, key):
+                    taken.discard(key)
+                    generating.add(key)
+                    continue
+                reason = made.reason
+        clip = made.clip if made else None
+        # Claimed in one statement: if it was cancelled in the meantime, it is not sent.
+        claimed = await session.execute(
+            update(Delivery).where(Delivery.id == d.id, Delivery.status == "queued")
+            .values(status="sending", sent_at=ha_cache.now(), voice_requested=dest.voice,
+                    voice_used=dest.voice if clip else voices.PIPER, voice_reason=reason,
+                    voice_ms=made.ms if made else None, voice_cached=clip.cached if clip else None)
+            .execution_options(synchronize_session=False))
         await session.commit()
+        await session.refresh(d)
+        if not claimed.rowcount:
+            changed = True
+            taken.discard(key)
+            continue
         player = PLAYERS.get(dest.type)
         try:
             if player is None:
                 raise PlaybackError(f"No player for destination kind {dest.type}.")
-            d.detail, d.status = (await player(session, registry, s, dest, d.message))[:500], "accepted"
-            _busy_until[key] = _time.monotonic() + logic.speaking_seconds(d.message, s.seconds_per_word, s.gap_seconds)
+            d.detail, d.status = (await player(session, registry, s, dest, d.message, clip))[:500], "accepted"
+            speaking = (2.0 + clip.duration_seconds + s.gap_seconds if clip  # the clip's length is known
+                        else logic.speaking_seconds(d.message, s.seconds_per_word, s.gap_seconds))
+            _busy_until[key] = _time.monotonic() + speaking
         except PlaybackError as exc:
             d.status, d.detail = "failed", str(exc)[:500]
         except Exception as exc:  # noqa: BLE001  (never let one bad delivery stop the worker)
@@ -683,7 +766,11 @@ def delivery_out(d: Delivery) -> dict:
     return {"id": str(d.id), "kind": d.kind, "destination_key": d.destination_key, "destination_name": d.destination_name,
             "alert_id": str(d.alert_id) if d.alert_id else None, "alert_key": d.alert_key, "severity": d.severity,
             "module": d.module, "message": d.message, "priority": d.priority, "status": d.status, "detail": d.detail,
-            "created_at": d.created_at, "sent_at": d.sent_at, "finished_at": d.finished_at}
+            "created_at": d.created_at, "sent_at": d.sent_at, "finished_at": d.finished_at,
+            "voice_requested": d.voice_requested, "voice_used": d.voice_used, "voice_reason": d.voice_reason,
+            "voice_reason_text": voices.REASON_TEXT.get(d.voice_reason) if d.voice_reason else None,
+            "voice_fallback": d.voice_reason in voices.FALLBACKS, "voice_ms": d.voice_ms, "voice_cached": d.voice_cached,
+            "generating": d.status == "queued" and voices.rendering(d.id)}
 
 
 def _reg(request: Request):
@@ -714,7 +801,7 @@ async def get_status(request: Request, user: User = Depends(require_role(Role.ad
             problem = f"The speaker is {mp.state}."
         return {"key": d.key, "name": d.name, "type": d.type, "enabled": d.enabled, "media_player": d.media_player,
                 "media_player_name": mp.friendly_name if mp else None, "media_player_state": mp.state if mp else None,
-                "tts_entity": d.tts_entity, "volume": d.volume, "severities": d.severities, "modules": d.modules,
+                "tts_entity": d.tts_entity, "voice": d.voice, "volume": d.volume, "severities": d.severities, "modules": d.modules,
                 "quiet_hours": f"{d.quiet_start}–{d.quiet_end}" if d.quiet_hours else None,
                 "announce_recovery": d.announce_recovery,
                 "repeat": {"minutes": d.repeat_minutes, "max": d.repeat_max} if d.repeat_critical else None,
@@ -777,7 +864,9 @@ async def repeat(delivery_id: uuid.UUID, request: Request, user: User = Depends(
     if dest is None or not dest.enabled:
         raise HTTPException(400, detail={"code": "no_destination", "message": f"{old.destination_name} is not turned on."})
     now = ha_cache.now()
-    d = await enqueue(db, s, _new("manual", dest, "info", old.message, now, by=user.id), now)
+    # A critical message stays critical, so it is said again at once and never waits for a generated voice.
+    severity = "critical" if old.severity == "critical" else "info"
+    d = await enqueue(db, s, _new("manual", dest, severity, old.message, now, by=user.id), now)
     audit.record(db, "announcement.repeat", actor_id=user.id, target=f"{MODULE}:{dest.key}",
                  detail={"of": str(old.id), "message": old.message[:120]})
     return {"deliveries": await _queue_now(db, reg, [d]), "note": ACCEPTED_NOTE}
@@ -800,6 +889,13 @@ async def _queue_now(db: AsyncSession, reg, deliveries: list[Delivery]) -> list[
         await process_queue(db, reg)
     except Exception:  # noqa: BLE001
         log.exception("announcement queue pass failed")
+    await db.commit()  # hand the connection back while a voice is generated
+    if await voices.wait(ids) and reg.is_enabled(MODULE):
+        try:
+            async with database.session() as session:  # a new session: it must see what changed meanwhile
+                await process_queue(session, reg)
+        except Exception:  # noqa: BLE001
+            log.exception("announcement queue pass failed")
     rows = (await db.execute(select(Delivery).where(Delivery.id.in_(ids)))).scalars().all()
     for r in rows:
         await db.refresh(r)
@@ -848,6 +944,74 @@ async def test_destination(key: str, request: Request, body: TestIn | None = Non
     return {"deliveries": await _queue_now(db, reg, [d]), "note": ACCEPTED_NOTE}
 
 
+# ---- Atlas ------------------------------------------------------------------------------------------------
+async def atlas_status(db: AsyncSession, s: AnnouncementSettings) -> dict:
+    """What the Atlas Voice settings show. Never the token, its path's contents or a clip address."""
+    server_on = voices.PROVIDERS[voices.ATLAS].available()
+    problem = atlas.configuration_problem()
+    renderer = "unknown"
+    if server_on:
+        try:
+            await atlas.AtlasClient().health()
+            renderer = "available"
+        except atlas.AtlasError as exc:
+            renderer = "unavailable"
+            problem = problem or str(exc)
+    st = voices.stats.get(voices.ATLAS) or voices.Stats()
+    success_at, ms, cached, failure_at, failure = st.success_at, st.ms, st.cached, st.failure_at, st.failure_reason
+    if success_at is None:  # restarted since: take it from the history
+        row = (await db.execute(select(Delivery).where(Delivery.voice_used == voices.ATLAS, Delivery.sent_at.is_not(None))
+                                .order_by(Delivery.sent_at.desc()).limit(1))).scalar_one_or_none()
+        if row is not None:
+            success_at, ms, cached = row.sent_at, row.voice_ms, row.voice_cached
+    if failure_at is None:
+        row = (await db.execute(select(Delivery).where(Delivery.voice_requested == voices.ATLAS,
+                                                       Delivery.voice_reason.in_(list(atlas.REASONS)),
+                                                       Delivery.sent_at.is_not(None))
+                                .order_by(Delivery.sent_at.desc()).limit(1))).scalar_one_or_none()
+        if row is not None:
+            failure_at, failure = row.sent_at, row.voice_reason
+    failing = failure in ("unauthorized", "timeout", "invalid_response", "invalid_path", "server_error", "error") \
+        and failure_at is not None and (success_at is None or failure_at > success_at)
+    if not server_on:
+        state = "server_off"
+    elif problem:
+        state = "problem"
+    elif not s.atlas_enabled:
+        state = "off"
+    elif failing:
+        state, problem = "problem", voices.REASON_TEXT.get(failure)
+    else:
+        state = "ready"
+    return {"server_enabled": server_on, "enabled": s.atlas_enabled, "routine": s.atlas_routine, "state": state,
+            "problem": problem, "renderer": renderer, "fallback_active": state != "ready",
+            "timeout_seconds": voices.PROVIDERS[voices.ATLAS].timeout(),
+            "last_success_at": success_at, "last_ms": ms, "last_cached": cached,
+            "last_failure_at": failure_at, "last_failure": voices.REASON_TEXT.get(failure) if failure else None,
+            "destinations": [d.key for d in s.destinations if d.voice == voices.ATLAS]}
+
+
+@router.get("/atlas")
+async def get_atlas(request: Request, _: User = Depends(require_role(Role.admin)),
+                    db: AsyncSession = Depends(get_db)) -> dict:
+    return await atlas_status(db, settings_from(_reg(request)))
+
+
+@router.post("/atlas/test")
+async def test_atlas(request: Request, user: User = Depends(require_role(Role.admin)),
+                     db: AsyncSession = Depends(get_db)) -> dict:
+    """Check the renderer and the token by generating a short clip. Nothing is played."""
+    s = settings_from(_reg(request))
+    audit.record(db, "announcement.atlas_test", actor_id=user.id, target=MODULE)
+    await db.commit()
+    problem = atlas.configuration_problem()
+    if problem is None:
+        out = await voices.render(voices.ATLAS, voices.Utterance("Atlas connection test."))
+        problem = voices.REASON_TEXT[out.reason] if out.reason else None
+        ok_text = f"Atlas answered in {out.ms / 1000:.2f} s. Nothing was played."
+    return {"ok": problem is None, "detail": problem or ok_text, "status": await atlas_status(db, s)}
+
+
 @router.post("/queue/clear")
 async def clear_queue(request: Request, user: User = Depends(require_role(Role.adult)),
                       db: AsyncSession = Depends(get_db)) -> dict:
@@ -863,9 +1027,9 @@ async def clear_queue(request: Request, user: User = Depends(require_role(Role.a
 
 
 manifest = ModuleManifest(
-    id=MODULE, name="Announcements", version="0.2.0",
-    description="Speaks alerts on Home Assistant speakers (Piper TTS, Sonos announce with music resuming): per-speaker "
-                "volume, severity and module filters, quiet hours, cool-downs, templates, recovery messages, repeats "
+    id=MODULE, name="Announcements", version="0.3.0",
+    description="Speaks alerts on Home Assistant speakers (Piper TTS or the Atlas voice, Sonos announce with music resuming): "
+                "per-speaker volume, severity and module filters, quiet hours, cool-downs, templates, recovery messages, repeats "
                 "for unacknowledged critical alerts, manual and test announcements, a log of everything spoken "
                 "(with Say again) and a delivery history. "
                 "Listens to the Alerts module's events; never changes how alerts are raised.",
@@ -881,4 +1045,5 @@ manifest = ModuleManifest(
 def _reset() -> None:
     """Tests: forget in-memory state."""
     _busy_until.clear()
+    voices._reset()
     _maintenance["at"] = 0.0

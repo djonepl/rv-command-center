@@ -39,7 +39,7 @@ from pydantic import BaseModel, Field, SecretStr, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from rvcc.adapters import AdapterError
+from rvcc.adapters import AdapterError, atlas
 from rvcc.adapters.homeassistant import HAClient, parse_history
 from rvcc.core.contract import (
     AlertCondition,
@@ -329,7 +329,8 @@ SERVICES: dict[tuple[str, str], tuple[frozenset[str], str | None]] = {
     # Smart devices: a color light's power-on color temperature (admin, advanced device settings). Values checked.
     ("number", "set_value"): (frozenset({"entity_id", "value"}), "number"),
     # Spoken announcements: a text-to-speech message played as an announcement (Sonos overlays it and resumes
-    # music). The values are checked too (_check_play_media): only a TTS media-source URL, announce must be true,
+    # music). The values are checked too (_check_play_media): only a TTS media-source URL or a clip from the
+    # Atlas renderer set in the server's environment (while that is on), announce must be true,
     # and extra may only carry a volume of 0-100. No other media can be played.
     ("media_player", "play_media"): (frozenset({"entity_id", "media_content_id", "media_content_type", "announce",
                                                 "extra"}), "media_player"),
@@ -359,8 +360,10 @@ def _check_play_media(data: dict) -> None:
     ids = data.get("entity_id")
     if not isinstance(ids, str):
         raise NotAllowed("media_player.play_media takes exactly one media player.")
-    if not isinstance(data.get("media_content_id"), str) or not _TTS_MEDIA.match(data["media_content_id"]):
-        raise NotAllowed("media_player.play_media may only play a text-to-speech message (media-source://tts/...).")
+    media = data.get("media_content_id")
+    if not isinstance(media, str) or not (_TTS_MEDIA.fullmatch(media) or atlas.is_clip_url(media)):
+        raise NotAllowed("media_player.play_media may only play a text-to-speech message (media-source://tts/... "
+                         "or a clip from the configured Atlas renderer).")
     if data.get("media_content_type") not in ("music", "audio/mpeg"):
         raise NotAllowed("media_player.play_media: media_content_type must be music or audio/mpeg.")
     if data.get("announce") is not True:

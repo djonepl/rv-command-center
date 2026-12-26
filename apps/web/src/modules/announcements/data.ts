@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, errorMessage, post } from "../../core/api";
 import { useRealtime } from "../../core/realtime";
-import type { AnnouncementsStatus, Delivery, DeliveryStatus, DestinationConfig, SpokenLog } from "./types";
+import type { AnnouncementsStatus, Delivery, DeliveryStatus, DestinationConfig, SpokenLog, Voice } from "./types";
 
 export const useAnnouncementsStatus = (enabled = true) =>
   useQuery<AnnouncementsStatus>({
@@ -88,7 +88,23 @@ export const KIND_LABEL: Record<string, string> = { alert: "Alert", repeat: "Rem
 /** One line per destination for a manual or test announcement. "Accepted" never claims it was heard. */
 export function resultText(ds: Delivery[]): string {
   return ds.map((d) => `${d.destination_name}: ${d.status === "queued" ? "waiting for the speaker" : STATUS_LABEL[d.status].toLowerCase()}`
-    + (d.status === "failed" && d.detail ? ` (${d.detail})` : "")).join(" · ");
+    + (d.status === "failed" && d.detail ? ` (${d.detail})` : "")
+    + (d.status !== "queued" && voiceText(d) ? `. ${voiceText(d)}` : "")).join(" · ");
+}
+
+export const VOICE_LABEL: Record<Voice, string> = { piper: "Piper", atlas: "Atlas" };
+export const ATLAS_VOLUME = 45; // suggested for Atlas; never applied by itself
+
+export const seconds = (ms: number) => `${(ms / 1000).toFixed(ms < 995 ? 2 : 1)} s`;
+
+/** "Atlas, 2.3 s", "Atlas, 0.06 s, from cache" or "Piper instead of Atlas: why". Empty when Piper was simply chosen. */
+export function voiceText(d: Delivery): string {
+  if (!d.voice_requested || !d.voice_used || d.voice_requested === "piper") return "";
+  if (d.voice_used !== d.voice_requested) {
+    if (!d.voice_fallback) return `${VOICE_LABEL[d.voice_used]}. ${d.voice_reason_text ?? ""}`.trim(); // meant to be so
+    return `${VOICE_LABEL[d.voice_used]} instead of ${VOICE_LABEL[d.voice_requested]}${d.voice_reason_text ? `: ${d.voice_reason_text}` : ""}`;
+  }
+  return `${VOICE_LABEL[d.voice_used]}${d.voice_ms === null ? "" : `, ${seconds(d.voice_ms)}`}${d.voice_cached ? ", from cache" : ""}`;
 }
 
 export const statusClass = (s: DeliveryStatus) =>
@@ -98,7 +114,7 @@ export function newDestination(taken: string[], player = ""): DestinationConfig 
   let key = "speaker";
   for (let i = 2; taken.includes(key); i++) key = `speaker_${i}`;
   return {
-    key, name: "New speaker", type: "ha_media_player", enabled: true, media_player: player, tts_entity: "tts.piper", language: null,
+    key, name: "New speaker", type: "ha_media_player", enabled: true, media_player: player, tts_entity: "tts.piper", voice: "piper", language: null,
     media_content_type: "music", volume: 40, severities: ["warning", "critical"], modules: [], quiet_hours: false,
     quiet_start: "22:00", quiet_end: "07:00", quiet_allow: "critical", cooldown_minutes: 10, announce_recovery: false,
     repeat_critical: false, repeat_minutes: 5, repeat_max: 3, message_template: null,

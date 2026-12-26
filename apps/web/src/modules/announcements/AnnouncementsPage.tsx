@@ -4,7 +4,7 @@ import { atLeast } from "../../core/types";
 import { PageHeader, SettingsButton } from "../../core/PageHeader";
 import {
   KIND_LABEL, STATUS_LABEL, destinationSummary, statusClass, useAnnounce, useAnnouncementHistory, useAnnouncementsLiveSync,
-  useAnnouncementsStatus, useClearQueue, useTestDestination,
+  useAnnouncementsStatus, useClearQueue, useTestDestination, voiceText,
 } from "./data";
 import { SpokenLog } from "./SpokenLog";
 
@@ -44,7 +44,7 @@ export function AnnouncementsPage() {
               <div key={d.key} className={`row an-dest ${d.enabled ? "" : "muted"}`}>
                 <span className="grow">
                   <strong>{d.name}</strong> {!d.enabled && <span className="badge">Off</span>} {d.busy && <span className="badge">Speaking</span>}
-                  <br /><span className="small muted">{d.media_player_name ?? d.media_player}{d.media_player_state ? ` (${d.media_player_state})` : ""} · {destinationSummary(d)}
+                  <br /><span className="small muted">{d.media_player_name ?? d.media_player}{d.media_player_state ? ` (${d.media_player_state})` : ""}{d.voice === "atlas" ? " · Atlas voice" : ""} · {destinationSummary(d)}
                     {d.announce_recovery ? " · says when alerts clear" : ""}{d.repeat ? ` · repeats critical every ${d.repeat.minutes} min, up to ${d.repeat.max}×` : ""}</span>
                   {d.problem && <><br /><span className="small notice">{d.problem}</span></>}
                 </span>
@@ -77,7 +77,7 @@ export function AnnouncementsPage() {
               {data.queue.map((d) => (
                 <div key={d.id} className="row small">
                   <span className="grow"><strong>{d.destination_name}</strong> · {KIND_LABEL[d.kind] ?? d.kind} · {d.message}</span>
-                  <span className={statusClass(d.status)}>{STATUS_LABEL[d.status]}</span>
+                  <span className={statusClass(d.status)}>{d.generating ? "Making the voice" : STATUS_LABEL[d.status]}</span>
                 </div>
               ))}
               <button type="button" disabled={clear.isPending} onClick={() => clear.mutate()}>Clear waiting announcements</button>
@@ -102,13 +102,14 @@ export function AnnouncementsPage() {
             {!history.data ? <p className="muted small">Loading…</p> : history.data.items.length === 0 ? <p className="muted small">Nothing announced yet.</p> : (
               <div className="ha-table-wrap">
                 <table className="pt-table small">
-                  <thead><tr><th>When</th><th>Speaker</th><th>What</th><th>Result</th></tr></thead>
+                  <thead><tr><th>When</th><th>Speaker</th><th>What</th><th>Voice</th><th>Result</th></tr></thead>
                   <tbody>
                     {history.data.items.map((d) => (
                       <tr key={d.id}>
                         <td>{when(d.created_at)}</td>
                         <td>{d.destination_name}</td>
                         <td><span className={`badge lvl-${d.severity}`}>{KIND_LABEL[d.kind] ?? d.kind}</span> {d.message}</td>
+                        <td>{d.voice_used ? <span className={d.voice_fallback ? "notice" : undefined}>{voiceText(d) || "Piper"}</span> : <span className="muted">–</span>}</td>
                         <td><span className={statusClass(d.status)}>{STATUS_LABEL[d.status]}</span>{d.detail && d.status !== "accepted" ? <><br /><span className="muted">{d.detail}</span></> : null}</td>
                       </tr>
                     ))}

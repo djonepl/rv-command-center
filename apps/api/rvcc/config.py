@@ -1,6 +1,7 @@
 from functools import lru_cache
 from typing import Literal
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -21,6 +22,27 @@ class Settings(BaseSettings):
     # How often the event dispatcher checks the outbox when not woken explicitly.
     outbox_poll_seconds: float = 2.0
     log_level: str = "INFO"
+    # Atlas, the optional offline voice for announcements (docs/ATLAS.md). Off unless turned on here.
+    atlas_enabled: bool = False
+    atlas_api_url: str = "http://atlas-renderer:8766"  # used by this server only
+    atlas_media_url: str = "http://10.100.0.11:8098"  # where the speakers fetch the clips
+    atlas_token_file: str = "/run/secrets/atlas_token"
+    atlas_timeout_seconds: float = 15.0
+
+    # A typing mistake in an optional voice must not keep the RV's server from starting.
+    @field_validator("atlas_enabled", mode="before")
+    @classmethod
+    def _atlas_on(cls, v: object) -> bool:
+        return v is True or str(v).strip().lower() in ("1", "true", "yes", "on")
+
+    @field_validator("atlas_timeout_seconds", mode="before")
+    @classmethod
+    def _atlas_timeout(cls, v: object) -> float:
+        try:
+            f = float(str(v))
+        except ValueError:
+            return 15.0
+        return min(max(f, 1.0), 25.0) if f == f else 15.0
 
 
 @lru_cache

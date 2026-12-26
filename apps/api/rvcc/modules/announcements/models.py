@@ -6,7 +6,7 @@ Destinations, filters and templates live in the module's settings (JSON), not in
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from rvcc.db import Base
@@ -38,6 +38,12 @@ class Delivery(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Filled in when it is sent. Empty for rows from before 0.33.0 and for anything that never reached a speaker.
+    voice_requested: Mapped[str | None] = mapped_column(String(16), nullable=True)  # the speaker's voice setting
+    voice_used: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    voice_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)  # why they differ (voices.REASON_TEXT)
+    voice_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)  # time to generate the clip
+    voice_cached: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
 
 
 class AlertState(Base):

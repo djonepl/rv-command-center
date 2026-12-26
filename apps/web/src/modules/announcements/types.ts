@@ -18,6 +18,36 @@ export interface Delivery {
   created_at: string;
   sent_at: string | null;
   finished_at: string | null;
+  /** Empty on announcements from before 0.33.0 and on anything that was never sent. */
+  voice_requested: Voice | null;
+  voice_used: Voice | null;
+  voice_reason: string | null;
+  voice_reason_text: string | null;
+  /** The chosen voice failed and Piper stepped in (not: critical alerts, which use Piper by design). */
+  voice_fallback: boolean;
+  voice_ms: number | null;
+  voice_cached: boolean | null;
+  generating: boolean;
+}
+
+export type Voice = "piper" | "atlas";
+export type AtlasState = "server_off" | "off" | "problem" | "ready";
+
+export interface AtlasStatus {
+  server_enabled: boolean;
+  enabled: boolean;
+  routine: boolean;
+  state: AtlasState;
+  problem: string | null;
+  renderer: "available" | "unavailable" | "unknown";
+  fallback_active: boolean;
+  timeout_seconds: number;
+  last_success_at: string | null;
+  last_ms: number | null;
+  last_cached: boolean | null;
+  last_failure_at: string | null;
+  last_failure: string | null;
+  destinations: string[];
 }
 
 /** One line of the speaker log: something that was played. */
@@ -42,6 +72,7 @@ export interface DestinationNow {
   media_player_name: string | null;
   media_player_state: string | null;
   tts_entity: string;
+  voice: Voice;
   volume: number | null;
   severities: Severity[];
   modules: string[];
@@ -69,6 +100,7 @@ export interface DestinationConfig {
   enabled: boolean;
   media_player: string;
   tts_entity: string;
+  voice: Voice;
   language: string | null;
   media_content_type: "music" | "audio/mpeg";
   volume: number | null;
