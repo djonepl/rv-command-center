@@ -147,7 +147,7 @@ export function groupModules(all: ModuleInfo[], order: Order, filter = ""): [str
 
 interface SettingsPayload {
   values: Record<string, unknown>;
-  schema: { properties: Record<string, { title?: string; type?: string; anyOf?: { type?: string; format?: string }[]; format?: string; description?: string; enum?: string[] }> } | null;
+  schema: { properties: Record<string, { title?: string; type?: string; anyOf?: { type?: string; format?: string }[]; format?: string; description?: string; enum?: string[]; ui_hidden?: boolean }> } | null;
   secret_fields: string[];
 }
 
@@ -193,7 +193,7 @@ function ModuleSettings({ module }: { module: ModuleInfo }) {
     <form className="settings" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
       {Object.entries(props).map(([key, spec]) => {
         const type = spec.type ?? spec.anyOf?.find((t) => t.type !== "null")?.type ?? "string";
-        if (type === "array" || type === "object") return null;
+        if (type === "array" || type === "object" || spec.ui_hidden) return null;
         const secret = settings.data!.secret_fields.includes(key);
         const value = key in draft ? draft[key] : settings.data!.values[key];
         if (type === "boolean")

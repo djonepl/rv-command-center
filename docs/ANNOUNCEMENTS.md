@@ -147,7 +147,7 @@ API: `GET /api/announcements/spoken?limit=50`, `POST /api/announcements/deliveri
 - The Home Assistant allow-list gained exactly one service, `media_player.play_media`, and its
   values are checked, not only its field names: one `media_player.*` entity; `media_content_id`
   must be a `media-source://tts/tts.<engine>?message=<URL-encoded text>` URL (optional
-  `&language=`), so no other media, files or URLs can be played; `media_content_type` music or
+  `&language=`) or, while Atlas is on, `<RVCC_ATLAS_MEDIA_URL>/clips/<48 hex digits>.wav`, so no other media, files or URLs can be played; `media_content_type` music or
   audio/mpeg; `announce` must be `true`; `extra` may only hold `volume`, a whole number 0–100.
   `tts.speak`, `media_player.volume_set` and everything else stay refused.
 - Speaker and TTS entities are validated when saving (`media_player.*`, `tts.*`) and must be in the
@@ -174,3 +174,9 @@ as another type with its own player function, without changing the queue, filter
 - Modules can shape their own announcements: Smart devices uses a device's spoken location ("under the kitchen
   cabinet"), its own speakers and message, *Never* to stay silent, and repeats leak warnings until acknowledged.
   See docs/SMART-DEVICES.md.
+
+## Since 0.33.0
+- Each speaker has a **voice**: Home Assistant Piper (default) or Atlas, our own offline voice, with Piper as the fallback.
+  Critical alerts always use Piper. See [ATLAS.md](ATLAS.md).
+- History shows the voice that was asked for, the one that spoke, the time to make it, cache use and the fallback reason
+  (migration 0027).

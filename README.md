@@ -45,6 +45,7 @@ Open `http://<server-ip>:8088`. The first visit asks you to create the admin acc
 - [docs/COMPASS.md](docs/COMPASS.md): Grand Design Compass Connect lights, holding tanks and gateway health through Home Assistant
 - [docs/SHOPPING-AND-CAMERAS.md](docs/SHOPPING-AND-CAMERAS.md): Buy Me a Pie shopping lists and Blink security cameras through Home Assistant
 - [docs/SMART-OUTLETS.md](docs/SMART-OUTLETS.md): smart plugs of any make (Wyze Outdoor Plug first) through Home Assistant: control, energy, Wi-Fi, schedules, checklist
+- [docs/ATLAS.md](docs/ATLAS.md): the Atlas offline voice for announcements: set-up in Portainer, fallback to Piper, rollback
 - [docs/ANNOUNCEMENTS.md](docs/ANNOUNCEMENTS.md): spoken alerts on Home Assistant speakers (Piper TTS, Sonos announce): filters, quiet hours, repeats, manual and test announcements, history
 - [docs/EMAIL-REPORTS.md](docs/EMAIL-REPORTS.md): weekly and stay reports by email through Mailgun: setup, schedule, retries
 - [docs/SONOS.md](docs/SONOS.md): Sonos Now Playing card through Home Assistant: artwork, progress, speaker selector, playback controls

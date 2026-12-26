@@ -38,11 +38,21 @@ services:
       # Network usage: the existing rvcc-archive collector's SQLite, read-only (docs/NETWORK-USAGE.md).
       RVCC_NETWORK_ARCHIVE_PATH: ${RVCC_NETWORK_ARCHIVE_PATH:-/archive/traffic.sqlite}
       RVCC_NETWORK_ROUTER_ID: ${RVCC_NETWORK_ROUTER_ID:-main}
+      # Atlas, the optional offline voice for announcements (docs/ATLAS.md). Off unless turned on.
+      RVCC_ATLAS_ENABLED: ${RVCC_ATLAS_ENABLED:-false}
+      RVCC_ATLAS_API_URL: ${RVCC_ATLAS_API_URL:-http://atlas-renderer:8766}
+      RVCC_ATLAS_MEDIA_URL: ${RVCC_ATLAS_MEDIA_URL:-http://10.100.0.11:8098}
+      RVCC_ATLAS_TOKEN_FILE: ${RVCC_ATLAS_TOKEN_FILE:-/run/secrets/atlas_token}
+      RVCC_ATLAS_TIMEOUT_SECONDS: ${RVCC_ATLAS_TIMEOUT_SECONDS:-15}
     volumes:
       # Only the archive's data directory, read-only. Never the collector's credentials or SSH key.
       # On SELinux hosts (AlmaLinux) set RVCC_ARCHIVE_MOUNT_OPTS=ro,z. If the directory doesn't exist,
       # Docker creates an empty one and the Internet page shows "Archive unavailable"; nothing else breaks.
       - ${RVCC_ARCHIVE_DIR:-/opt/rvcc-archive/data}:/archive:${RVCC_ARCHIVE_MOUNT_OPTS:-ro}
+      # Secret files for this container only, read-only (docs/ATLAS.md puts a copy of the Atlas token here).
+      # A folder, not a Compose "secret": those stop the whole stack from starting when the file is missing.
+      # On SELinux hosts set RVCC_SECRETS_MOUNT_OPTS=ro,Z. Never point this at /opt/atlas-renderer itself.
+      - ${RVCC_SECRETS_DIR:-/opt/rvcc-secrets}:/run/secrets:${RVCC_SECRETS_MOUNT_OPTS:-ro}
 
   web:
     build: ../apps/web

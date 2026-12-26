@@ -26,6 +26,9 @@ Nothing is exposed to the internet. Use a VPN for remote access.
 | `TZ` | `UTC` | Server time zone, used for logs. |
 | `RVCC_ARCHIVE_DIR` | `/opt/rvcc-archive/data` | Host folder of the rvcc-archive collector's `traffic.sqlite`, mounted read-only for network usage. See [NETWORK-USAGE.md](NETWORK-USAGE.md). |
 | `RVCC_ARCHIVE_MOUNT_OPTS` | `ro` | Use `ro,z` on SELinux Enforcing hosts (AlmaLinux). |
+| `RVCC_SECRETS_DIR` | `/opt/rvcc-secrets` | Host folder with secret files for the API container, mounted read-only at `/run/secrets`. Only used by Atlas. See [ATLAS.md](ATLAS.md). |
+| `RVCC_SECRETS_MOUNT_OPTS` | `ro` | Use `ro,Z` on SELinux Enforcing hosts. |
+| `RVCC_ATLAS_ENABLED` and other `RVCC_ATLAS_*` | `false` | The optional Atlas voice. See [ATLAS.md](ATLAS.md). |
 
 ## Option A: Portainer stack (recommended with Portainer)
 
