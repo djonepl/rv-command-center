@@ -6,6 +6,7 @@ import {
   KIND_LABEL, STATUS_LABEL, destinationSummary, statusClass, useAnnounce, useAnnouncementHistory, useAnnouncementsLiveSync,
   useAnnouncementsStatus, useClearQueue, useTestDestination, voiceText,
 } from "./data";
+import { FamilyMessages } from "../atlas/FamilyMessages";
 import { SpokenLog } from "./SpokenLog";
 
 const when = (iso: string) => new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" });
@@ -68,6 +69,7 @@ export function AnnouncementsPage() {
                 ))}
                 <span className="muted">{only.length ? "" : "Every speaker that is on."} Manual announcements ignore quiet hours.</span>
               </div>
+              <FamilyMessages destinations={only} onMessage={setMsg} />
             </form>
           )}
 
@@ -108,7 +110,7 @@ export function AnnouncementsPage() {
                       <tr key={d.id}>
                         <td>{when(d.created_at)}</td>
                         <td>{d.destination_name}</td>
-                        <td><span className={`badge lvl-${d.severity}`}>{KIND_LABEL[d.kind] ?? d.kind}</span> {d.message}</td>
+                        <td><span className={`badge lvl-${d.severity}`}>{KIND_LABEL[d.kind] ?? d.kind}</span> {d.message}{d.original_message && <><br /><span className="muted">Originally: {d.original_message}</span></>}</td>
                         <td>{d.voice_used ? <span className={d.voice_fallback ? "notice" : undefined}>{voiceText(d) || "Piper"}</span> : <span className="muted">–</span>}</td>
                         <td><span className={statusClass(d.status)}>{STATUS_LABEL[d.status]}</span>{d.detail && d.status !== "accepted" ? <><br /><span className="muted">{d.detail}</span></> : null}</td>
                       </tr>

@@ -4,6 +4,27 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-26
+
+### Added
+- **Atlas's personality**: on speakers with Atlas's voice, info alerts, warnings and cleared messages are said in Atlas's own words with current readings, instead of the technical alert text. Everything works without the internet. See [docs/ATLAS.md](docs/ATLAS.md).
+- **Settings › Atlas**: intensity, humor, curiosity, enthusiasm, greetings, the announcement library (371 built-in phrases to edit, turn off, listen to or add to), family profiles, the voice, and a history of what Atlas chose to say and instead of what.
+- **Family messages**: Dinner is ready, Time to leave, Bedtime and more under Announcements, for everybody or for some.
+- **Optional phrase generation with OpenAI**, off by default: a $5 monthly budget reserved before every request, a daily limit, and approval by an admin before anything is spoken. OpenAI never gets readings, names, places or alert texts.
+- Optional announcements for shore power and good morning, off by default.
+
+### Safety
+- Critical alerts and their reminders skip the personality, OpenAI and Atlas's voice. They keep their original words and Piper.
+- Quiet hours, cool-downs and filters are unchanged. If choosing words fails or takes over 1.5 seconds, the original words are spoken.
+- Phrases are text only: they can't operate equipment or change automations.
+
+### Changed
+- When Atlas's voice is not available, Piper says Atlas's words. The announcement history shows the original ones too.
+- Messages people wrote (typed, in rules, automations and speaker templates) stay as written.
+
+### Upgrade notes
+- Migration 0029 (six new tables, three optional columns). No new variables are needed. Personality is on for speakers that already use Atlas for routine announcements; turn it off under Settings › Atlas.
+
 ## [0.34.0] - 2026-12-26
 
 ### Added

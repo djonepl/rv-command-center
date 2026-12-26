@@ -1242,3 +1242,28 @@ main:has(.cc-board) { max-width: 1680px; }
 /* ---- 0.32.0: email reports ------------------------------------------------------------------ */
 .er-view { width: 100%; height: min(75vh, 900px); margin-top: 12px; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
 .er-stay { width: 100%; min-width: 0; }
+
+/* Settings › Atlas */
+.at-setting { display: flex; gap: 12px 16px; align-items: center; padding: 10px 0; }
+.at-setting + .at-setting { border-top: 1px solid var(--border); }
+.at-setting > .grow { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.at-setting small { font-size: 13px; }
+.at-setting select { max-width: 50%; }
+.at-slider { display: flex; align-items: center; gap: 10px; } .at-slider input { width: min(240px, 40vw); }
+.at-page .row { gap: 8px; } .at-page .row > input.grow { flex-basis: 200px; min-width: 0; } .at-page .net-tabs a { padding: 8px 11px; }
+.at-tools { margin-bottom: 14px; } .at-tools h2 { margin: 0; font-size: 20px; }
+.at-behavior { margin: 0; } .at-behavior > div { display: grid; grid-template-columns: minmax(120px, 240px) 1fr; gap: 12px; padding: 8px 0; }
+.at-behavior > div + div { border-top: 1px solid var(--border); } .at-behavior dd { margin: 0; }
+.at-events { columns: 2 380px; column-gap: 14px; } .at-events > .tile { break-inside: avoid; }
+.at-event { display: flex; width: 100%; gap: 12px; align-items: center; text-align: left; background: none; border: 0; border-top: 1px solid var(--border); border-radius: 0; padding: 10px 0; }
+.at-event:first-of-type { border-top: 0; } .at-event .badge { margin-left: 8px; }
+.at-phrase { padding: 12px 0; display: flex; flex-direction: column; gap: 6px; } .at-phrase + .at-phrase { border-top: 1px solid var(--border); }
+.at-phrase .check { margin: 0; } .at-use { margin-left: auto !important; }
+.at-placeholders { margin: 8px 0; padding-left: 20px; } .at-placeholders li { margin: 4px 0; }
+.at-editor textarea { width: 100%; resize: vertical; } .at-preview { background: var(--panel-2); border-radius: 8px; padding: 10px 12px; margin: 10px 0; }
+.at-editor .check, .at-conditions .check { margin: 4px 0; } .at-conditions { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+.at-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 0 14px; align-items: end; }
+.at-fields .field { align-self: start; } .at-fields > button { margin: 12px 0; }
+.at-profile { border: 1px solid var(--border); border-radius: 10px; padding: 4px 14px 14px; margin: 8px 0; }
+.at-family-messages { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 12px; } .at-family-messages .check { margin: 8px 0 0; }
+@media (max-width: 760px) { .at-intensity { flex-wrap: wrap; } .at-intensity > .grow { flex-basis: 100%; } .at-slider { width: 100%; } .at-slider input { flex: 1; width: auto; } .at-behavior > div { grid-template-columns: 1fr; gap: 2px; } }

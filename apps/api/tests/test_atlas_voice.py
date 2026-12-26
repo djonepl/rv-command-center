@@ -93,6 +93,11 @@ async def say(client, message="Dinner is ready", **body):
     return r.json()["deliveries"]
 
 
+async def original_words(admin):
+    """These tests are about the voice. What Atlas says instead is in test_atlas_personality.py."""
+    assert (await admin.post("/api/modules/atlas/disable")).status_code == 200
+
+
 async def finish_generating():
     await voices.wait(list(voices._tasks))
 
@@ -407,6 +412,7 @@ async def test_expired_clip_is_generated_again(admin, app, argus, renderer, monk
 # ---- which announcements use it -----------------------------------------------------------------------------
 async def test_routine_announcements_need_their_own_switch(admin, app, argus, renderer):  # noqa: F811
     await on(admin, app, adest(severities=["info", "warning", "critical"], cooldown_minutes=0))
+    await original_words(admin)
     await manual(admin, "Low fuel", "warning")
     await play(app)
     async with db.session() as s:  # an automation's message: nobody typed it
@@ -440,6 +446,7 @@ async def test_quiet_hours_and_duplicates_still_apply(admin, app, argus, rendere
     quiet = {"quiet_hours": True, "quiet_start": (now - timedelta(hours=1)).strftime("%H:%M"),
              "quiet_end": (now + timedelta(hours=1)).strftime("%H:%M")}
     await on(admin, app, adest(**quiet), adest("bedroom", BEDROOM), atlas_routine=True)
+    await original_words(admin)
     a = await manual(admin, "Low battery", "warning")
     await play(app)
     await finish_generating()
