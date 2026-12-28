@@ -8,7 +8,8 @@ interface Tank {
   percent_entity: string | null; height_entity: string | null; temperature_entity: string | null;
   battery_entity: string | null; quality_entity: string | null;
 }
-type Values = Record<string, unknown> & { tanks: Tank[] };
+type Spare = Pick<Tank, "key" | "location" | "name" | "capacity_lb" | "enabled">;
+type Values = Record<string, unknown> & { tanks: Tank[]; spares: Spare[] };
 
 const ENTITY_FIELDS: { key: keyof Tank; label: string; hint: string }[] = [
   { key: "percent_entity", label: "Fill percentage", hint: "Home Assistant template sensor (preferred source)" },
@@ -40,6 +41,13 @@ const blankTank = (n: number): Tank => ({
   percent_entity: null, height_entity: null, temperature_entity: null, battery_entity: null, quality_entity: null,
 });
 
+/** A new spare under an id no other spare uses: its state and refills are kept under it. */
+const blankSpare = (have: Spare[]): Spare => {
+  let n = have.length + 1;
+  while (have.some((t) => t.key === `spare${n}`)) n += 1;
+  return { key: `spare${n}`, location: "Spare", name: `Spare tank ${n}`, capacity_lb: 20, enabled: true };
+};
+
 /** Propane module settings: tanks with their Home Assistant entities, thresholds and history options. */
 export function PropaneSettings() {
   const qc = useQueryClient();
@@ -64,6 +72,7 @@ export function PropaneSettings() {
 
   const byId = new Map((sensors.data?.items ?? []).map((e) => [e.entity_id, e]));
   const setTank = (i: number, patch: Partial<Tank>) => setDraft({ ...draft, tanks: draft.tanks.map((t, j) => (j === i ? { ...t, ...patch } : t)) });
+  const setSpare = (i: number, patch: Partial<Spare>) => setDraft({ ...draft, spares: draft.spares.map((t, j) => (j === i ? { ...t, ...patch } : t)) });
   const num = (key: string, label: string, step?: string) => (
     <label key={key} className="field">
       <span>{label}</span>
@@ -127,6 +136,24 @@ export function PropaneSettings() {
         <input type="checkbox" checked={Boolean(draft.height_fallback)} onChange={(e) => setDraft({ ...draft, height_fallback: e.target.checked })} />
         <span>Calculate % from liquid height when there is no percentage</span>
       </label>
+
+      <h3>SPARE TANKS WITHOUT A SENSOR ({draft.spares.length})</h3>
+      <p className="muted small">Set whether a spare is full and log its refills on the Propane page. Spares are not in the total, the forecast or the alerts.</p>
+      {draft.spares.map((t, i) => (
+        <fieldset key={i} className="pt-tank-edit">
+          <legend>{t.name || `Spare ${i + 1}`}</legend>
+          <div className="pt-form-grid">
+            <label className="field"><span>Label</span><input value={t.location} maxLength={12} onChange={(e) => setSpare(i, { location: e.target.value })} /></label>
+            <label className="field"><span>Display name</span><input value={t.name} maxLength={60} onChange={(e) => setSpare(i, { name: e.target.value })} /></label>
+            <label className="field"><span>Capacity (lb)</span><input type="number" step="any" value={t.capacity_lb} onChange={(e) => setSpare(i, { capacity_lb: Number(e.target.value) })} /></label>
+          </div>
+          <div className="row">
+            <label className="check grow"><input type="checkbox" checked={t.enabled} onChange={(e) => setSpare(i, { enabled: e.target.checked })} /> <span>Show this tank</span></label>
+            <button type="button" className="danger" onClick={() => setDraft({ ...draft, spares: draft.spares.filter((_, j) => j !== i) })}>Remove tank</button>
+          </div>
+        </fieldset>
+      ))}
+      {draft.spares.length < 8 && <button type="button" onClick={() => setDraft({ ...draft, spares: [...draft.spares, blankSpare(draft.spares)] })}>Add spare tank</button>}
 
       <h3>ALERT THRESHOLDS</h3>
       <div className="pt-form-grid">{NUMBERS.map((n) => num(n.key, n.label, n.step))}</div>

@@ -4,6 +4,17 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.36.0] - 2026-12-28
+
+### Added
+- **Spare propane tanks without a sensor**, with a spare 20 lb tank to start. Set it to full, partly used or empty on the Propane page. It shows on the Propane card and in TV Mode. Spares are not counted in the total, the forecast or the alerts.
+- **Refill log with prices** for every propane tank: date, total price, gallons, where and notes, with the price per gallon, the average and what was spent this year. Logging a refill of a spare marks it full.
+- When a sensor sees a tank being refilled, the Propane page offers to add the price.
+- Email reports list the refills logged in the period and what they cost.
+
+### Upgrade notes
+- Migration 0030 (two new tables). No new variables are needed. Rename the spare, add more or remove it under **Modules › Propane**.
+
 ## [0.35.0] - 2026-12-26
 
 ### Added

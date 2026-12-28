@@ -46,6 +46,19 @@ Tanks are settings, not code. The defaults are this RV's two 30 lb vertical cyli
 
 Each entity box suggests Home Assistant sensors as you type, and shows the entity's current value underneath (or *Not found*). **Check the two percentage helpers there once you have created them in Home Assistant.** Their ids above are the expected ones and may differ. You can add tanks (up to 8), remove them, and change names, location labels and capacities.
 
+### Spare tanks without a sensor
+
+A spare 20 lb tank is set up from the start. Rename it, add more (up to 8) or remove them under **Modules › Propane › Spare tanks**. On the Propane page, members set a spare to **Full**, **Partly used** or **Empty**. Until somebody does, it says *Not set*. A spare shows in words on the Propane card and in TV Mode, never as a percentage, and it is **not** counted in the combined total, the forecast or the alerts.
+
+### Refills and prices
+
+**Log a refill** on the Propane page (adults and admins) keeps the tank, date, total price, gallons, place and notes. Only the tank and date are required.
+
+- The price per gallon needs both a price and gallons. The average uses only refills that have both.
+- Logging a refill marks a spare as full, unless its state was changed after that date.
+- When a sensor saw a tank rise to 50% or more in the last 30 days and no refill of that tank is logged within 2 days of it, the page offers **Add price** with the tank and date filled in and the gallons estimated from the rise.
+- Logged refills are kept until someone deletes them, also when their tank is removed. They do not change the measured levels or the use figures.
+
 ### Where the numbers come from
 
 - **Fill %** comes from Home Assistant's percentage template sensors, which are the source of truth for the calibration. If a tank has no usable percentage entity, the module calculates it from the liquid height with the same provisional formula, `clamp(height / 15 in × 100, 0, 100)`. The card and diagnostics say *calculated from height* when that happens. You can turn this fallback off, and the full height (15 in) is a setting.
