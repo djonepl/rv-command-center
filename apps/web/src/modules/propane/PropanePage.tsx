@@ -8,6 +8,7 @@ import { useCCSettings, useControlCenterLiveSync } from "../control_center/data"
 import { ago, cToF, temp } from "../control_center/format";
 import { DailyBars, LineChart, type Series } from "./Charts";
 import { PropaneCard } from "./PropaneCard";
+import { RefillLogTile, SpareTanks } from "./Refills";
 import { LEVEL_LABEL, lb, pct, usePropane, usePropaneDiagnostics, usePropaneHistory } from "./data";
 import type { Range, SeriesPoint } from "./types";
 import { PageHeader, SettingsButton } from "../../core/PageHeader";
@@ -80,7 +81,7 @@ export function PropanePage() {
           <p className="muted small">Estimates from the last 30 days of readings. Refills are detected and left out, and hourly medians smooth sensor noise and temperature swings. Pounds are estimated from the fill percentage and each tank's rated capacity.</p>
           {h && h.refills.length > 0 && (
             <>
-              <h3>REFILLS IN THIS PERIOD</h3>
+              <h3>REFILLS THE SENSORS SAW IN THIS PERIOD</h3>
               <ul className="small pt-refills">
                 {h.refills.map((r) => <li key={r.tank + r.at}>{new Date(r.at).toLocaleDateString()} · {r.location}: {Math.round(r.from_pct)}% → {Math.round(r.to_pct)}%</li>)}
               </ul>
@@ -88,6 +89,13 @@ export function PropanePage() {
           )}
         </div>
       </div>
+
+      {now.data && (
+        <div className="pt-top pt-refill-row">
+          <RefillLogTile tanks={[...now.data.tanks, ...now.data.spares]} />
+          <SpareTanks spares={now.data.spares} />
+        </div>
+      )}
 
       <div className="row pt-filters" role="toolbar" aria-label="History filters">
         <div className="seg">

@@ -7,7 +7,7 @@ RV Command Center can email two reports through your own [Mailgun](https://www.m
 | Weekly | Monday 8:00 by default, in the RV's local time. The day and time are settings. | The seven full days before |
 | Stay | At the check-out time of a stay (11:00 when none is entered) on its departure date | Arrival to departure, as the GPS saw them when the trip log linked the place to the stay, otherwise check-in to check-out |
 
-Both show internet use, solar energy, propane, tanks, temperatures, warnings and critical alerts, and the next stays. The weekly report adds where you were, the distance driven and the maintenance to do. A section is left out when its module is off or recorded nothing for the period. A value that was not measured is shown as "no data", never as zero.
+Both show internet use, solar energy, propane, tanks, temperatures, warnings and critical alerts, and the next stays. The weekly report adds where you were, the distance driven and the maintenance to do. A section is left out when its module is off or recorded nothing for the period. A value that was not measured is shown as "no data", never as zero. Propane refills logged in the period are listed with their price.
 
 ## Set up Mailgun
 

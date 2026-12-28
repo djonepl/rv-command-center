@@ -229,7 +229,7 @@ def consumption(tanks: list[TankHistory], *, now: datetime, refill_min_pct: floa
                 min_days: float = 3, min_total_lb: float = 1.0, tz: str = "UTC",
                 window_days: int = 30) -> dict[str, Any]:
     """Estimated daily use and refills. Refill jumps are cut out; a forecast needs enough clean history."""
-    zone = _zone(tz)
+    zone = zone_of(tz)
     refills, daily = [], defaultdict(float)
     refill_days: set[date] = set()
     used_lb, span_days, covered_hours = 0.0, 0.0, 0
@@ -285,11 +285,45 @@ def days_remaining(remaining_lb: float | None, est: dict[str, Any], complete: bo
     return round(remaining_lb / est["avg_lb_per_day"], 1)
 
 
-def _zone(tz: str) -> ZoneInfo:
+def zone_of(tz: str) -> ZoneInfo:
     try:
         return ZoneInfo(tz)
     except Exception:  # noqa: BLE001 - unknown names fall back to UTC
         return ZoneInfo("UTC")
+
+
+# ---- refill log ------------------------------------------------------------------------------
+LB_PER_GALLON = 4.24  # liquid propane at 60 °F
+MATCH_DAYS = 2  # a logged refill and a rise the sensor saw are the same one when they are this close
+SUGGEST_FROM_PCT = 50  # an empty tank's reading jumps around low levels: that is not a refill to ask about
+
+
+def per_gallon(cost: Any, gallons: float | None) -> float | None:
+    return None if cost is None or not gallons else round(float(cost) / gallons, 2)
+
+
+def is_logged(tank: str, on: date, logged: list[tuple[str, date]]) -> bool:
+    return any(k == tank and abs((d - on).days) <= MATCH_DAYS for k, d in logged)
+
+
+def unlogged(seen: list[dict[str, Any]], logged: list[tuple[str, date]]) -> list[dict[str, Any]]:
+    """Refills the sensors saw that nobody logged, newest first. One per tank when several are close together."""
+    out: list[dict[str, Any]] = []
+    for s in sorted(seen, key=lambda s: s["on"], reverse=True):
+        if s["to_pct"] < SUGGEST_FROM_PCT or is_logged(s["tank_key"], s["on"], logged):
+            continue
+        if not is_logged(s["tank_key"], s["on"], [(o["tank_key"], o["on"]) for o in out]):
+            out.append(s)
+    return out
+
+
+def cost_summary(rows: list[tuple[Any, float | None]]) -> dict[str, Any]:
+    """Total paid, gallons and the average price per gallon, from refills that have both a price and gallons."""
+    costs = [float(c) for c, _ in rows if c is not None]
+    gallons = [g for _, g in rows if g]
+    both = [(float(c), g) for c, g in rows if c is not None and g]
+    return {"cost": round(sum(costs), 2) if costs else None, "gallons": round(sum(gallons), 1) if gallons else None,
+            "per_gallon": per_gallon(sum(c for c, _ in both), sum(g for _, g in both)) if both else None}
 
 
 def downsample(rows: list[tuple[datetime, dict[str, float | None]]], start: datetime, end: datetime,

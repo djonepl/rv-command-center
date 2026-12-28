@@ -1,7 +1,7 @@
 import type { Level } from "./types";
 
 /** A vertical propane cylinder (collar, domed top and bottom, foot ring) filled to `percent`. */
-export function TankGraphic({ percent, status, stale, size = 1 }: { percent: number | null; status: Level; stale?: boolean; size?: number }) {
+export function TankGraphic({ percent, status, stale, size = 1, label }: { percent: number | null; status: Level; stale?: boolean; size?: number; label?: string }) {
   const w = 64 * size;
   const h = 132 * size;
   // Body interior in viewBox units: from y=28 (top of dome) to y=118 (bottom of dome).
@@ -12,7 +12,7 @@ export function TankGraphic({ percent, status, stale, size = 1 }: { percent: num
   const id = `tank-clip-${Math.random().toString(36).slice(2, 8)}`;
   return (
     <svg className={`pt-graphic pt-${status} ${stale ? "pt-stale" : ""}`} width={w} height={h} viewBox="0 0 64 132" role="img"
-      aria-label={percent == null ? "No reading" : `${Math.round(p)} percent full`}>
+      aria-label={label ?? (percent == null ? "No reading" : `${Math.round(p)} percent full`)}>
       <defs>
         <clipPath id={id}><rect x="8" y="24" width="48" height="96" rx="22" ry="18" /></clipPath>
       </defs>

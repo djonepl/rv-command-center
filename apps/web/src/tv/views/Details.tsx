@@ -8,7 +8,7 @@ import type { DeviceNow } from "../../modules/compass/types";
 import { gbText, bytes, PROVIDERS, useOverview } from "../../modules/network/tracking";
 import { failureText, isPending, stateLabel, useOutletCommand, useOutlets } from "../../modules/outlets/data";
 import type { OutletNow } from "../../modules/outlets/types";
-import { lb, usePropane } from "../../modules/propane/data";
+import { lb, SPARE_LABEL, usePropane } from "../../modules/propane/data";
 import { useSmart } from "../../modules/smart_devices/data";
 import { DEVICE_LABEL, fmtMeasure } from "../../modules/tbb_power/data";
 import { useAct, useOn, useTick, useTv, useUnits } from "../context";
@@ -227,7 +227,7 @@ export function PropaneView() {
           </div>
         </Reading>
       )} />
-      <Panel className="tv-line-tile"><strong>Forecast</strong><span>{est.forecast_ok && est.days_remaining !== null ? `About ${Math.round(est.days_remaining)} days left at ${lb(est.avg_lb_per_day)} a day` : est.reason ?? "Not enough history yet"}</span></Panel>
+      <Panel className="tv-line-tile"><strong>Forecast</strong><span>{q.data.spares.map((s) => `${s.name}: ${SPARE_LABEL(s.state).toLowerCase()} · `)}{est.forecast_ok && est.days_remaining !== null ? `About ${Math.round(est.days_remaining)} days left at ${lb(est.avg_lb_per_day)} a day` : est.reason ?? "Not enough history yet"}</span></Panel>
     </div>
   );
 }

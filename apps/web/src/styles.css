@@ -994,6 +994,14 @@ a.tk-col:hover { background: var(--panel-2); }
 .pt-sum { display: flex; align-items: baseline; gap: 10px; margin-top: 8px; padding: 8px 6px 2px; border-top: 1px solid var(--border); color: inherit; text-decoration: none; border-radius: 0 0 8px 8px; }
 .pt-sum-pct { font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .pt-sum-pct.lvl-ok { color: var(--good); }
+.pt-row-spare { margin-top: 4px; }
+.pt-row-spare .pt-graphic { margin: 0 auto; }
+.pt-spare-state { font-size: 15px; white-space: nowrap; } .pt-spare-state.lvl-warning { color: var(--warn); }
+.pt-refill-row { margin-top: 14px; }
+.pt-spare { display: flex; gap: 14px; align-items: center; padding: 6px 0; }
+.pt-spare-main { display: flex; flex-direction: column; gap: 6px; min-width: 0; align-items: flex-start; }
+.pt-unlogged { display: flex; gap: 10px; align-items: center; margin: 10px 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-2); }
+.pt-cost { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .kiosk .pt-row-pct { font-size: 30px; }
 .kiosk .pt-row-name { font-size: 16px; }
 .kiosk .pt-sum-pct { font-size: 24px; }

@@ -7,12 +7,17 @@ sensors; only when a tank has no usable percentage entity is it calculated from 
 
 Readings come from the Home Assistant cache, never straight from Home Assistant. A sample per
 tank is stored every few minutes so history reaches back months (Home Assistant keeps 10 days).
+
+Spare tanks have no sensor. They are kept apart from the measured tanks, so they never count in the
+totals, forecast or alerts: people say whether one is full, partly used or empty, and log its refills.
+Refills of any tank can be logged with what they cost.
 """
 
 import logging
 import time
 import uuid
-from datetime import datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -22,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from rvcc.adapters import AdapterError
 from rvcc.adapters.homeassistant import parse_history
+from rvcc.core import audit
 from rvcc.core.contract import AlertCondition, CardSpec, JobContext, JobSpec, ModuleManifest, NavEntry
 from rvcc.core.deps import current_user, require_role
 from rvcc.core.events import Event
@@ -34,7 +40,7 @@ from rvcc.modules.homeassistant import cache as ha_cache
 from rvcc.modules.homeassistant.models import HAConnection
 
 from . import calc
-from .models import PropaneSample
+from .models import PropaneRefill, PropaneSample, SpareState
 
 log = logging.getLogger("rvcc.propane")
 
@@ -78,6 +84,20 @@ def _mopeka(key: str, location: str, name: str, suffix: str, helper: str) -> Tan
                       battery_entity=f"{base}_battery", quality_entity=f"{base}_reading_quality")
 
 
+class SpareTank(BaseModel):
+    """A tank with no sensor. Its state is what people last entered."""
+
+    key: str = Field(min_length=1, max_length=24, pattern=r"^[a-z0-9_-]+$", title="Short id")
+    location: str = Field(min_length=1, max_length=12, title="Label (e.g. Spare)")
+    name: str = Field(min_length=1, max_length=60, title="Display name")
+    capacity_lb: float = Field(20, gt=0, le=1000, title="Capacity (lb)")
+    enabled: bool = True
+
+
+def default_spares() -> list[SpareTank]:
+    return [SpareTank(key="spare-20lb", location="Spare", name="Spare 20 lb Tank", capacity_lb=20)]
+
+
 def default_tanks() -> list[TankConfig]:
     return [
         _mopeka("drv", "DRV", "DRV Side Tank", "5b05", "sensor.drv_side_tank_percentage"),
@@ -90,6 +110,7 @@ STALE_DEFAULT = 120  # minutes; was 10 before 0.19.0
 
 class PropaneSettings(BaseModel):
     tanks: list[TankConfig] = Field(default_factory=default_tanks, max_length=8, title="Tanks")
+    spares: list[SpareTank] = Field(default_factory=default_spares, max_length=8, title="Spare tanks without a sensor")
     height_fallback: bool = Field(True, title="Calculate % from liquid height when there is no percentage entity")
     full_height_in: float = Field(15, gt=0, le=100, title="Liquid height of a full tank (in), for that calculation")
     low_pct: float = Field(20, ge=0, le=100, title="Low propane (%)")
@@ -121,7 +142,7 @@ class PropaneSettings(BaseModel):
 
     @model_validator(mode="after")
     def _check(self):
-        keys = [t.key for t in self.tanks]
+        keys = [t.key for t in (*self.tanks, *self.spares)]
         if len(keys) != len(set(keys)):
             raise ValueError("Each tank needs its own short id.")
         if self.critical_pct > self.low_pct:
@@ -136,6 +157,9 @@ class PropaneSettings(BaseModel):
 
     def active_tanks(self) -> list[TankConfig]:
         return [t for t in self.tanks if t.enabled]
+
+    def active_spares(self) -> list[SpareTank]:
+        return [t for t in self.spares if t.enabled]
 
 
 def settings_from(registry) -> PropaneSettings:
@@ -329,6 +353,39 @@ async def estimate(session: AsyncSession, s: PropaneSettings, tz: str = "UTC", d
     return est
 
 
+# ---- spare tanks and the refill log ------------------------------------------------------------
+async def spare_views(session: AsyncSession, s: PropaneSettings) -> list[dict]:
+    spares = s.active_spares()
+    keys = [t.key for t in spares]
+    states = {r.tank_key: r for r in (await session.execute(
+        select(SpareState).where(SpareState.tank_key.in_(keys)))).scalars()}
+    filled = dict((await session.execute(select(PropaneRefill.tank_key, func.max(PropaneRefill.filled_on))
+                                         .where(PropaneRefill.tank_key.in_(keys)).group_by(PropaneRefill.tank_key))).all())
+    return [{"key": t.key, "location": t.location, "name": t.name, "capacity_lb": t.capacity_lb,
+             "state": states[t.key].state if t.key in states else None,
+             "since": states[t.key].since if t.key in states else None,
+             "last_refill": filled.get(t.key)} for t in spares]
+
+
+async def _set_spare(session: AsyncSession, key: str, state: str, since: date) -> None:
+    row = await session.get(SpareState, key)
+    if row is None:
+        session.add(SpareState(tank_key=key, state=state, since=since))
+    elif row.state != state or state == "full":
+        row.state, row.since = state, since
+
+
+async def logged_refills(session: AsyncSession, first: date | None = None, last: date | None = None) -> list[PropaneRefill]:
+    """Logged refills, newest first, optionally between two dates (inclusive)."""
+    q = select(PropaneRefill)
+    if first is not None:
+        q = q.where(PropaneRefill.filled_on >= first)
+    if last is not None:
+        q = q.where(PropaneRefill.filled_on <= last)
+    return list((await session.execute(
+        q.order_by(PropaneRefill.filled_on.desc(), PropaneRefill.created_at.desc()))).scalars())
+
+
 # ---- alerts ----------------------------------------------------------------------------------
 HYSTERESIS = {"level": 2.0, "battery": 2.0, "quality": 5.0}
 
@@ -419,6 +476,7 @@ async def current(request: Request, tz: str = "UTC", _: User = Depends(current_u
     est = await estimate(db, s, tz)
     c = snap["combined"]
     return snap | {
+        "spares": await spare_views(db, s),
         "thresholds": {k: getattr(s, k) for k in ("low_pct", "critical_pct", "battery_low_pct", "battery_critical_pct",
                                                   "quality_poor_pct", "stale_minutes", "rearm_pct")},
         "estimate": {"avg_lb_per_day": est["avg_lb_per_day"], "forecast_ok": est["forecast_ok"], "reason": est["reason"],
@@ -445,6 +503,129 @@ async def set_positions(body: Positions, request: Request, user: User = Depends(
     await reg.update_settings(db, MODULE, {"tanks": [t.model_dump(mode="json") for t in tanks]}, user.id)
     await hub.broadcast(Event(id=uuid.uuid4(), type="telemetry.updated", payload={"module": MODULE}, created_at=ha_cache.now()))
     return {"positions": {t.key: t.floorplan.model_dump() for t in tanks if t.floorplan}}
+
+
+async def _changed(db: AsyncSession) -> None:
+    await db.commit()
+    await hub.broadcast(Event(id=uuid.uuid4(), type="telemetry.updated", payload={"module": MODULE}, created_at=ha_cache.now()))
+
+
+class SpareStateIn(BaseModel):
+    state: Literal["full", "partial", "empty"]
+    on: date | None = None  # the person's own date; the server only knows UTC
+
+
+def _not_ahead(v: date | None) -> date | None:
+    # A day of slack: it can already be tomorrow where the person is.
+    if v is not None and v > datetime.now(UTC).date() + timedelta(days=1):
+        raise ValueError("The date is in the future.")
+    return v
+
+
+@router.put("/spares/{key}", status_code=204)
+async def set_spare_state(key: str, body: SpareStateIn, request: Request, user: User = Depends(require_role(Role.member)),
+                          db: AsyncSession = Depends(get_db)) -> None:
+    """Say whether a spare tank is full, partly used or empty."""
+    if key not in {t.key for t in settings_from(_registry(request)).spares}:
+        raise HTTPException(404, detail={"code": "not_found", "message": "Spare tank not found."})
+    today = datetime.now(UTC).date()
+    on = body.on if body.on and abs(body.on - today) <= timedelta(days=1) else today
+    await _set_spare(db, key, body.state, on)
+    audit.record(db, "propane.spare_state", actor_id=user.id, target=key, detail={"state": body.state})
+    await _changed(db)
+
+
+class RefillIn(BaseModel):
+    tank_key: str = Field(min_length=1, max_length=24)
+    filled_on: date
+    gallons: float | None = Field(None, gt=0, le=1000)
+    cost: Decimal | None = Field(None, ge=0, le=Decimal("99999999.99"), decimal_places=2)
+    place: str = Field("", max_length=120)
+    notes: str = Field("", max_length=2000)
+
+    _date = field_validator("filled_on")(_not_ahead)
+
+
+def _refill_out(r: PropaneRefill, names: dict[str, tuple[str, str]]) -> dict:
+    location, name = names.get(r.tank_key, (r.tank_name, r.tank_name))
+    return {"id": str(r.id), "tank_key": r.tank_key, "location": location, "tank": name, "filled_on": r.filled_on,
+            "gallons": r.gallons, "cost": None if r.cost is None else float(r.cost),
+            "per_gallon": calc.per_gallon(r.cost, r.gallons), "place": r.place, "notes": r.notes}
+
+
+@router.get("/refills")
+async def refills(request: Request, tz: str = "UTC", _: User = Depends(current_user),
+                  db: AsyncSession = Depends(get_db)) -> dict:
+    """The refill log, what it cost this year, and refills the sensors saw that are not logged yet."""
+    s = settings_from(_registry(request))
+    rows = await logged_refills(db)
+    names = {t.key: (t.location, t.name) for t in (*s.tanks, *s.spares)}
+    capacity = {t.key: t.capacity_lb for t in s.tanks}
+    zone = calc.zone_of(tz)
+    est = await estimate(db, s, tz)
+    seen = [{"tank_key": d["tank"], "location": d["location"], "on": d["at"].astimezone(zone).date(),
+             "from_pct": d["from_pct"], "to_pct": d["to_pct"],
+             "gallons": round((d["to_pct"] - d["from_pct"]) / 100 * capacity[d["tank"]] / calc.LB_PER_GALLON, 1)}
+            for d in est["refills"]]
+    year = ha_cache.now().astimezone(zone).year
+    this_year = [r for r in rows if r.filled_on.year == year]
+    return {
+        "refills": [_refill_out(r, names) for r in rows],
+        "unlogged": calc.unlogged(seen, [(r.tank_key, r.filled_on) for r in rows]),
+        "year": {"year": year, "count": len(this_year), **calc.cost_summary([(r.cost, r.gallons) for r in this_year])},
+    }
+
+
+async def _save_refill(db: AsyncSession, request: Request, r: PropaneRefill, body: RefillIn) -> None:
+    s = settings_from(_registry(request))
+    tank = next((t for t in (*s.tanks, *s.spares) if t.key == body.tank_key), None)
+    if tank is None and body.tank_key != r.tank_key:  # an old entry may keep a tank that was removed since
+        raise HTTPException(404, detail={"code": "not_found", "message": "Tank not found."})
+    r.tank_key, r.filled_on, r.gallons, r.cost = body.tank_key, body.filled_on, body.gallons, body.cost
+    r.place, r.notes = body.place.strip(), body.notes.strip()
+    if tank is not None:
+        r.tank_name = tank.name
+
+
+@router.post("/refills", status_code=201)
+async def add_refill(request: Request, body: RefillIn, user: User = Depends(require_role(Role.adult)),
+                     db: AsyncSession = Depends(get_db)) -> dict:
+    """Log a refill. A spare tank counts as full from that day, unless its state was changed later."""
+    r = PropaneRefill(id=uuid.uuid4(), created_by=user.id)
+    await _save_refill(db, request, r, body)
+    db.add(r)
+    if r.tank_key in {t.key for t in settings_from(_registry(request)).spares}:
+        state = await db.get(SpareState, r.tank_key)
+        if state is None or state.since <= r.filled_on:
+            await _set_spare(db, r.tank_key, "full", r.filled_on)
+    audit.record(db, "propane.refill_add", actor_id=user.id, target=str(r.id), detail={"tank": r.tank_name})
+    await _changed(db)
+    return {"id": str(r.id)}
+
+
+async def _refill(db: AsyncSession, refill_id: uuid.UUID) -> PropaneRefill:
+    r = await db.get(PropaneRefill, refill_id)
+    if r is None:
+        raise HTTPException(404, detail={"code": "not_found", "message": "Refill not found."})
+    return r
+
+
+@router.put("/refills/{refill_id}", status_code=204)
+async def update_refill(request: Request, refill_id: uuid.UUID, body: RefillIn,
+                        user: User = Depends(require_role(Role.adult)), db: AsyncSession = Depends(get_db)) -> None:
+    r = await _refill(db, refill_id)
+    await _save_refill(db, request, r, body)
+    audit.record(db, "propane.refill_update", actor_id=user.id, target=str(r.id), detail={"tank": r.tank_name})
+    await _changed(db)
+
+
+@router.delete("/refills/{refill_id}", status_code=204)
+async def delete_refill(refill_id: uuid.UUID, user: User = Depends(require_role(Role.adult)),
+                        db: AsyncSession = Depends(get_db)) -> None:
+    r = await _refill(db, refill_id)
+    await db.delete(r)
+    audit.record(db, "propane.refill_delete", actor_id=user.id, target=str(refill_id), detail={"tank": r.tank_name})
+    await _changed(db)
 
 
 @router.get("/history")
@@ -513,8 +694,8 @@ async def import_now(request: Request, days: int = Query(10, ge=1, le=90), _: Us
 
 
 manifest = ModuleManifest(
-    id=MODULE, name="Propane", version="0.8.0",
-    description="Propane tank levels, sensor health, history and estimated use, from Mopeka sensors in Home Assistant.",
+    id=MODULE, name="Propane", version="0.36.0",
+    description="Propane tank levels, sensor health, history and estimated use, from Mopeka sensors in Home Assistant. Spare tanks and refill prices are kept by hand.",
     depends_on=("control_center", HA), settings_model=PropaneSettings,
     nav=[NavEntry(id="propane.page", label="Propane", path="/propane", icon="flame")],
     cards=[CardSpec(id="propane.card", title="Propane", default_order=19)],
