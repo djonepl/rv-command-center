@@ -214,11 +214,14 @@ async def propane(c: Ctx) -> Section | None:
             PropaneSample.tank_key.in_(list(pts)), PropaneSample.at >= c.start, PropaneSample.at < c.end)
             .order_by(PropaneSample.at))).all():
         pts[key].append((at, pct))
-    if not any(pts.values()):
+    days = c.days()
+    logged = await pr.logged_refills(c.session, days[0], days[-1])
+    if not any(pts.values()) and not logged:
         return None
     used = calc.consumption([calc.TankHistory(t.key, t.location, t.capacity_lb, pts[t.key]) for t in tanks], now=c.end,
                             refill_min_pct=s.refill_min_pct, tz=c.tz.key, window_days=(c.end - c.start).days + 2)
-    rows = [("Used", f"about {used['used_lb']:.1f} lb")]
+    measured = any(pts.values())
+    rows = [("Used", f"about {used['used_lb']:.1f} lb")] if measured else []
     rows += [(f"{t.location} at the end", f"{pts[t.key][-1][1]:.0f}% (about {pts[t.key][-1][1] / 100 * t.capacity_lb:.0f} lb)")
              for t in tanks if pts[t.key]]
     if c.stay is None:
@@ -226,9 +229,17 @@ async def propane(c: Ctx) -> Section | None:
         left = calc.days_remaining(snap["remaining_lb"], await pr.estimate(c.session, s, c.tz.key), snap["complete"])
         if left is not None:
             rows.append(("Lasts about", plural(round(left), "more day")))
+    paid = calc.cost_summary([(r.cost, r.gallons) for r in logged])
+    if paid["cost"] is not None:
+        rows.append(("Spent on refills", f"${paid['cost']:,.2f}"))
+    known = [(r.tank_key, r.filled_on) for r in logged]
     items = [f"{r['location']} refilled or swapped {fmt_time(r['at'], c.tz)} ({r['from_pct']:.0f}% to {r['to_pct']:.0f}%)"
-             for r in used["refills"]]
-    return Section("Propane", rows, items=items, highlight=("Propane used", f"{used['used_lb']:.1f} lb"))
+             for r in used["refills"] if not calc.is_logged(r["tank"], c.day(r["at"]), known)]
+    for r in reversed(logged):
+        facts = [f"{r.gallons:g} gal" if r.gallons else "", f"${r.cost:,.2f}" if r.cost is not None else "", r.place]
+        items.append(f"{r.tank_name} refilled {fmt_day(r.filled_on)}" + "".join(f", {f}" for f in facts if f))
+    return Section("Propane", rows, items=items,
+                   highlight=("Propane used", f"{used['used_lb']:.1f} lb") if measured else None)
 
 
 async def tanks(c: Ctx) -> Section | None:

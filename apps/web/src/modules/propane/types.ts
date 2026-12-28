@@ -37,6 +37,7 @@ export interface Combined {
 
 export interface PropaneNow {
   tanks: TankNow[];
+  spares: SpareNow[];
   combined: Combined;
   at: string;
   thresholds: { low_pct: number; critical_pct: number; battery_low_pct: number; battery_critical_pct: number; quality_poor_pct: number; stale_minutes: number };
@@ -77,4 +78,39 @@ export interface EntityDiag {
 
 export interface Diagnostics {
   tanks: { key: string; name: string; samples: number; history_since: string | null; entities: EntityDiag[] }[];
+}
+
+export type SpareStateValue = "full" | "partial" | "empty";
+
+/** A tank without a sensor: its state is what somebody last entered (null: nothing yet). */
+export interface SpareNow {
+  key: string;
+  location: string;
+  name: string;
+  capacity_lb: number;
+  state: SpareStateValue | null;
+  since: string | null;
+  last_refill: string | null;
+}
+
+export interface Refill {
+  id: string;
+  tank_key: string;
+  location: string;
+  tank: string;
+  filled_on: string;
+  gallons: number | null;
+  cost: number | null;
+  per_gallon: number | null;
+  place: string;
+  notes: string;
+}
+
+/** A refill a sensor saw that nobody logged yet. Gallons are estimated from the rise. */
+export interface UnloggedRefill { tank_key: string; location: string; on: string; from_pct: number; to_pct: number; gallons: number }
+
+export interface RefillLog {
+  refills: Refill[];
+  unlogged: UnloggedRefill[];
+  year: { year: number; count: number; cost: number | null; gallons: number | null; per_gallon: number | null };
 }

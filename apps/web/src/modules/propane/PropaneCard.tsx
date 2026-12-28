@@ -2,8 +2,8 @@ import { Link } from "react-router-dom";
 import type { CardProps } from "../control_center/cards";
 import { ago } from "../control_center/format";
 import { TankGraphic } from "./TankGraphic";
-import { lb, pct, systemLabel, usePropane } from "./data";
-import type { TankNow } from "./types";
+import { day, lb, pct, SPARE_LABEL, SPARE_LEVEL, SPARE_PERCENT, systemLabel, usePropane } from "./data";
+import type { SpareNow, TankNow } from "./types";
 
 /**
  * Only what needs attention: a low sensor battery, a weak reading or a sensor that stopped reporting.
@@ -40,6 +40,18 @@ function TankRow({ t, kiosk }: { t: TankNow; kiosk?: boolean }) {
   );
 }
 
+/** A spare has no sensor: its state in words, no percentage. */
+function SpareRow({ t }: { t: SpareNow }) {
+  return (
+    <Link to="/propane" className="pt-row pt-row-spare" aria-label={`${t.name}: ${SPARE_LABEL(t.state)}. Open details`}>
+      <TankGraphic percent={t.state && SPARE_PERCENT[t.state]} status={SPARE_LEVEL(t.state)} size={0.24} label={SPARE_LABEL(t.state)} />
+      <span className="pt-row-name" title={t.name}>{t.location}</span>
+      <span className="pt-row-sub small">{t.capacity_lb} lb{t.last_refill && ` · filled ${day(t.last_refill)}`}</span>
+      <strong className={`pt-spare-state ${t.state === "empty" ? "lvl-warning" : ""}`}>{SPARE_LABEL(t.state)}</strong>
+    </Link>
+  );
+}
+
 /** Dashboard and wall display card: one compact row per tank, then the combined total in one line. */
 export function PropaneCard({ kiosk }: CardProps) {
   const q = usePropane();
@@ -64,6 +76,7 @@ export function PropaneCard({ kiosk }: CardProps) {
                 {!c!.complete && <span className="notice"> · no reading from {c!.missing.join(", ")}</span>}
               </span>
             </Link>
+            {d.spares.map((t) => <SpareRow key={t.key} t={t} />)}
           </>
         )}
     </section>
