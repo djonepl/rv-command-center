@@ -12,6 +12,7 @@ import { CompassSettings } from "../modules/compass/CompassSettings";
 import { RecipientsSettings } from "../modules/email_reports/RecipientsSettings";
 import { HAPanel } from "../modules/homeassistant/HAPanel";
 import { PropaneSettings } from "../modules/propane/PropaneSettings";
+import { RvInfoSettings } from "../modules/rv_info/RvInfoEditor";
 import { ShoppingListsSettings } from "../modules/shopping/ShoppingSettings";
 import { TbbSettings } from "../modules/tbb_power/TbbSettings";
 import { NearbySettings } from "../modules/unifi/NearbySettings";
@@ -21,6 +22,7 @@ import { PageHeader } from "../core/PageHeader";
 const CUSTOM_SETTINGS: Record<string, (m: ModuleInfo) => ReactNode> = {
   homeassistant: (m) => <><ModuleSettings module={m} /><HAPanel /></>,
   propane: () => <PropaneSettings />,
+  rv_info: () => <RvInfoSettings />,
   tbb_power: () => <TbbSettings />,
   compass: () => <CompassSettings />,
   unifi: (m) => <><ModuleSettings module={m} /><NearbySettings /></>,
