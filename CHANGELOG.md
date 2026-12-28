@@ -4,6 +4,15 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-28
+
+### Added
+- **RV height and length** at the top of the dashboard and the wall display. Tap them for the new **RV info** page with the width, weights, tank sizes, slideouts and sleeping capacity.
+- Every value can be edited by an admin, on the page or under **Modules › RV info**. They start as Grand Design's published figures for the 2027 Influence 3904BH. The page says so until you tick that you measured the height yourself.
+
+### Upgrade notes
+- No migration and no new variables. To hide the height and length, turn off *Show height and length* in the RV info settings.
+
 ## [0.35.0] - 2026-12-26
 
 ### Added

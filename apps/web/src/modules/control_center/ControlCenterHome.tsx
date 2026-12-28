@@ -5,6 +5,7 @@ import { AlertsPage } from "./AlertsPage";
 import { DashboardPage } from "./Dashboard";
 import { useControlCenterLiveSync } from "./data";
 import { EquipmentPage } from "./EquipmentPage";
+import { RvSizeChip } from "../rv_info/RvSizeChip";
 import { PageHeader } from "../../core/PageHeader";
 
 export function ControlCenterHome() {
@@ -17,6 +18,7 @@ export function ControlCenterHome() {
   return (
     <section>
       <PageHeader title="Control Center">
+        {onDashboard && !customizing && <RvSizeChip />}
         <nav className="tabs" aria-label="Control Center sections">
           <NavLink to="/control-center" end>Dashboard</NavLink>
           <NavLink to="/control-center/alerts">Alerts</NavLink>

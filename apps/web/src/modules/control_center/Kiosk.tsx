@@ -6,6 +6,7 @@ import { AlertBell } from "./AlertBell";
 import { useRealtime } from "../../core/realtime";
 import { CardGrid } from "./Dashboard";
 import { useCCSettings, useControlCenterLiveSync, useLocationNow } from "./data";
+import { RvSizeChip } from "../rv_info/RvSizeChip";
 import { inWindow } from "./format";
 
 const WALL_KEY = "rvcc:wall-display";
@@ -75,6 +76,7 @@ export function Kiosk() {
           <div className="muted">{now.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })}{loc?.place ? ` · ${loc.place}` : ""}</div>
         </div>
         <span className="grow" />
+        <RvSizeChip kiosk />
         {info?.demo_mode && <span className="badge demo">Demo data</span>}
         <span className={`badge conn-${connection}`}>● {connection === "online" ? "Live" : connection === "offline" ? "Server unreachable" : "Connecting"}</span>
         <AlertBell kiosk />
