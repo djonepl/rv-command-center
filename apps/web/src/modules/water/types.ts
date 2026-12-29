@@ -123,3 +123,20 @@ export interface WaterDiagnostics {
   counter: number | null;
   events: { at: string; kind: string; detail: Record<string, unknown> }[];
 }
+
+export interface Comparison { unit: "day" | "week" | "month"; current: number; before_same: number | null; before: number | null }
+export interface WaterAnalytics {
+  tracking_since: string | null;
+  days: number; from: string; to: string; timezone: string; with_fills: boolean;
+  /** weekday 0 = Sunday. An hour of the week that was never read is not in the list. */
+  heatmap: { weekday: number; hour: number; gallons: number; samples: number }[];
+  compare: Comparison[];
+  daily: { day: string; gallons: number | null; full: boolean; avg_7d: number | null; avg_30d: number | null }[];
+  avg_7d: Average; avg_30d: Average;
+  categories: { category: string; gallons: number }[];
+  highest_day: { day: string; gallons: number } | null;
+  sessions: { count: number; avg_gallons: number | null; avg_seconds: number | null };
+  per_day: { gallons: number | null; days: number; left_out: number };
+  per_person: number | null; people: number | null; people_from: "setting" | "family" | null;
+  display: Display;
+}

@@ -30,7 +30,6 @@ LINGER = timedelta(minutes=10)  # a large session stays up this long after it en
 CONTACT = timedelta(minutes=2)  # older readings are not contact
 BATTERY_BACK = 5  # percentage points above the limit before a low battery counts as solved
 KEEP = 0.95  # a day's alert does not come and go when an estimate is replaced by a slightly smaller count
-FULL_DAY = 0.9  # share of a day the meter must have been read for the day to count in a baseline
 
 
 def volume(gallons: float, unit: str) -> str:
@@ -62,7 +61,7 @@ async def full_days(session: AsyncSession, today, first_day, tz: ZoneInfo, n: in
     """(day, direct use in gallons) for the days before today that the meter was read all day."""
     since = max(today - timedelta(days=n), first_day + timedelta(days=1))
     rows = (await session.execute(select(WaterDay).where(WaterDay.day >= since, WaterDay.day < today,
-                                                         WaterDay.covered_seconds >= FULL_DAY * 86400).order_by(WaterDay.day))).scalars().all()
+                                                         WaterDay.covered_seconds >= report.FULL_DAY * 86400).order_by(WaterDay.day))).scalars().all()
     if not rows:
         return []
     fill: dict = {}

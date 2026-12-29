@@ -8,6 +8,7 @@ import { ago } from "../control_center/format";
 import { useNow } from "../tbb_power/cards";
 import { IntakeChart, IntakeTable } from "./IntakeChart";
 import { LiveFlow, MeterBadge, WaterTabs } from "./WaterCard";
+import { Patterns } from "./Patterns";
 import { WaterAlerts } from "./WaterAlerts";
 import { FillHistory, FillPanel } from "./FillPanel";
 import { SessionList } from "./SessionList";
@@ -115,6 +116,8 @@ export function WaterPage() {
           {r.largest && <Stat label="Largest session" value={f.vol(r.largest.gallons)} note={when(r.largest.started_at, w.timezone)} />}
         </div></div>
       )}
+
+      <Patterns />
 
       <h2 className="pt-h2">Sessions</h2>
       <SessionList w={w} canEdit={!!me && atLeast(me.role, "member")} />

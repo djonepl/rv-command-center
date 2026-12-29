@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { estimatedNote, fillLeft, fillLevel, flowText, fmt, lasted, niceMax, tick, title } from "./data";
+import { change, clockHour, estimatedNote, fillLeft, fillLevel, flowText, fmt, lasted, niceMax, tick, title } from "./data";
 import type { ActiveFill, WaterNow, WaterPoint } from "./types";
 
 const now = (x: Partial<WaterNow>) => ({ estimated_gallons: 0, current: null, flow_gpm: 0, running: false, totals: null, ...x }) as WaterNow;
@@ -16,6 +16,11 @@ describe("water numbers", () => {
   it("shows liters and other decimals when asked", () => {
     const l = fmt({ unit: "L", decimals: 1, flow_decimals: 0 });
     expect([l.vol(10), l.flow(2)]).toEqual(["37.9 L", "8 L/min"]);
+  });
+  it("compares only when there is something to compare with", () => {
+    expect([change(12, 10), change(8, 10), change(10.1, 10), change(50, 10), change(5, null), change(5, 0)])
+      .toEqual(["20% more", "20% less", "about the same", "5.0 times as much", null, null]);
+    expect([0, 11, 12, 23].map(clockHour)).toEqual(["12 AM", "11 AM", "12 PM", "11 PM"]);
   });
   it("says how much of a total is estimated", () => {
     expect([estimatedNote(f, 2.1), estimatedNote(f, 0), estimatedNote(f, null)]).toEqual(["Includes 2.10 gal estimated", null, null]);

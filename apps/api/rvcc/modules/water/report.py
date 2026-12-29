@@ -10,6 +10,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .models import WaterDay, WaterFill, WaterHour, WaterIntake, WaterSession
 
 
+FULL_DAY = 0.9  # share of a day the meter must have been read for the day to count in an average
+
+
 def r1(v: float | None, digits: int = 4) -> float | None:
     return None if v is None else round(v, digits)
 
@@ -20,12 +23,13 @@ async def day_sum(session: AsyncSession, first: date, last: date) -> float:
 
 
 async def average(session: AsyncSession, today: date, first_day: date, n: int) -> dict:
-    """Gallons per day over the last n complete days. Today and the day tracking began are not complete."""
+    """Gallons per day over the complete days among the last n. Not complete: today, the day tracking began, and days
+    with a long gap in the readings."""
     first = max(today - timedelta(days=n), first_day + timedelta(days=1))
-    days = (today - first).days
-    if days < 1:
-        return {"gallons": None, "days": 0}
-    return {"gallons": r1(await day_sum(session, first, today - timedelta(days=1)) / days), "days": days}
+    total, days = (await session.execute(select(func.coalesce(func.sum(WaterDay.gallons + WaterDay.late_gallons), 0.0), func.count())
+                                         .where(WaterDay.day >= first, WaterDay.day < today,
+                                                WaterDay.covered_seconds >= FULL_DAY * 86400))).one()
+    return {"gallons": r1(float(total) / days) if days else None, "days": days}
 
 
 async def one_day(session: AsyncSession, day: date) -> dict:
