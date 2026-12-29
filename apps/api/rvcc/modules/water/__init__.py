@@ -17,21 +17,21 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from rvcc.adapters import AdapterError
 from rvcc.core.contract import CardSpec, JobContext, JobSpec, ModuleManifest, NavEntry
-from rvcc.core.deps import current_user
+from rvcc.core.deps import current_user, require_role
 from rvcc.core.events import Event
-from rvcc.core.models import User
+from rvcc.core.models import Role, User
 from rvcc.core.realtime import hub
 from rvcc.db import db as database
 from rvcc.db import get_db
 from rvcc.modules.homeassistant import MODULE as HA
-from rvcc.modules.homeassistant import NotSetUp, connection_info, history_points
+from rvcc.modules.homeassistant import NotSetUp, connection_info, history_points, refresh_watched
 from rvcc.modules.homeassistant import cache as ha_cache
 
 from . import engine, report, store, units
@@ -67,6 +67,9 @@ class WaterSettings(BaseModel):
     quiet_hours: float = Field(24, ge=1, le=720, title="Mark the meter as quiet after (hours without a report)")
     max_gpm: float = Field(15, ge=1, le=200, title="Highest possible flow (gal/min), to reject counter glitches")
     battery_low_pct: float = Field(20, ge=0, le=100, title="Low battery (%)")
+    volume_unit: Literal["gal", "L"] = Field("gal", title="Show volumes in")
+    volume_decimals: int = Field(2, ge=0, le=4, title="Decimals for sessions and days")
+    flow_decimals: int = Field(2, ge=0, le=4, title="Decimals for flow")
     timezone: str = Field("", max_length=64, title="Time zone for days (IANA name)",
                           description="Empty: the RV's own, from the Location module.")
 
@@ -92,6 +95,9 @@ class WaterSettings(BaseModel):
         if self.settle_seconds < self.merge_seconds:
             raise ValueError("Waiting for the counter must take at least as long as a pause inside a session.")
         return self
+
+    def display(self) -> dict:
+        return {"unit": self.volume_unit, "decimals": self.volume_decimals, "flow_decimals": self.flow_decimals}
 
     def entities(self) -> dict[str, str | None]:
         return {m: getattr(self, f"{m}_entity") for m in MEASURES}
@@ -285,15 +291,6 @@ def _status(conn: str, vals: dict, reported: datetime | None, s: WaterSettings, 
     return "online"
 
 
-def _live(x: engine.Session, st: engine.State) -> tuple[float, str]:
-    """Gallons of a session so far: the meter's own session counter once it moves, else worked out from the flow."""
-    gallons, basis = x.gallons()
-    if basis == "estimate" and not x.resumed and not x.shared and st.once is not None and x.once_before is not None \
-            and abs(st.once - x.once_before) > engine.EPS and st.once <= x.estimate * 2 + 1:
-        return st.once, "meter"
-    return gallons, basis
-
-
 async def snapshot(session: AsyncSession, registry, now: datetime | None = None) -> dict:
     now = now or ha_cache.now()
     s = settings_from(registry)
@@ -310,12 +307,10 @@ async def snapshot(session: AsyncSession, registry, now: datetime | None = None)
     x = st.session if st.session is not None and st.session.ended_at is None else None
     current = None
     if x is not None:
-        gallons, basis = _live(x, st)
+        gallons, basis = x.gallons()
         current = {"started_at": x.started_at, "start_known": x.start_known, "gallons": report.r1(gallons),
                    "basis": basis, "peak_gpm": report.r1(x.peak), "in_contact": flow is not None}
-    # Running or just finished water that the counter has not shown yet: part of today's number, not of the history.
-    pending = sum(max(0.0, _live(p, st)[0] - p.booked) for p in (st.session, st.awaiting)
-                  if p is not None and (p.ended_at is None or now - p.ended_at < engine.AWAIT_LIMIT))
+    pending = engine.pending(st, now)  # ran, but the counter has not shown it yet
     last = (await session.execute(select(WaterSession).where(WaterSession.ended_at.is_not(None))
                                   .order_by(WaterSession.started_at.desc()).limit(1))).scalars().first()
     out = {
@@ -323,14 +318,17 @@ async def snapshot(session: AsyncSession, registry, now: datetime | None = None)
         "flow_gpm": report.r1(flow), "flow_stale": stale, "running": bool(flow is not None and flow > s.min_flow_gpm),
         "battery_pct": battery, "battery_low": battery is not None and battery <= s.battery_low_pct,
         "current": current, "last_session": report.session_out(last) if last else None,
-        "pending_gallons": report.r1(pending), "tracking_since": row.tracking_since if row else None,
+        "estimated_gallons": report.r1(sum(pending.values())), "display": s.display(),
+        "tracking_since": row.tracking_since if row else None,
         "totals": None, "stay": None,
     }
     if row is not None:
-        out["totals"] = await report.totals(session, now, tz, row.tracking_since)
+        out["totals"] = await report.totals(session, now, tz, row.tracking_since, pending)
         window = await report.stay_window(session, registry, now)
         if window is not None:
-            out["stay"] = {**window, **await report.between(session, window["since"], now),
+            part = await report.between(session, window["since"], now)
+            est = sum(v for h, v in pending.items() if h + timedelta(hours=1) > window["since"])
+            out["stay"] = {**window, **part, "gallons": report.r1(part["gallons"] + est), "estimated": report.r1(est),
                            "from_tracking": row.tracking_since > window["since"]}
     return out
 
@@ -354,6 +352,7 @@ async def history(request: Request, unit: Literal["hour", "day", "week", "month"
     reg = request.app.state.registry
     row = await db.get(WaterState, 1)
     tz = await local_zone(db, reg, settings_from(reg), row.timezone if row else None)
+    pending = engine.pending(engine.State.load(row.data if row else None), ha_cache.now())
     out = {"unit": unit, "timezone": tz.key, "tracking_since": row.tracking_since if row else None, "points": [], "records": None}
     if row is None:
         return out
@@ -366,6 +365,7 @@ async def history(request: Request, unit: Literal["hour", "day", "week", "month"
         out["points"] = await report.by_days(db, now.astimezone(tz).date(), unit, n,
                                              row.tracking_since.astimezone(tz).date())
         start = datetime.combine(out["points"][0]["at"], datetime.min.time(), tz)
+    out["points"] = report.add_pending(out["points"], unit, pending, tz)
     out["records"] = await report.records(db, start.astimezone(UTC))
     return out
 
@@ -376,6 +376,40 @@ async def sessions(limit: int = Query(20, ge=1, le=200), offset: int = Query(0, 
     rows = (await db.execute(select(WaterSession).where(WaterSession.ended_at.is_not(None))
                              .order_by(WaterSession.started_at.desc()).offset(offset).limit(limit + 1))).scalars().all()
     return {"sessions": [report.session_out(r) for r in rows[:limit]], "more": len(rows) > limit}
+
+
+class SessionEdit(BaseModel):
+    category: Literal["general", "shower", "kitchen", "laundry", "dishwasher", "ro", "fresh_fill", "maintenance",
+                      "other"] | None = None
+    note: str | None = Field(None, max_length=500)
+
+
+@router.patch("/sessions/{session_id}")
+async def edit_session(session_id: uuid.UUID, body: SessionEdit, _: User = Depends(require_role(Role.member)),
+                       db: AsyncSession = Depends(get_db)) -> dict:
+    """What the water was used for. A category of null takes the choice back. Gallons cannot be edited."""
+    row = await db.get(WaterSession, session_id)
+    if row is None:
+        raise HTTPException(404, detail={"code": "not_found", "message": "This session does not exist."})
+    if "category" in body.model_fields_set:
+        row.category = body.category
+    if body.note is not None:
+        row.note = body.note.strip()
+    await db.commit()
+    await _broadcast()
+    return report.session_out(row)
+
+
+@router.post("/refresh")
+async def refresh(request: Request, _: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict:
+    """Read the entities from Home Assistant now. The meter itself reports when it wants to: nothing is sent to it."""
+    reg = request.app.state.registry
+    try:
+        await refresh_watched(db, {**reg.settings_for(HA), **await reg.full_settings(db, HA)}, reg)
+    except AdapterError as exc:
+        raise HTTPException(502, detail={"code": "homeassistant_error", "message": str(exc)}) from exc
+    await process(db, reg)
+    return await snapshot(db, reg)
 
 
 @router.get("/diagnostics")
@@ -396,7 +430,7 @@ async def diagnostics(request: Request, _: User = Depends(current_user), db: Asy
 
 
 manifest = ModuleManifest(
-    id=MODULE, name="Water meter", version="0.39.0",
+    id=MODULE, name="Water meter", version="0.40.0",
     description="Water entering the RV, from a flow meter in Home Assistant: live flow, sessions, daily totals and "
                 "history. Monitoring only.",
     depends_on=("control_center", HA), settings_model=WaterSettings,

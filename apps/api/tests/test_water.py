@@ -103,7 +103,7 @@ async def test_live_readings_are_converted_once(admin, rig):
     await rig.read(30, once=0.9)
     d = await now(admin)
     assert d["running"] and d["flow_gpm"] == 2.0
-    assert (d["current"]["gallons"], d["current"]["basis"], d["pending_gallons"]) == (0.9, "meter", 0.9)
+    assert (d["current"]["gallons"], d["current"]["basis"], d["estimated_gallons"]) == (0.9, "meter", 0.9)
     rig.v["flow_velocity"] = (2.5, "gal/min")  # Home Assistant set to show gallons
     await rig.read(5)
     assert (await now(admin))["flow_gpm"] == 2.5
@@ -112,7 +112,7 @@ async def test_live_readings_are_converted_once(admin, rig):
 async def test_session_totals_and_history(admin, rig):
     await rig.run(5, 510.2)
     d = await now(admin)
-    assert d["current"] is None and d["pending_gallons"] == 0
+    assert d["current"] is None and d["estimated_gallons"] == 0
     s = d["last_session"]
     assert (s["gallons"], s["basis"], s["duration_seconds"], s["peak_gpm"]) == (10.2, "counter", 300, 2.0)
     t = d["totals"]
@@ -251,6 +251,81 @@ async def test_stay_counts_from_the_arrival(admin, rig):
     await rig.run(1, 505)
     s = (await now(admin))["stay"]
     assert (s["name"], s["basis"], s["gallons"], s["from_tracking"]) == ("Lakeside", "arrival", 3, False)
+
+
+async def test_running_water_is_in_every_total_until_the_counter_has_it(admin, rig):
+    await rig.run(5, 510)
+    await rig.read(30, flow=7.570823568)
+    for once in (1.0, 2.0):
+        await rig.read(30, once=once)
+    d = await now(admin)
+    t = d["totals"]
+    assert d["current"]["gallons"] == d["estimated_gallons"] == 2.0
+    assert t["today"]["gallons"] == t["month"] == t["year"] == t["lifetime"] == 12.0
+    assert t["today"]["estimated"] == t["estimated"]["month"] == t["estimated"]["lifetime"] == 2.0
+    for unit in ("hour", "day", "month"):
+        p = (await admin.get(f"/api/water/history?unit={unit}")).json()["points"][-1]
+        assert (p["gallons"], p["estimated_gallons"]) == (10, 2.0)
+    await rig.read(5, flow=0, once=2.1)
+    assert (await now(admin))["totals"]["today"]["gallons"] == 12.1
+    await rig.read(5, counter=512.1)
+    d = await now(admin)
+    assert (d["estimated_gallons"], d["totals"]["today"]["gallons"], d["totals"]["lifetime"]) == (0, 12.1, 12.1)
+    s = d["last_session"]
+    assert (s["gallons"], s["basis"], s["meter_gallons"], s["check"]) == (2.1, "counter", 2.1, "agrees")
+    assert await consistent() == 12.1
+
+
+async def test_800_ml_is_021_gallons(admin, rig):
+    """The measured test: 800 mL through the meter, reported in liters."""
+    rig.v["total_usage_after_reset"], rig.v["water_once"] = (1000.0, "L"), (0, "L")
+    for _ in range(4):  # the lower number is accepted as the new count after a minute
+        await rig.read(30)
+    base = (await now(admin))["totals"]["lifetime"]
+    await rig.read(30, flow=6.0)
+    await rig.read(5, once=0.4)
+    await rig.read(3, flow=0, once=0.8, counter=1000.8)
+    d = await now(admin)
+    s = d["last_session"]
+    assert round(s["gallons"], 2) == 0.21 and s["gallons"] == 0.2113 and s["basis"] == "counter"
+    assert round(d["totals"]["lifetime"] - base, 2) == 0.21
+    assert (s["duration_seconds"], s["avg_gpm"], s["avg_note"]) == (8, 1.585, "approximate")
+    [row] = await rows(WaterSession)
+    assert row.gallons == pytest.approx(0.8 / 3.785411784)  # stored unrounded
+
+
+async def test_sessions_can_be_given_a_category_and_a_note(admin, rig):
+    await rig.run(1, 502)
+    [s] = (await admin.get("/api/water/sessions")).json()["sessions"]
+    assert (s["category"], s["classified"], s["note"]) == ("general", False, "")
+    url = f"/api/water/sessions/{s['id']}"
+    r = (await admin.patch(url, json={"category": "shower", "note": " Long one "})).json()
+    assert (r["category"], r["classified"], r["note"], r["gallons"]) == ("shower", True, "Long one", 2)
+    await rig.run(1, 504)  # counting goes on without touching it
+    old = (await admin.get("/api/water/sessions")).json()["sessions"][1]
+    assert (old["category"], old["note"]) == ("shower", "Long one")
+    r = (await admin.patch(url, json={"category": None})).json()
+    assert (r["category"], r["classified"], r["note"]) == ("general", False, "Long one")
+    assert (await admin.patch(url, json={"category": "swimming"})).status_code == 422
+    assert (await admin.patch("/api/water/sessions/00000000-0000-0000-0000-000000000000", json={"note": "x"})).status_code == 404
+
+
+async def test_refresh_reads_home_assistant_now(admin, rig):
+    rig.clock["now"] += timedelta(seconds=4)
+    rig.fake.states = [st(f"{P}_{k}", 503 if k == "total_usage_after_reset" else x, u, reported=rig.now) for k, (x, u) in rig.v.items()]
+    d = (await admin.post("/api/water/refresh")).json()
+    assert d["totals"]["lifetime"] == 3 and {r.method for r in rig.fake.requests} == {"GET"}
+    rig.fake.status = 500
+    assert (await admin.post("/api/water/refresh")).status_code == 502
+
+
+@pytest.mark.parametrize("gallons,seconds,peak,expected", [
+    (2, 60, 2.2, (2.0, None)), (0.21, 8, 1.6, (1.575, "approximate")), (0.21, 0, 1.6, (None, "too_short")),
+    (0.5, 5, 2.0, (None, "time_unsure")), (0, 60, 1, (None, "no_gallons"))])
+def test_average_flow_or_the_reason_there_is_none(gallons, seconds, peak, expected):
+    s = WaterSession(started_at=START, ended_at=START, gallons=gallons, flow_seconds=seconds, peak_gpm=peak)
+    avg, why = water.report.average_flow(s)
+    assert (avg and round(avg, 3), why) == expected
 
 
 async def test_nothing_is_ever_sent_to_home_assistant(admin, rig):

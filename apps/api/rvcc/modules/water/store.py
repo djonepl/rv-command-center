@@ -24,7 +24,8 @@ async def _save_sessions(session: AsyncSession, sessions: list[e.Session]) -> No
     for s in {s.id: s for s in sessions}.values():
         gallons, basis = s.gallons()
         v = dict(started_at=s.started_at, ended_at=s.ended_at, start_known=s.start_known, end_known=s.end_known,
-                 gallons=round(gallons, 4), basis=basis, peak_gpm=s.peak, flow_seconds=s.flow_seconds)
+                 gallons=gallons, basis=basis, peak_gpm=s.peak, flow_seconds=s.flow_seconds,
+                 meter_gallons=s.meter(), flow_gallons=s.estimate)
         await session.execute(insert(WaterSession).values(id=uuid.UUID(s.id), **v)
                               .on_conflict_do_update(index_elements=["id"], set_=v))
 

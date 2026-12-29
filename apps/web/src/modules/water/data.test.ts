@@ -1,20 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { flowText, gal, gpm, lasted, niceMax, tick, title, todayGallons } from "./data";
+import { estimatedNote, flowText, fmt, lasted, niceMax, tick, title } from "./data";
 import type { WaterNow, WaterPoint } from "./types";
 
-const now = (x: Partial<WaterNow>) => ({ pending_gallons: 0, current: null, flow_gpm: 0, running: false, totals: null, ...x }) as WaterNow;
-const today = (gallons: number | null) => ({ today: { day: "2026-12-29", gallons, late_gallons: 0 } }) as WaterNow["totals"];
+const now = (x: Partial<WaterNow>) => ({ estimated_gallons: 0, current: null, flow_gpm: 0, running: false, totals: null, ...x }) as WaterNow;
 
 describe("water numbers", () => {
+  const f = fmt();
   it("never shows a missing value as zero", () => {
-    expect([gal(null), gpm(undefined), lasted(null)]).toEqual(["—", "—", "—"]);
-    expect([gal(0), gal(12.34), gal(1234.5), gal(9.96, false)]).toEqual(["0.0 gal", "12.3 gal", "1,235 gal", "10.0"]);
-    expect(todayGallons(now({}))).toBeNull();
-    expect(todayGallons(now({ totals: today(null) }))).toBeNull();
+    expect([f.vol(null), f.flow(undefined), lasted(null)]).toEqual(["—", "—", "—"]);
   });
-  it("adds running water to today until the counter has it", () => {
-    expect(todayGallons(now({ totals: today(10), pending_gallons: 2.5 }))).toBe(12.5);
-    expect(todayGallons(now({ totals: today(null), pending_gallons: 2.5 }))).toBe(2.5);
+  it("shows two decimals, and 800 mL as 0.21 gallons", () => {
+    expect([f.vol(0), f.vol(0.8 / 3.785411784), f.vol(1234.5), f.vol(9.996, false), f.total(1234.56), f.flow(1.5)])
+      .toEqual(["0.00 gal", "0.21 gal", "1,234.50 gal", "10.00", "1,234.6 gal", "1.50 GPM"]);
+  });
+  it("shows liters and other decimals when asked", () => {
+    const l = fmt({ unit: "L", decimals: 1, flow_decimals: 0 });
+    expect([l.vol(10), l.flow(2)]).toEqual(["37.9 L", "8 L/min"]);
+  });
+  it("says how much of a total is estimated", () => {
+    expect([estimatedNote(f, 2.1), estimatedNote(f, 0), estimatedNote(f, null)]).toEqual(["Includes 2.10 gal estimated", null, null]);
   });
   it("does not call an unknown flow off", () => {
     expect(flowText(now({}))).toBe("No water running");
