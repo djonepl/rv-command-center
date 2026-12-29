@@ -4,6 +4,12 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.38.1] - 2026-12-29
+
+### Fixed
+- **Settings › Atlas › Talk to Atlas** was a blank screen when Atlas's settings had last been saved before 0.38.0. Settings pages now always get every setting, with the default for those a newer version added.
+- A mistake in one page no longer empties the whole screen. The page says that it could not be shown, and the menu keeps working.
+
 ## [0.38.0] - 2026-12-29
 
 ### Added

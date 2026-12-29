@@ -1,6 +1,6 @@
 from sqlalchemy import select
 
-from rvcc.core.models import AuditEvent
+from rvcc.core.models import AuditEvent, ModuleState
 from rvcc.db import db
 
 
@@ -90,3 +90,14 @@ async def test_module_changes_are_audited(admin):
     await admin.post("/api/modules/control_center/disable?cascade=true")
     audit = (await admin.get("/api/audit")).json()
     assert any(a["action"] == "module.disabled" and a["target"] == "control_center" for a in audit)
+
+
+async def test_settings_saved_by_an_older_version_get_the_new_defaults(admin):
+    """0.38.0 showed a blank page, because settings added since the last save were missing from the answer."""
+    async with db.session() as s:
+        row = await s.get(ModuleState, "atlas")
+        row.settings = {"intensity": 40}
+        await s.commit()
+    values = (await admin.get("/api/modules/atlas/settings")).json()["values"]
+    assert values["intensity"] == 40
+    assert values["chat_playback"] == "device" and values["chat_history_days"] == 0

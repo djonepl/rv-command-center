@@ -80,7 +80,7 @@ async def get_settings(
     secrets = secret_fields(manifest)
     values = {**(row.settings or {}), **{k: v for k, v in (row.secrets or {}).items()}} if row else {}
     return {
-        "values": redact(values, secrets),
+        "values": redact(registry.current_values(manifest, values), secrets),
         "schema": manifest.settings_model.model_json_schema() if manifest.settings_model else None,
         "secret_fields": sorted(secrets),
     }
