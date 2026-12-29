@@ -7,12 +7,13 @@ import { AtlasVoice } from "../announcements/AtlasVoice";
 import type { DestinationConfig } from "../announcements/types";
 import { ago } from "../control_center/format";
 import { characterLabel, heardOn, useActivity, useAtlasContext, useAtlasOverview, useAtlasSettings } from "./data";
+import { TalkTab } from "./chat/TalkTab";
 import { FamilyTab } from "./FamilyTab";
 import { IntelligenceTab } from "./IntelligenceTab";
 import { LibraryTab } from "./LibraryTab";
 import type { Amount, AtlasSettings } from "./types";
 
-const TABS: [string, string][] = [["general", "General"], ["personality", "Personality"], ["library", "Announcement library"],
+const TABS: [string, string][] = [["general", "General"], ["talk", "Talk to Atlas"], ["personality", "Personality"], ["library", "Announcement library"],
   ["family", "Family profiles"], ["intelligence", "Intelligence"], ["voice", "Voice and playback"], ["activity", "Activity history"]];
 
 /** Settings › Atlas: who Atlas is, what he may say, whom he knows, and what he said. */
@@ -36,6 +37,7 @@ export function AtlasPage() {
         ))}
       </nav>
       {tab === "general" && <GeneralTab />}
+      {tab === "talk" && <TalkTab />}
       {tab === "personality" && <PersonalityTab />}
       {tab === "library" && <LibraryTab />}
       {tab === "family" && <FamilyTab />}
@@ -57,7 +59,7 @@ export function Switch({ label, hint, checked, onChange, disabled }: { label: st
   );
 }
 
-function Choice<T extends string>({ label, hint, value, options, onChange }: { label: string; hint?: string; value: T; options: [T, string][]; onChange: (v: T) => void }) {
+export function Choice<T extends string>({ label, hint, value, options, onChange }: { label: string; hint?: string; value: T; options: [T, string][]; onChange: (v: T) => void }) {
   return (
     <label className="at-setting">
       <span className="grow"><span>{label}</span>{hint && <small className="muted">{hint}</small>}</span>
@@ -117,7 +119,7 @@ function GeneralTab() {
       <div className="tile">
         <h3>HOW ATLAS SPEAKS TO YOU</h3>
         <Switch label="Address the household as humans" checked={s.humans} onChange={(v) => save({ humans: v })} />
-        <Choice label="Use family names" hint="Contextual: only in messages for somebody. Atlas never says who caused something." value={s.family_names}
+        <Choice label="Use family names" hint="Contextual: only in messages for somebody, and when that person starts a conversation. Atlas never says who caused something." value={s.family_names}
           options={[["contextual", "Contextual"], ["never", "Never"]]} onChange={(v) => save({ family_names: v })} />
         <Switch label="Avoid repetitive phrases" hint="Never one of the last three variations, and few catchphrases in a row." checked={s.avoid_repetition} onChange={(v) => save({ avoid_repetition: v })} />
         <Switch label="Context-aware greetings" hint="“Good morning, humans.” with the first announcement of that part of the day. Never at night." checked={s.greetings} onChange={(v) => save({ greetings: v })} />

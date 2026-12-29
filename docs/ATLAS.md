@@ -1,4 +1,127 @@
-This page has two parts: Atlas's personality (what Atlas says) and [the voice](#the-voice-phase-1) (how it sounds).
+This page has three parts: [talking to Atlas](#talking-to-atlas-phase-3a), Atlas's personality (what Atlas says) and [the voice](#the-voice-phase-1) (how it sounds).
+
+# Talking to Atlas (Phase 3A)
+
+Since 0.38.0 there is a golden microphone button on every page. Tap it, ask, and Atlas answers from the RV's own readings, in his voice.
+
+> What's the temperature in the bedroom?
+>
+> Master bedroom is seventy-five degrees.
+>
+> And the bunkroom?
+>
+> Bunk room is seventy-four degrees. Small humans sleep cooler.
+
+**Atlas only looks. He can't operate anything.** Asked to turn something on, he says so.
+
+## Using it
+
+- Tap the button to start. Listening stops when you stop talking, when you tap again, or after 30 seconds. **Cancel** throws the recording away.
+- Your words appear above the answer. Tap the pencil to correct them, or type a question instead.
+- Short follow-ups work: "And the bunkroom?", "And tomorrow?", "And the other one?".
+- **Answers play on** chooses this device, a speaker from the Announcements module, or text only. Each device remembers its choice. Speakers need the role that may make manual announcements.
+- If the browser refuses to play sound by itself, a **Play the answer** button appears.
+- The clock at the top shows your earlier questions, and lets you forget them.
+- English and Polish are recognized. **Answers are always in English**, because Atlas's voice only speaks English.
+
+The microphone opens only after a tap and closes before the answer. Leaving the page or locking the phone stops it.
+
+| Button | Meaning |
+|---|---|
+| Gold microphone | Ready |
+| Blue wave | Listening |
+| Turning golden ring | Working |
+| Golden bars | Speaking, tap to stop |
+| Gray microphone | Speech recognition is not available. Typing works |
+
+TVs never show the button. Wall displays only do when an admin turns it on. Any device can hide it under **Account**.
+
+## What he knows
+
+Status report, fresh water, gray and black tanks (also one by number), propane, battery voltage, shore power, temperatures and humidity by room, weather today and up to a week ahead, doors and hatches, leak sensors, alerts, lights that are on, internet, location, stays, maintenance.
+
+- Built-in rules work out what a question is about. No AI, no internet and no cost are involved. The same question always means the same thing.
+- A sensor that doesn't report is said to be not reporting. An old propane or weather reading is only mentioned with its age. A module that is off is said to be off.
+- The battery is known by voltage only, so Atlas gives no charge in percent.
+- A place is given by name, never as coordinates.
+- Everybody hears only about what their role may see.
+- Remarks come from the phrase library and follow the settings under **General**. There are none about critical levels. At an intensity of 15% or less there are none at all.
+- The first answer of a conversation uses the person's name when their family profile allows it. RVCC finds the profile by **Signs in as** under Family profiles, or by the same name.
+
+## Set-up on Osiris (Portainer)
+
+Install the speech recognition service `atlas-stt` first. It is a separate container with its own package and README. RVCC works without it, with a gray button and typed questions.
+
+1. **Check the token.** The `atlas-stt` installer puts RVCC's copy in place. If it is missing:
+
+   ```sh
+   sudo install -m 0400 -o 10001 -g 10001 /opt/atlas-stt/secrets/token /opt/rvcc-secrets/atlas_stt_token
+   ```
+
+2. **Variables.** None are needed when Atlas's voice already works. For other addresses:
+
+   | Variable | Default | Meaning |
+   |---|---|---|
+   | `RVCC_ATLAS_STT_URL` | `http://atlas-stt:8767` | The speech recognition service |
+   | `RVCC_ATLAS_STT_TOKEN_FILE` | `/run/secrets/atlas_stt_token` | RVCC's copy of its token, inside the container |
+   | `RVCC_ATLAS_CLIP_URL` | the value of `RVCC_ATLAS_MEDIA_URL` | Where the RVCC server fetches Atlas's sound, if the speakers' address doesn't work from inside the container |
+
+3. **Back up**, then **Pull and redeploy** the stack in Portainer ([how](DEPLOYMENT.md)). With SELinux and `ro,Z` this also gives the new token file its label. On the command line: `make backup && make up`.
+4. **Check from inside the container:**
+
+   ```sh
+   docker exec rvcc-api-1 python -c "import os,urllib.request as u; print('token readable', os.access('/run/secrets/atlas_stt_token', os.R_OK)); print('health', u.urlopen('http://atlas-stt:8767/health', timeout=3).status)"
+   ```
+
+   It should print `token readable True` and `health 200`.
+5. Open **Settings › Atlas › Talk to Atlas**. It should say **Connected**. Run the three tests there on the iPhone: microphone, speech recognition, voice.
+
+The microphone needs HTTPS. Open RVCC with its `https://` address, also in the home-screen app.
+
+`atlas-stt` is attached to `rvcc_default` like the renderer, so [the shared network](#the-shared-network) applies to it as well.
+
+## Settings
+
+**Settings › Atlas › Talk to Atlas**: speech recognition on or off with its state, model, languages and times; spoken language; the button and who may use it; how soon silence ends listening; where answers play; how long conversations are kept; and the tests. The recognition test shows the words and nothing else, so a wrong word and a wrong answer can be told apart.
+
+The model is changed on the server, in `/opt/atlas-stt/.env`.
+
+## Privacy and security
+
+- Recordings go from the browser to RVCC over HTTPS and on to `atlas-stt` inside the server. They are never stored, and never leave the RV.
+- Questions, answers and recordings are never logged. Another admin can't read them.
+- A conversation is kept in memory for half an hour. It is stored in the database only when an admin chooses a number of days, and it is deleted after that. Backups made meanwhile contain it.
+- **An answer sent to a speaker is an announcement**, so its text appears in the announcement log like every spoken message.
+- Every request needs a signed-in user with the chosen role. Limits per person: 12 questions a minute, one recording at a time, 5 MB.
+- Browsers never get a token or an internal address. RVCC fetches the sound itself, only from the configured server and only a clip path it was given.
+- Critical alerts are unchanged. Conversations use one of the voice's two slots, so announcements always have one, and answers for speakers wait behind alerts in the queue.
+
+## Turning it off or going back
+
+1. **In the app:** turn off **Talk to Atlas**, or only **Speech recognition**.
+2. **Back to 0.37.0:** make a backup, revert the pull request on `main`, run `docker exec rvcc-api-1 alembic downgrade 0030`, then **Pull and redeploy** straight away. This deletes stored conversations and the **Signs in as** links. `atlas-stt` can keep running; nothing uses it.
+
+Migration 0031 adds the table `atlas_chat_turns` and the column `user_id` in `atlas_family`.
+
+## If something is wrong
+
+| You see | Check |
+|---|---|
+| Gray button, "not set up on the server" | Step 1: the token file is missing or not readable |
+| "can't be reached" | `docker ps` for `atlas-stt`, and `docker network inspect rvcc_default` |
+| "rejected the server's token" | The copy is out of date: repeat step 1 |
+| "still starting" | The model is loading, or downloading the first time: `docker logs -f atlas-stt` |
+| The microphone is blocked | iPhone: Settings › Apps › Safari › Microphone. Then reopen the app |
+| Words right, answer wrong | Try the name of the room or tank as RVCC shows it |
+| Text but no sound | **Test voice**. If it can't fetch the sound, set `RVCC_ATLAS_CLIP_URL` |
+
+## For developers
+
+- `rvcc/adapters/stt.py`: the client for `atlas-stt`. `AtlasClient.fetch` gets a clip.
+- `rvcc/modules/atlas/chat.py`: the endpoints under `/api/atlas/chat`, conversations, limits, history.
+- `intents.py` turns words into topics (English and Polish rules), `answers.py` turns topics into sentences from live readings, `speech.py` makes one WAV.
+- `providers.py` is where OpenAI or a local model (Ollama, for example Qwen) can be connected later. A provider only returns topics from the known list. It never writes an answer and never sees a reading. OpenAI would use the existing key, prices and monthly budget. Neither is connected now, and nothing was installed for them.
+- Web: `apps/web/src/modules/atlas/chat/`.
 
 # Atlas's personality
 
@@ -48,7 +171,7 @@ Time of day, parked or traveling, weather, internet, shore power, battery, doors
 
 ## The library
 
-371 built-in phrases for 54 events, at least six each. In **Announcement library** an admin can edit, turn off, listen, add, generate, approve, reject and restore.
+459 built-in phrases for 71 events, at least five each. The 17 events under **Conversation** are for [talking to Atlas](#talking-to-atlas-phase-3a). In **Announcement library** an admin can edit, turn off, listen, add, generate, approve, reject and restore.
 
 - `{tank}`, `{level}` and so on are filled in with current values. Unknown or missing placeholders are refused.
 - Built-in phrases can be turned off or changed, not deleted. An RVCC update refreshes the ones nobody changed.

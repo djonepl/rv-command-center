@@ -22,6 +22,16 @@ export interface AtlasSettings {
   morning: boolean;
   morning_time: string;
   history_days: number;
+  chat_enabled: boolean;
+  chat_role: "viewer" | "member" | "adult" | "admin";
+  chat_button: boolean;
+  chat_on_wall: boolean;
+  stt_enabled: boolean;
+  stt_language: "auto" | "en" | "pl";
+  chat_playback: string;
+  silence_sensitivity: "off" | "low" | "medium" | "high";
+  chat_history_days: number;
+  chat_per_minute: number;
   ai_enabled: boolean;
   ai_auto: boolean;
   openai_api_key: string | null;
@@ -97,6 +107,8 @@ export interface Member {
   relationship: string;
   language: Language;
   address_by_name: boolean;
+  /** The account this person signs in with. */
+  user_id: string | null;
 }
 
 export interface FamilyMessages {

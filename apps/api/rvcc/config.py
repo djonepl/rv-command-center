@@ -28,6 +28,11 @@ class Settings(BaseSettings):
     atlas_media_url: str = "http://10.100.0.11:8098"  # where the speakers fetch the clips
     atlas_token_file: str = "/run/secrets/atlas_token"
     atlas_timeout_seconds: float = 15.0
+    # Where this server fetches a clip to play it in a browser. Empty = the media address above.
+    atlas_clip_url: str = ""
+    # Atlas's ears: the local speech recognition service. Used once its token file exists.
+    atlas_stt_url: str = "http://atlas-stt:8767"
+    atlas_stt_token_file: str = "/run/secrets/atlas_stt_token"
     # Optional OpenAI key for generating Atlas's announcement templates (docs/ATLAS.md). A key in this file is used
     # before one entered in the app.
     openai_api_key_file: str = "/run/secrets/openai_api_key"
