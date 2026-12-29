@@ -12,7 +12,7 @@ Offline speech recognition for RV Command Center. It turns a short recording int
 You need Docker with the Compose plugin, the running RVCC stack (it owns the `rvcc_default` network) and 3 GB of free disk space.
 
 ```sh
-tar xzf atlas-stt-1.0.0.tar.gz
+tar xzf atlas-stt-1.0.1.tar.gz
 cd atlas-stt
 sudo ./install.sh
 ```
@@ -75,7 +75,7 @@ cd /opt/atlas-stt && sudo docker compose up -d
 | `ATLAS_STT_MEMORY_LIMIT` | `2g` | Memory limit of the container |
 | `ATLAS_STT_LANGUAGES` | `en,pl` | Detection chooses only between these |
 | `ATLAS_STT_BEAM_SIZE` | `5` | Lower is a little faster and less exact |
-| `ATLAS_STT_HOTWORDS` | empty | Words to expect, such as names. Leave it empty unless a word is often misheard |
+| `ATLAS_STT_HOTWORDS` | RV words, see `compose.yaml` | English words to expect, separated by commas. Without them "gray tanks" is often heard as "great tanks". Your own list replaces the default. Not used for Polish |
 | `ATLAS_STT_MAX_AUDIO_SECONDS` | `35` | Longest recording |
 | `ATLAS_STT_MAX_UPLOAD_MB` | `10` | Largest recording |
 | `ATLAS_STT_MAX_WAITING` | `2` | One recording is processed at a time, this many may wait |
@@ -100,7 +100,7 @@ RVCC has the microphone from the version that adds talking to Atlas. Until then 
 `GET /health` needs no token. It answers 200 when ready, otherwise 503, with the same fields:
 
 ```json
-{"status": "ready", "version": "1.0.0", "model": "small", "compute_type": "int8", "cpu_threads": 4,
+{"status": "ready", "version": "1.0.1", "model": "small", "compute_type": "int8", "cpu_threads": 4,
  "languages": ["en", "pl"], "max_audio_seconds": 35.0, "max_upload_bytes": 10485760, "active": 0,
  "waiting": 0, "requests": 12, "last_duration_seconds": 2.8, "last_processing_seconds": 1.2,
  "average_processing_seconds": 1.3, "memory_mb": 700, "peak_memory_mb": 900}

@@ -132,13 +132,16 @@ inside() { docker exec -i "$C" python -c "$PY" "$@"; }
 
 run_checks() {
   echo "Checks"
-  local failed=0
+  local failed=0 files
+  # Everything the container can write to. The model download leaves files of its own, so compare.
+  written() { docker exec "$C" find /tmp /models -type f | sort; }
+  files=$(written)
   inside checks </dev/null || failed=1
   isolation() { if [ "$2" = "$3" ]; then echo "  ok    $1"; else echo "  FAIL  $1  ($2)"; failed=1; fi; }
   isolation "no port is open on the server" "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$C")" 0
   isolation "it does not run as root" "$(docker exec "$C" id -u)" 10011
   isolation "it is only on the RVCC network" "$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$C")" "rvcc_default "
-  isolation "no recording was left behind" "$(docker exec "$C" find /tmp -type f | wc -l)" 0
+  isolation "no recording was left behind" "$(written)" "$files"
   return "$failed"
 }
 

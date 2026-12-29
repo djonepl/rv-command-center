@@ -34,7 +34,7 @@ from starlette.requests import ClientDisconnect, Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 RATE = 16000
 SUPPORTED_LANGUAGES = ("en", "pl")
 MODEL_FILES = ["config.json", "preprocessor_config.json", "model.bin", "tokenizer.json", "vocabulary.*"]
@@ -248,9 +248,12 @@ class Engine:
 
     def _recognise(self, audio: np.ndarray, language: str | None, deadline: float) -> tuple[str, str]:
         try:
+            if language is None:
+                language = self.whisper.detect_language(features=self.whisper.feature_extractor(audio))[0]
             segments, info = self.whisper.transcribe(
                 audio, language=language, beam_size=self.config.beam_size, temperature=[0.0, 0.2, 0.4],
-                condition_on_previous_text=False, without_timestamps=False, hotwords=self.config.hotwords)
+                condition_on_previous_text=False, without_timestamps=False,
+                hotwords=self.config.hotwords if language == "en" else None)  # they are English words
             texts = []
             for segment in segments:
                 if time.monotonic() > deadline:
