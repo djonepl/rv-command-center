@@ -303,3 +303,77 @@ def test_replayed_history_keeps_sessions_and_times():
     assert b.kind == "session" and [h.hour for h in b.hours] == [19]
     covered = sum((x.end - x.start).total_seconds() for x in m.effects if isinstance(x, e.Covered))
     assert covered == 9000
+
+
+# ---- what is pending, and the meter's own session reading ----
+def waiting(m, t):
+    return round(sum(e.pending(m.st, T0 + timedelta(seconds=t)).values()), 3)
+
+
+def test_pending_water_is_never_also_in_the_totals():
+    m = Meter()
+    m.run(100, 160, 100.0)  # 2 gallons, the counter stays behind
+    assert waiting(m, 160) == 2
+    m.idle(190, 400, 100.0)
+    m.run(500, 560, 100.0)  # and 2 more
+    assert waiting(m, 560) == 4
+    m.see(570, 104.0)  # one rise for both
+    assert m.total == 4 and waiting(m, 570) == 0
+    m.idle(600, 900, 104.0)
+    assert waiting(m, 900) == 0 and m.st.awaiting is None
+    m.run(1000, 1060, 104.0)
+    m.see(1070, 106.0)
+    assert m.total == 6 and [s.gallons()[1] for s in m.sessions.values()] == ["estimate", "estimate", "counter"]
+
+
+def test_counter_moving_while_water_runs_leaves_only_the_rest_pending():
+    m = Meter()
+    m.run(100, 160, 100.0)
+    m.see(165, 100.0, 2.0)
+    m.see(170, 102.0, 2.0)
+    before = waiting(m, 170)
+    m.see(200, 102.0, 2.0)
+    assert waiting(m, 200) == pytest.approx(before + 1)
+    m.see(210, 103.4, 0.0)
+    assert waiting(m, 210) == 0 and m.total == 3.4
+
+
+def test_waiting_sessions_stay_pending_together():
+    m = Meter()
+    m.run(100, 160, 100.0)
+    m.idle(190, 400, 100.0)
+    m.run(500, 560, 100.0)
+    m.idle(590, 900, 100.0)
+    assert waiting(m, 900) == 4
+    assert waiting(m, 900 + 3700) == 0  # the counter never moved: it was not confirmed
+
+
+@pytest.mark.parametrize("readings", [[0.0, 1.0, 2.1], [0.7, 1.5, 2.1], [4.2, 5.2, 6.1]])
+def test_session_reading_that_restarts_or_goes_on(readings):
+    """The meter's session reading began at 4: it starts over, or it goes on from there."""
+    m = Meter()
+    m.see(30, 100.0, 0.0, 4.0)
+    for t, once in zip((60, 90, 120), readings, strict=True):
+        m.see(t, 100.0, 2.0, once)
+    m.see(123, 100.0, 0.0, readings[-1])
+    [s] = m.sessions.values()
+    assert s.gallons() == (pytest.approx(2.1), "meter")
+    m.see(130, 102.2, 0.0, readings[-1])
+    [s] = m.sessions.values()
+    assert s.gallons() == (pytest.approx(2.2), "counter") and s.meter() == pytest.approx(2.1)
+
+
+def test_unbelievable_session_reading_is_not_used():
+    m = Meter()
+    m.see(30, 100.0, 0.0, 4.0)
+    m.see(60, 100.0, 2.0, 4.0)
+    m.see(90, 100.0, 2.0, 80.0)
+    [s] = m.sessions.values()
+    assert s.gallons() == (pytest.approx(1.0), "estimate")
+
+
+def test_pending_over_midnight_is_split_by_hour():
+    m = Meter()
+    m.see(6 * 3600 - 300, 100.0, 0.0, continuous=True)
+    m.run(6 * 3600 - 60, 6 * 3600 + 60, 100.0)
+    assert sorted(round(v, 2) for v in e.pending(m.st, T0 + timedelta(hours=6, minutes=2)).values()) == [2, 2]

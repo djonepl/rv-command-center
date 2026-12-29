@@ -1,10 +1,12 @@
 """Counting water from the meter's readings. Pure logic: readings go in one at a time, effects come out.
 
-The meter's cumulative counter is the only source of gallons that are counted. Two things make that
+The meter's cumulative counter is the only source of gallons that are counted. A few things make that
 harder than subtracting numbers, and shape this file:
 
 * The counter was seen to move only when the water stops. So a rise belongs to the session that just
   ran, not to the second it arrived. The flow readings say how to spread it over the hours.
+* The meter also counts each run by itself (the session reading). It moves while water runs, so it says best
+  how much a running session used, and it checks the finished one. It never adds to the totals.
 * Bluetooth drops out. Water that ran meanwhile shows up as one jump afterwards. It is counted, but
   only as "used between then and now": no session and no time of day is made up for it.
 
@@ -61,9 +63,41 @@ class Session:
     flow_seconds: float = 0.0
     once_before: float | None = None
     resumed: bool = False
+    estimate_counted: float | None = None  # the flow estimate at the counter's last move: only water after it is pending
+    carried: float = 0.0  # uncounted gallons of an earlier session waiting for the same counter move
+    # The meter's own session reading, across restarts of it during this session. It may or may not have gone on from
+    # the previous session's value; which of the two it was is decided by the flow (meter()).
+    meter_done: float = 0.0
+    meter_now: float | None = None
+    meter_from: float = 0.0
+
+    def meter(self) -> float | None:
+        """Gallons of this session by the meter's session reading, None when it says nothing believable."""
+        if self.meter_now is None:
+            return None
+        fits = [v for v in {self.meter_now, self.meter_now - self.meter_from}
+                if EPS < self.meter_done + v and self.estimate / 2 - 1 <= self.meter_done + v <= self.estimate * 2 + 1]
+        return min((self.meter_done + v for v in fits), key=lambda v: abs(v - self.estimate), default=None)
+
+    def best(self) -> tuple[float, str]:
+        """Gallons without the counter."""
+        m = self.meter()
+        return (self.estimate, "estimate") if m is None else (m, "meter")
 
     def gallons(self) -> tuple[float, str]:
-        return (self.booked, "counter") if self.booked > EPS and not self.shared else (self.estimate, "estimate")
+        if self.booked <= EPS or self.shared:
+            return self.best()
+        if self.ended_at is None and self.uncounted() > EPS:  # the counter moved, and water went on running
+            return self.booked + self.uncounted(), "estimate"
+        return self.booked, "counter"
+
+    def uncounted(self) -> float:
+        """Water of this session that is not in the totals yet: shown as estimated until the counter moves."""
+        if self.counted_after_end:
+            return 0.0
+        if self.estimate_counted is None:
+            return max(0.0, self.best()[0] - self.booked) + self.carried
+        return max(0.0, self.estimate - self.estimate_counted) + self.carried
 
 
 @dataclass
@@ -146,6 +180,22 @@ class Note:
     detail: dict
 
 
+def pending(st: State, now: datetime) -> dict[datetime, float]:
+    """{UTC hour: gallons} that ran but that the counter has not shown yet."""
+    out: dict[datetime, float] = {}
+    for s in (st.session, st.awaiting):
+        if s is None or (s.ended_at is not None and now - s.ended_at >= AWAIT_LIMIT):
+            continue
+        gallons = s.uncounted()
+        if gallons <= EPS:
+            continue
+        total = sum(s.hours.values())
+        weights = {datetime.fromisoformat(k): v / total for k, v in s.hours.items()} if total > 0 else {hour_of(s.started_at): 1.0}
+        for h, w in weights.items():
+            out[h] = out.get(h, 0.0) + gallons * w
+    return out
+
+
 Effect = Book | Flowed | Covered | SaveSession | Note
 
 
@@ -186,6 +236,7 @@ class _Step:
             st.lost_at = o.at
         self.gap = self.older(st.lost_at, self.cfg.max_gap_seconds)
         self.flow()
+        self.meter()
         self.counter()
         self.settle()
         if o.counter is not None:
@@ -231,6 +282,22 @@ class _Step:
             self.out.append(SaveSession(s))
         st.flow, st.flow_at = o.flow, o.at
 
+    def meter(self) -> None:
+        """Follow the meter's session reading for the session that runs, or that just ended."""
+        prev, now, s = self.st.once, self.o.once, self.st.session or self.st.awaiting
+        if s is None or now is None or prev is None or self.gap or abs(now - prev) < EPS:
+            return
+        if s.ended_at is not None and self.o.at - s.ended_at > AWAIT_LIMIT:
+            return
+        if now < prev:  # it started over: at the start of this session, or after a short pause in it
+            if s.meter_now is not None:
+                s.meter_done = s.meter() or s.meter_done
+            s.meter_from = 0.0
+        elif s.meter_now is None:
+            s.meter_from = prev
+        s.meter_now = now
+        self.out.append(SaveSession(s))
+
     def integrate(self, s: Session) -> None:
         """Home Assistant holds a value until the next one, so the flow until now was the previous reading."""
         rate = self.st.flow or 0.0
@@ -252,9 +319,10 @@ class _Step:
     def finish(self, s: Session) -> None:
         st, w = self.st, self.st.awaiting
         st.session = None
-        if s.booked <= EPS and s.estimate > 0 and not self.gap:
+        never = s.estimate_counted is None and s.booked <= EPS
+        if (never or (s.shared and not s.counted_after_end)) and s.uncounted() > EPS and not self.gap:
             if w is not None:  # still nothing counted for the one before either: they wait together
-                s.shared, s.since = True, w.since
+                s.shared, s.since, s.carried = True, w.since, s.carried + w.uncounted()
                 for k, v in w.hours.items():
                     s.hours[k] = s.hours.get(k, 0.0) + v
             st.awaiting = s
@@ -343,6 +411,7 @@ class _Step:
                 sid = one.id
                 one.booked += gallons
             one.counted_after_end = one.ended_at is not None
+            one.estimate_counted, one.carried = one.estimate, 0.0
             total = sum(weights.values())
             hours = {datetime.fromisoformat(k): gallons * v / total for k, v in weights.items()} if total > 0 else {hour_of(end): gallons}
             if not one.start_known:

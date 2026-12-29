@@ -4,7 +4,7 @@ import { useModules } from "../../core/hooks";
 import type { CardProps } from "../control_center/cards";
 import { ago } from "../control_center/format";
 import { useNow } from "../tbb_power/cards";
-import { flowText, gal, gpm, lasted, STATUS, todayGallons, useWater } from "./data";
+import { BASIS, flowText, fmt, lasted, STATUS, useWater } from "./data";
 import type { WaterNow } from "./types";
 
 /** A pipe with water moving through it, faster with more flow. Still when nothing runs, dashed when unknown. */
@@ -25,14 +25,14 @@ export function MeterBadge({ w }: { w: WaterNow }) {
 
 /** Flow now and the session it belongs to. */
 export function LiveFlow({ w, now }: { w: WaterNow; now: number }) {
-  const c = w.current;
+  const c = w.current, f = fmt(w.display);
   return (
     <>
       <div className="w-live">
-        <span className="w-gpm"><strong>{gpm(w.flow_gpm)}</strong> <span className="muted">GPM</span></span>
+        <span className="w-gpm"><strong>{f.flow(w.flow_gpm, false)}</strong> <span className="muted">{f.flowUnit}</span></span>
         <span className="w-live-text">
           <span>{flowText(w)}</span>
-          {c && <span className="muted small">{gal(c.gallons)} in {c.start_known ? "" : "over "}{lasted((now - Date.parse(c.started_at)) / 1000)}</span>}
+          {c && <span className="muted small">{BASIS[c.basis].mark}{f.vol(c.gallons)} in {c.start_known ? "" : "over "}{lasted((now - Date.parse(c.started_at)) / 1000)}</span>}
         </span>
       </div>
       <FlowPipe w={w} />
@@ -44,7 +44,8 @@ export function WaterCard({ kiosk }: CardProps) {
   const q = useWater();
   const w = q.data;
   const now = useNow(w?.current ? 1000 : 15_000);
-  const last = w?.last_session;
+  const last = w?.last_session, f = fmt(w?.display);
+  const est = (w?.totals?.today.estimated ?? 0) >= 0.005;
   return (
     <section className={`tile cc-card w-card ${kiosk ? "w-kiosk" : ""}`}>
       <header className="cc-card-head">
@@ -55,11 +56,11 @@ export function WaterCard({ kiosk }: CardProps) {
         <>
           <LiveFlow w={w} now={now} />
           <div className="cc-stats">
-            <div><span className="muted small">Today</span><strong>{gal(todayGallons(w))}</strong></div>
-            <div><span className="muted small">Yesterday</span><strong>{gal(w.totals?.yesterday.gallons)}</strong></div>
+            <div><span className="muted small">Today</span><strong>{est && "≈ "}{f.vol(w.totals?.today.gallons)}</strong></div>
+            <div><span className="muted small">Yesterday</span><strong>{f.vol(w.totals?.yesterday.gallons)}</strong></div>
           </div>
           <p className="muted small w-foot">
-            {last ? `Last: ${gal(last.gallons)} in ${lasted(last.duration_seconds)}, ${ago(last.ended_at, now)}` : w.tracking_since ? "No sessions yet." : "Waiting for the first reading."}
+            {last ? `Last: ${BASIS[last.basis].mark}${f.vol(last.gallons)} in ${lasted(last.duration_seconds)}, ${ago(last.ended_at, now)}` : w.tracking_since ? "No sessions yet." : "Waiting for the first reading."}
             {w.battery_low && <span className="notice"> · Meter battery {Math.round(w.battery_pct!)}%</span>}
           </p>
         </>
@@ -86,12 +87,13 @@ export function WaterStrip() {
   const w = useWater(on).data;
   const now = useNow(w?.current ? 1000 : 15_000);
   if (!on || !w) return null;
+  const f = fmt(w.display);
   return (
     <Link to="/water" className="tile w-strip">
       <div className="w-strip-live"><LiveFlow w={w} now={now} /></div>
       <div className="cc-stats">
-        <div><span className="muted small">Water in today</span><strong>{gal(todayGallons(w))}</strong></div>
-        <div><span className="muted small">This stay</span><strong>{gal(w.stay ? w.stay.gallons + w.pending_gallons : null)}</strong></div>
+        <div><span className="muted small">Water in today</span><strong>{f.vol(w.totals?.today.gallons)}</strong></div>
+        <div><span className="muted small">This stay</span><strong>{f.vol(w.stay?.gallons)}</strong></div>
         <div><span className="muted small">Meter</span><strong className="w-status">{STATUS[w.status].label}</strong></div>
       </div>
     </Link>

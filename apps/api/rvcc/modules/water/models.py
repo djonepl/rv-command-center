@@ -35,9 +35,14 @@ class WaterSession(Base):
     start_known: Mapped[bool] = mapped_column(Boolean, default=True)
     end_known: Mapped[bool] = mapped_column(Boolean, default=True)
     gallons: Mapped[float | None] = mapped_column(Float, nullable=True)
-    basis: Mapped[str] = mapped_column(String(16), default="estimate")  # counter, or estimate (from the flow readings)
+    basis: Mapped[str] = mapped_column(String(16), default="estimate")  # counter, meter (its session reading) or estimate (flow)
+    # What the meter's own session reading and the flow readings say, to check the counter against.
+    meter_gallons: Mapped[float | None] = mapped_column(Float, nullable=True)
+    flow_gallons: Mapped[float | None] = mapped_column(Float, nullable=True)
     peak_gpm: Mapped[float] = mapped_column(Float, default=0)
     flow_seconds: Mapped[float] = mapped_column(Float, default=0)
+    category: Mapped[str | None] = mapped_column(String(24), nullable=True)  # None: nobody chose one, general usage
+    note: Mapped[str] = mapped_column(String(500), default="", server_default="")
 
 
 class WaterIntake(Base):

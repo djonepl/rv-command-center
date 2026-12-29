@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .models import WaterDay, WaterHour, WaterIntake, WaterSession
 
 
-def r1(v: float | None, digits: int = 2) -> float | None:
+def r1(v: float | None, digits: int = 4) -> float | None:
     return None if v is None else round(v, digits)
 
 
@@ -25,7 +25,7 @@ async def average(session: AsyncSession, today: date, first_day: date, n: int) -
     days = (today - first).days
     if days < 1:
         return {"gallons": None, "days": 0}
-    return {"gallons": r1(await day_sum(session, first, today - timedelta(days=1)) / days, 1), "days": days}
+    return {"gallons": r1(await day_sum(session, first, today - timedelta(days=1)) / days), "days": days}
 
 
 async def one_day(session: AsyncSession, day: date) -> dict:
@@ -36,15 +36,34 @@ async def one_day(session: AsyncSession, day: date) -> dict:
     return {"day": day, "gallons": r1(row.gallons + row.late_gallons), "late_gallons": r1(row.late_gallons)}
 
 
-async def totals(session: AsyncSession, now: datetime, tz: ZoneInfo, since: datetime) -> dict:
+def by_day(pending: dict[datetime, float], tz: ZoneInfo) -> dict[date, float]:
+    out: dict[date, float] = {}
+    for h, gal in pending.items():
+        d = h.astimezone(tz).date()
+        out[d] = out.get(d, 0.0) + gal
+    return out
+
+
+def with_estimate(day: dict, estimated: float) -> dict:
+    gallons = day["gallons"] if not estimated else (day["gallons"] or 0.0) + estimated
+    return {**day, "gallons": r1(gallons), "estimated": r1(estimated)}
+
+
+async def totals(session: AsyncSession, now: datetime, tz: ZoneInfo, since: datetime, pending: dict[datetime, float]) -> dict:
+    """Confirmed by the counter, plus `pending` water it has not shown yet. "estimated" is the part that is pending."""
     today, first_day = now.astimezone(tz).date(), since.astimezone(tz).date()
+    yesterday, est = today - timedelta(days=1), by_day(pending, tz)
+    month = sum(v for d, v in est.items() if d >= today.replace(day=1))
+    year = sum(v for d, v in est.items() if d >= today.replace(month=1, day=1))
     return {
-        "today": await one_day(session, today),
-        "yesterday": await one_day(session, today - timedelta(days=1)),
+        "today": with_estimate(await one_day(session, today), est.get(today, 0.0)),
+        "yesterday": with_estimate(await one_day(session, yesterday), est.get(yesterday, 0.0)),
+        "estimated": {"month": r1(month), "year": r1(year), "lifetime": r1(sum(est.values()))},
         "avg_7d": await average(session, today, first_day, 7), "avg_30d": await average(session, today, first_day, 30),
-        "month": r1(await day_sum(session, today.replace(day=1), today)),
-        "year": r1(await day_sum(session, today.replace(month=1, day=1), today)),
-        "lifetime": r1(float(await session.scalar(select(func.coalesce(func.sum(WaterIntake.gallons), 0.0))) or 0.0)),
+        "month": r1(await day_sum(session, today.replace(day=1), today) + month),
+        "year": r1(await day_sum(session, today.replace(month=1, day=1), today) + year),
+        "lifetime": r1(float(await session.scalar(select(func.coalesce(func.sum(WaterIntake.gallons), 0.0))) or 0.0)
+                       + sum(est.values())),
     }
 
 
@@ -132,18 +151,56 @@ async def by_days(session: AsyncSession, today: date, unit: str, count: int, fir
         out.append({"at": b, "gallons": r1(sum(r.gallons for r in read)) if read else None,
                     "late_gallons": r1(sum(r.late_gallons for r in read)),
                     "peak_gpm": r1(max(r.peak_gpm for r in read)) if read else None,
-                    "per_day": r1(total / days, 1) if read and days else None,
+                    "per_day": r1(total / days) if read and days else None,
                     "coverage": min(1.0, round(sum(r.covered_seconds for r in rows) / 86400 / max(1, days), 3)),
                     "before_tracking": end < first_day})
     return out
 
 
+def add_pending(points: list[dict], unit: str, pending: dict[datetime, float], tz: ZoneInfo) -> list[dict]:
+    """Puts water the counter has not shown yet into the graph, as a part of its own."""
+    est: dict = {}
+    for h, gal in pending.items():
+        key = h if unit == "hour" else _bucket(h.astimezone(tz).date(), unit)
+        est[key] = est.get(key, 0.0) + gal
+    return [{**p, "estimated_gallons": r1(est.get(p["at"], 0.0))} for p in points]
+
+
+CATEGORIES = {"general": "General usage", "shower": "Shower", "kitchen": "Kitchen", "laundry": "Laundry",
+              "dishwasher": "Dishwasher", "ro": "Reverse osmosis", "fresh_fill": "Freshwater tank filling",
+              "maintenance": "Maintenance", "other": "Other"}
+ROUGH_SECONDS = 30  # readings come every few seconds: below this the running time, and so the average, is approximate
+
+
+def average_flow(s: WaterSession) -> tuple[float | None, str | None]:
+    """(gal/min while water ran, why there is none or how sure it is)"""
+    if s.ended_at is None:
+        return None, "running"
+    if not s.gallons:
+        return None, "no_gallons"
+    if s.flow_seconds < 1:
+        return None, "too_short"  # the flow was seen in one reading only
+    avg = s.gallons / (s.flow_seconds / 60)
+    if s.peak_gpm and avg > s.peak_gpm * 1.25 + 0.05:
+        return None, "time_unsure"  # faster than the highest flow seen: part of the running time was missed
+    return avg, "approximate" if s.flow_seconds < ROUGH_SECONDS else None
+
+
+def crosscheck(s: WaterSession) -> str | None:
+    """Does the meter's own session reading agree with the counter?"""
+    if s.basis != "counter" or s.meter_gallons is None or s.gallons is None or s.ended_at is None:
+        return None
+    return "agrees" if abs(s.gallons - s.meter_gallons) <= max(0.15, 0.1 * s.gallons) else "differs"
+
+
 def session_out(s: WaterSession) -> dict:
+    avg, why = average_flow(s)
     return {"id": s.id, "started_at": s.started_at, "ended_at": s.ended_at, "start_known": s.start_known,
             "end_known": s.end_known, "gallons": r1(s.gallons), "basis": s.basis, "peak_gpm": r1(s.peak_gpm),
             "duration_seconds": round((s.ended_at - s.started_at).total_seconds()) if s.ended_at else None,
             "flow_seconds": round(s.flow_seconds),
-            "avg_gpm": r1(s.gallons / (s.flow_seconds / 60)) if s.gallons and s.flow_seconds >= 10 else None}
+            "avg_gpm": r1(avg), "avg_note": why, "meter_gallons": r1(s.meter_gallons), "flow_gallons": r1(s.flow_gallons),
+            "check": crosscheck(s), "category": s.category or "general", "classified": s.category is not None, "note": s.note}
 
 
 async def records(session: AsyncSession, start: datetime) -> dict:

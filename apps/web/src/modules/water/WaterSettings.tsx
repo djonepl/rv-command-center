@@ -22,6 +22,8 @@ const NUMBERS: { key: string; label: string }[] = [
   { key: "outage_seconds", label: "Outage: contact lost for more than (seconds)" },
   { key: "quiet_hours", label: "Mark the meter as quiet after (hours without a report)" },
   { key: "max_gpm", label: "Highest possible flow (GPM), to reject counter glitches" },
+  { key: "volume_decimals", label: "Decimals for sessions and days" },
+  { key: "flow_decimals", label: "Decimals for flow" },
   { key: "battery_low_pct", label: "Low battery (%)" },
 ];
 
@@ -75,6 +77,8 @@ export function WaterSettings() {
           <label key={n.key} className="field"><span>{n.label}</span>
             <input type="number" step="any" value={String(draft[n.key] ?? "")} onChange={(e) => set(n.key, e.target.value === "" ? null : Number(e.target.value))} /></label>
         ))}
+        <label className="field"><span>Show volumes in</span>
+          <select value={String(draft.volume_unit ?? "gal")} onChange={(e) => set("volume_unit", e.target.value)}><option value="gal">Gallons</option><option value="L">Liters</option></select></label>
         <label className="field"><span>Time zone for days (empty: the RV's own)</span><input value={String(draft.timezone ?? "")} placeholder="America/Chicago" onChange={(e) => set("timezone", e.target.value)} /></label>
       </div>
       {msg && <p className="small" role="status">{msg}</p>}

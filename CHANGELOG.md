@@ -4,6 +4,25 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.40.0] - 2026-12-29
+
+### Added
+- Water sessions can be given a category (shower, kitchen, laundry and so on) and a note, also afterwards. Without a choice they are general usage.
+- **Refresh** on the Water usage page reads Home Assistant again at once.
+- Settings for gallons or liters, and for the number of decimals.
+
+### Changed
+- Sessions, days and flow show two decimals. The database keeps every digit.
+- Running water is included in every total at once: today, month, year, lifetime, this stay and the graphs. The estimated part is named, and estimates are marked with ≈.
+- A running session uses the meter's own session reading, checked against the flow. A finished session is checked against the counter, and a difference is shown.
+- Short sessions now have an average flow, marked as approximate. When there is none, the session says why.
+
+### Fixed
+- Water could be shown twice for up to an hour when one counter update covered two sessions. Stored totals were not affected.
+
+### Upgrade notes
+- Migration 0033 (four new columns on water sessions). Existing history is kept. No new variables.
+
 ## [0.39.0] - 2026-12-29
 
 ### Added

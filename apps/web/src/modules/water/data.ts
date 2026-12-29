@@ -1,6 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
-import { api } from "../../core/api";
-import type { Unit, WaterDiagnostics, WaterHistory, WaterNow, WaterPoint, WaterSession, WaterStatus } from "./types";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api, patch, post } from "../../core/api";
+import type { Basis, Display, Unit, WaterDiagnostics, WaterHistory, WaterNow, WaterPoint, WaterSession, WaterStatus } from "./types";
 
 // Under ["water"] so the live sync refreshes them when Home Assistant pushes new readings.
 export const useWater = (enabled = true) =>
@@ -21,14 +21,41 @@ export const useWaterSessions = (limit: number) =>
 export const useWaterDiagnostics = () =>
   useQuery<WaterDiagnostics>({ queryKey: ["water-history", "diagnostics"], queryFn: () => api("/api/water/diagnostics"), refetchInterval: 60_000 });
 
-/** Gallons: one decimal while small, whole numbers above 100. A missing value is a dash, never 0. */
-export function gal(v: number | null | undefined, unit = true): string {
-  if (v == null || !Number.isFinite(v)) return "—";
-  const n = v >= 100 ? Math.round(v).toLocaleString("en-US") : v.toFixed(1);
-  return unit ? `${n} gal` : n;
+/** Reads the entities from Home Assistant again. */
+export function useRefreshWater() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => post<WaterNow>("/api/water/refresh"),
+    onSuccess: (now) => { qc.setQueryData(["water", "current"], now); qc.invalidateQueries({ queryKey: ["water-history"] }); },
+  });
 }
 
-export const gpm = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(v < 10 ? 2 : 1));
+export function useEditSession() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...body }: { id: string; category?: string | null; note?: string }) => patch<WaterSession>(`/api/water/sessions/${id}`, body),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["water"] }); qc.invalidateQueries({ queryKey: ["water-history"] }); },
+  });
+}
+
+const LITERS = 3.785411784;
+export const DISPLAY: Display = { unit: "gal", decimals: 2, flow_decimals: 2 };
+
+/** Writes gallons and gal/min the way the settings ask. A missing value is a dash, never 0. */
+export function fmt(d: Display = DISPLAY) {
+  const k = d.unit === "L" ? LITERS : 1;
+  const volUnit = d.unit, flowUnit = d.unit === "L" ? "L/min" : "GPM";
+  const num = (v: number | null | undefined, digits: number, unit: string) =>
+    v == null || !Number.isFinite(v) ? "—" : (v * k).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits }) + (unit && ` ${unit}`);
+  return {
+    k, volUnit, flowUnit, volName: d.unit === "L" ? "Liters" : "Gallons",
+    vol: (v: number | null | undefined, unit = true) => num(v, d.decimals, unit ? volUnit : ""),
+    /** Long periods: one decimal is enough. */
+    total: (v: number | null | undefined, unit = true) => num(v, Math.min(1, d.decimals), unit ? volUnit : ""),
+    flow: (v: number | null | undefined, unit = true) => num(v, d.flow_decimals, unit ? flowUnit : ""),
+  };
+}
+export type Fmt = ReturnType<typeof fmt>;
 
 /** "45 s", "3 min 20 s", "1 h 12 min" */
 export function lasted(seconds: number | null | undefined): string {
@@ -48,11 +75,26 @@ export const STATUS: Record<WaterStatus, { label: string; tone: "ok" | "warn" | 
   disconnected: { label: "Home Assistant disconnected", tone: "off" },
 };
 
-/** Today so far, with water that is running or just ran before the meter's counter has caught up. */
-export function todayGallons(w: WaterNow): number | null {
-  const t = w.totals?.today.gallons;
-  return t == null && !w.pending_gallons ? null : (t ?? 0) + w.pending_gallons;
-}
+/** "Includes 2.10 gal estimated", for a total with water the counter has not confirmed yet. */
+export const estimatedNote = (f: Fmt, v: number | null | undefined) => (v && v >= 0.005 ? `Includes ${f.vol(v)} estimated` : null);
+
+export const BASIS: Record<Basis, { mark: string; label: string; text: string }> = {
+  counter: { mark: "", label: "Confirmed", text: "Confirmed by the meter's cumulative counter." },
+  meter: { mark: "≈ ", label: "Estimated", text: "From the meter's own session reading. The counter has not confirmed it for this session alone." },
+  estimate: { mark: "≈ ", label: "Estimated", text: "Worked out from the flow readings. The counter has not confirmed it for this session alone." },
+};
+export const AVERAGE: Record<NonNullable<WaterSession["avg_note"]>, string> = {
+  running: "Shown when the water stops.",
+  no_gallons: "No average: the meter reported no volume for this session.",
+  too_short: "No average: the flow was seen in one reading only, so the running time is not known.",
+  time_unsure: "No average: more water passed than the flow seen explains, so part of the running time was missed.",
+  approximate: "Approximate: readings come every few seconds, so the running time of a short session is not exact.",
+};
+export const CATEGORIES: [string, string][] = [
+  ["general", "General usage"], ["shower", "Shower"], ["kitchen", "Kitchen"], ["laundry", "Laundry"], ["dishwasher", "Dishwasher"],
+  ["ro", "Reverse osmosis"], ["fresh_fill", "Freshwater tank filling"], ["maintenance", "Maintenance"], ["other", "Other"],
+];
+export const categoryName = (id: string) => CATEGORIES.find((c) => c[0] === id)?.[1] ?? id;
 
 /** What the flow indicator says. An unknown flow is never "off". */
 export function flowText(w: WaterNow): string {
