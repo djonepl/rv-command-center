@@ -22,6 +22,7 @@ import { CamerasCard } from "../cameras/CamerasCard";
 import { OutletsCard } from "../outlets/OutletsCard";
 import { NowPlayingCard } from "../sonos/NowPlayingCard";
 import { SafetyCard, SmartClimateCard } from "../smart_devices/cards";
+import { WaterCard } from "../water/WaterCard";
 import { LastSpoken } from "../announcements/SpokenLog";
 import { WeatherIcon, WxGlyph } from "./WeatherIcon";
 import { gb, useNetworkUsage } from "../network/data";
@@ -605,6 +606,7 @@ export const CARDS: Record<string, (p: CardProps) => ReactNode> = {
   "compass.floorplan": FloorplanCard,
   "compass.utilities": UtilitiesCard,
   "compass.motion": MotionCard,
+  "water.card": WaterCard,
   "shopping.card": ShoppingCard,
   "cameras.summary": CamerasCard,
   "outlets.card": OutletsCard,

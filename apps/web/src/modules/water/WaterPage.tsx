@@ -1,0 +1,151 @@
+import { useState } from "react";
+import { errorMessage } from "../../core/api";
+import { useMe } from "../../core/hooks";
+import { PageHeader, SettingsButton } from "../../core/PageHeader";
+import { atLeast } from "../../core/types";
+import { useControlCenterLiveSync } from "../control_center/data";
+import { ago } from "../control_center/format";
+import { useNow } from "../tbb_power/cards";
+import { IntakeChart, IntakeTable } from "./IntakeChart";
+import { LiveFlow, MeterBadge, WaterTabs } from "./WaterCard";
+import { EVENT, gal, gpm, lasted, PROBLEM, todayGallons, useWater, useWaterDiagnostics, useWaterHistory, useWaterSessions, when } from "./data";
+import type { Average, Unit, WaterSession } from "./types";
+
+const VIEWS: { key: string; label: string; unit: Unit; count: number }[] = [
+  { key: "24h", label: "24 hours", unit: "hour", count: 24 }, { key: "7d", label: "7 days", unit: "day", count: 7 },
+  { key: "30d", label: "30 days", unit: "day", count: 30 }, { key: "weeks", label: "Weeks", unit: "week", count: 12 },
+  { key: "months", label: "Months", unit: "month", count: 12 },
+];
+const PER: Record<Unit, string> = { hour: "hour", day: "day", week: "week", month: "month" };
+
+const Stat = ({ label, value, note }: { label: string; value: string; note?: string | null }) => (
+  <div><span className="muted small">{label}</span><strong>{value}</strong>{note && <span className="muted small">{note}</span>}</div>
+);
+const averageNote = (a: Average, n: number) => (a.gallons === null ? "After a full day" : a.days < n ? `From ${a.days} full day${a.days === 1 ? "" : "s"}` : null);
+const about = (s: WaterSession) => (s.basis === "estimate" ? "≈ " : "");
+
+/** Water coming into the RV: live flow, totals, graphs, sessions and the meter itself. */
+export function WaterPage() {
+  useControlCenterLiveSync();
+  const me = useMe().data;
+  const q = useWater();
+  const w = q.data;
+  const now = useNow(w?.current ? 1000 : 15_000);
+  const [view, setView] = useState(VIEWS[2]);
+  const [table, setTable] = useState(false);
+  const [limit, setLimit] = useState(10);
+  const h = useWaterHistory(view.unit, view.count).data;
+  const sessions = useWaterSessions(limit).data;
+  const diag = useWaterDiagnostics().data;
+  if (!w) return <section><PageHeader title="Water usage" /><p className="muted">{q.isError ? errorMessage(q.error) : "Loading…"}</p></section>;
+  const t = w.totals, last = w.last_session, r = h?.records;
+  return (
+    <section className="w-page">
+      <PageHeader title="Water usage">{me && atLeast(me.role, "admin") && <SettingsButton to="/settings/modules#water" />}</PageHeader>
+      <WaterTabs />
+      <div className="w-top">
+        <div className="tile">
+          <header className="cc-card-head"><h3>NOW</h3><MeterBadge w={w} /></header>
+          <LiveFlow w={w} now={now} />
+          <div className="cc-stats">
+            {w.current ? (
+              <>
+                <Stat label="This session" value={gal(w.current.gallons)} note={w.current.basis === "estimate" ? "From the flow so far" : null} />
+                <Stat label="Running for" value={lasted((now - Date.parse(w.current.started_at)) / 1000)} note={w.current.start_known ? null : "or longer"} />
+              </>
+            ) : last ? (
+              <>
+                <Stat label="Last session" value={`${about(last)}${gal(last.gallons)}`} note={ago(last.ended_at, now)} />
+                <Stat label="It ran for" value={lasted(last.duration_seconds)} note={`Peak ${gpm(last.peak_gpm)} GPM`} />
+              </>
+            ) : <Stat label="Last session" value="—" note={w.tracking_since ? "None yet" : "Waiting for the first reading"} />}
+          </div>
+        </div>
+        <div className="tile">
+          <header className="cc-card-head"><h3>TOTALS</h3></header>
+          <div className="cc-stats">
+            <Stat label="Today" value={gal(todayGallons(w))} note={t?.today.late_gallons ? `${gal(t.today.late_gallons)} recovered after an outage` : null} />
+            <Stat label="Yesterday" value={gal(t?.yesterday.gallons)} note={t?.yesterday.late_gallons ? `${gal(t.yesterday.late_gallons)} recovered` : null} />
+            {t && <Stat label="7-day average" value={gal(t.avg_7d.gallons)} note={averageNote(t.avg_7d, 7)} />}
+            {t && <Stat label="30-day average" value={gal(t.avg_30d.gallons)} note={averageNote(t.avg_30d, 30)} />}
+            <Stat label="This month" value={gal(t?.month)} />
+            <Stat label="This year" value={gal(t?.year)} />
+            <Stat label="Since tracking began" value={gal(t?.lifetime)} note={w.tracking_since ? when(w.tracking_since, w.timezone) : null} />
+            <Stat label="This stay" value={w.stay ? gal(w.stay.gallons + w.pending_gallons) : "—"}
+              note={!w.stay ? "No current stay" : w.stay.from_tracking ? `${w.stay.name}, since tracking began` : `${w.stay.name}, since ${when(w.stay.since, w.timezone)}`} />
+          </div>
+        </div>
+      </div>
+
+      <div className="row pt-filters" role="toolbar" aria-label="Graph period">
+        <h2 className="grow pt-h2">History</h2>
+        <button type="button" aria-pressed={table} onClick={() => setTable(!table)}>{table ? "Show graphs" : "Show table"}</button>
+        <div className="seg">{VIEWS.map((v) => <button key={v.key} type="button" className={view.key === v.key ? "primary" : ""} onClick={() => setView(v)}>{v.label}</button>)}</div>
+      </div>
+      {!h || h.unit !== view.unit ? <p className="muted">Loading history…</p> : h.points.length === 0 ? <p className="muted">History starts with the meter's first reading.</p> : table ? (
+        <div className="tile"><IntakeTable points={h.points} unit={h.unit} tz={h.timezone} /></div>
+      ) : (
+        <div className="pt-charts">
+          <div className="tile"><IntakeChart points={h.points} unit={h.unit} tz={h.timezone} label={`Gallons per ${PER[h.unit]}`} /></div>
+          <div className="tile"><IntakeChart points={h.points} unit={h.unit} tz={h.timezone} value="peak_gpm" label={`Peak flow per ${PER[h.unit]} (GPM)`} /></div>
+        </div>
+      )}
+      {h && r && r.sessions > 0 && (
+        <div className="tile w-records"><div className="cc-stats">
+          <Stat label="Sessions in this period" value={String(r.sessions)} />
+          {r.peak && <Stat label="Highest flow" value={`${gpm(r.peak.peak_gpm)} GPM`} note={when(r.peak.started_at, w.timezone)} />}
+          {r.longest && <Stat label="Longest session" value={lasted(r.longest.duration_seconds)} note={`${gal(r.longest.gallons)}, ${when(r.longest.started_at, w.timezone)}`} />}
+          {r.largest && <Stat label="Largest session" value={gal(r.largest.gallons)} note={when(r.largest.started_at, w.timezone)} />}
+        </div></div>
+      )}
+
+      <h2 className="pt-h2">Sessions</h2>
+      <div className="tile">
+        {!sessions?.sessions.length ? <p className="muted">No sessions yet.</p> : (
+          <table className="pt-table small">
+            <thead><tr><th>Started</th><th>Ran for</th><th>Gallons</th><th className="w-wide">Average</th><th>Peak</th></tr></thead>
+            <tbody>{sessions.sessions.map((s) => (
+              <tr key={s.id}>
+                <td>{when(s.started_at, w.timezone)}{!s.start_known && <span className="muted"> or earlier</span>}</td>
+                <td>{lasted(s.duration_seconds)}{!s.end_known && <span className="notice"> · contact lost</span>}</td>
+                <td>{about(s)}{gal(s.gallons, false)}</td>
+                <td className="w-wide">{s.avg_gpm == null ? "—" : `${gpm(s.avg_gpm)} GPM`}</td>
+                <td>{gpm(s.peak_gpm)} GPM</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        )}
+        {sessions?.more && limit < 200 && <button type="button" onClick={() => setLimit(Math.min(200, limit + 20))}>Show more</button>}
+        <p className="muted small">≈ marks a session worked out from its flow readings, because the meter's counter could not be matched to it alone.</p>
+      </div>
+
+      <h2 className="pt-h2">Meter</h2>
+      <div className="tile">
+        <div className="cc-stats">
+          <div><span className="muted small">Connection</span><strong className="w-status">{<MeterBadge w={w} />}</strong></div>
+          <Stat label="Battery" value={w.battery_pct === null ? "—" : `${Math.round(w.battery_pct)}%`} note={w.battery_low ? "Low" : null} />
+          <Stat label="Last update" value={w.last_update ? ago(w.last_update, now) : "—"} />
+        </div>
+        <p className="muted small">
+          The meter counts all water entering the RV: city water in use and water filling the freshwater tank. It does not see black tank flushing or water the pump draws from the
+          freshwater tank. Very small leaks can be below what it measures.
+        </p>
+        {diag && (
+          <details>
+            <summary>Readings and counter events</summary>
+            <table className="pt-table small">
+              <thead><tr><th>Reading</th><th className="w-wide">Entity</th><th>Home Assistant says</th><th>Used as</th></tr></thead>
+              <tbody>{diag.entities.map((e) => (
+                <tr key={e.measure}><td>{e.label}</td><td className="w-wide"><code>{e.entity_id ?? "—"}</code></td><td>{e.state ?? "—"}{e.unit && e.state ? ` ${e.unit}` : ""}</td>
+                  <td>{e.problem ? <span className="muted">{PROBLEM[e.problem] ?? e.problem}</span> : `${e.value}${e.measure === "flow" ? " GPM" : e.measure === "battery" ? "%" : " gal"}`}</td></tr>
+              ))}</tbody>
+            </table>
+            {diag.events.length > 0 && <ul className="small w-events">{diag.events.map((e) => (
+              <li key={e.at + e.kind}><span className="muted">{when(e.at, w.timezone)}</span> {EVENT[e.kind] ?? e.kind}{e.detail.from != null && ` (${e.detail.from} → ${e.detail.to})`}</li>
+            ))}</ul>}
+          </details>
+        )}
+      </div>
+    </section>
+  );
+}

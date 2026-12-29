@@ -15,6 +15,7 @@ import { PropaneSettings } from "../modules/propane/PropaneSettings";
 import { RvInfoSettings } from "../modules/rv_info/RvInfoEditor";
 import { ShoppingListsSettings } from "../modules/shopping/ShoppingSettings";
 import { TbbSettings } from "../modules/tbb_power/TbbSettings";
+import { WaterSettings } from "../modules/water/WaterSettings";
 import { NearbySettings } from "../modules/unifi/NearbySettings";
 import { PageHeader } from "../core/PageHeader";
 
@@ -24,6 +25,7 @@ const CUSTOM_SETTINGS: Record<string, (m: ModuleInfo) => ReactNode> = {
   propane: () => <PropaneSettings />,
   rv_info: () => <RvInfoSettings />,
   tbb_power: () => <TbbSettings />,
+  water: () => <WaterSettings />,
   compass: () => <CompassSettings />,
   unifi: (m) => <><ModuleSettings module={m} /><NearbySettings /></>,
   shopping: (m) => <><ModuleSettings module={m} /><ShoppingListsSettings /></>,

@@ -404,3 +404,16 @@
 .tv-signin .center { min-height: 0; }
 
 @media (prefers-reduced-motion: reduce) { .tv *, .tv *::before { animation: none !important; transition: none !important; } }
+
+/* ---- water usage ---- */
+.tv-water-low { flex: 1; min-height: 0; display: grid; grid-template-columns: 1.9fr 1fr; gap: calc(14 * var(--u)); }
+.tv .tv-water-days { height: 100%; display: flex; flex-direction: column; gap: calc(10 * var(--u)); padding: calc(20 * var(--u)) calc(30 * var(--u)); color: var(--cream); }
+.tv .tv-water-totals { height: 100%; display: flex; padding: calc(16 * var(--u)) calc(30 * var(--u)); }
+.tv-water-bars { flex: 1; min-height: 0; display: flex; gap: calc(8 * var(--u)); }
+.tv-water-bars > span { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: calc(5 * var(--u)); }
+.tv-water-bars small, .tv-water-bars em { flex: none; font-size: calc(23 * var(--u) * var(--ts, 1)); font-style: normal; color: var(--champagne, #cbbfa9); }
+.tv-water-bars i { flex: none; height: calc((100% - 76 * var(--u) * var(--ts, 1)) * var(--h)); width: 74%; min-height: calc(3 * var(--u)); border-radius: calc(6 * var(--u)) calc(6 * var(--u)) 0 0; background: #6fa8d6; }
+.tv-water-bars i.none { background: none; }
+.tv .tv-water-on strong::after { content: ""; display: inline-block; width: calc(16 * var(--u)); height: calc(16 * var(--u)); margin-left: calc(14 * var(--u)); border-radius: 50%; background: var(--sage); vertical-align: middle; animation: tv-water 1.4s ease-in-out infinite alternate; }
+@keyframes tv-water { from { opacity: .25; transform: scale(.7); } to { opacity: 1; transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { .tv .tv-water-on strong::after { animation: none; } }

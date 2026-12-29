@@ -8,7 +8,7 @@ export type Tab = (typeof TABS)[number];
 export const TAB_LABEL: Record<Tab, string> = {
   home: "Home", floorplan: "Floorplan", lights: "Lights", climate: "Climate", utilities: "Utilities", media: "Media", settings: "Settings",
 };
-export const DETAILS = ["weather", "power", "tanks", "propane", "protection", "internet", "alerts"] as const;
+export const DETAILS = ["weather", "power", "tanks", "water", "propane", "protection", "internet", "alerts"] as const;
 export type View = Tab | (typeof DETAILS)[number];
 
 export interface TvRoute { profile: Profile; view: View; param: string | null; known: boolean }
@@ -16,7 +16,7 @@ export interface TvRoute { profile: Profile; view: View; param: string | null; k
 /** Which tab is underlined for a view. */
 export const TAB_OF: Record<View, Tab> = {
   home: "home", floorplan: "floorplan", lights: "lights", climate: "climate", utilities: "utilities", media: "media", settings: "settings",
-  weather: "home", alerts: "home", power: "utilities", tanks: "utilities", propane: "utilities", protection: "utilities", internet: "utilities",
+  weather: "home", alerts: "home", power: "utilities", tanks: "utilities", water: "utilities", propane: "utilities", protection: "utilities", internet: "utilities",
 };
 
 export const isTvPath = (pathname: string) => pathname === "/tv" || pathname.startsWith("/tv/");

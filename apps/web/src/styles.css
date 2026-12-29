@@ -1348,3 +1348,30 @@ button.ac-text:hover { color: var(--text); }
 @media (prefers-reduced-motion: reduce) { .ac-orb.ac-busy::before { animation-duration: 4s; } .ac-speaking .ac-wave i { animation: none; transform: scaleY(.6); } .ac-wave i, .ac-fab { transition: none; } }
 .ac-test { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 10px 0; } .ac-test + .ac-test { border-top: 1px solid var(--border); } .ac-test .grow { flex-basis: 220px; } .ac-test p { margin: 2px 0 0; }
 .ac-meter { display: inline-block; width: 140px; height: 10px; border-radius: 5px; background: var(--panel-2); overflow: hidden; vertical-align: middle; margin-left: 8px; } .ac-meter i { display: block; height: 100%; background: var(--listen); transform-origin: left; transform: scaleX(var(--h, 0)); }
+
+/* Water usage (flow meter) */
+.w-live { display: flex; align-items: center; gap: 16px; }
+.w-gpm { white-space: nowrap; } .w-gpm strong { font-size: 34px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.w-live-text { display: flex; flex-direction: column; min-width: 0; }
+.w-kiosk .w-gpm strong { font-size: 42px; }
+.w-pipe { position: relative; height: 16px; margin: 10px 0 4px; border-radius: 999px; overflow: hidden; background: var(--panel-2); border: 1px solid var(--border); }
+.w-pipe.unknown { border-style: dashed; background: none; }
+.w-pipe.on { border-color: var(--water-fresh); background: color-mix(in srgb, var(--water-fresh) 45%, var(--panel-2)); }
+.w-pipe i { display: none; }
+.w-pipe.on i { display: block; position: absolute; inset: 0 0 0 -48px; background: repeating-linear-gradient(100deg, transparent 0 14px, color-mix(in srgb, var(--water-fresh) 55%, #fff) 20px 26px, transparent 34px 48px); animation: w-flow var(--w-speed, 1.5s) linear infinite; }
+@keyframes w-flow { to { transform: translateX(48px); } }
+@media (prefers-reduced-motion: reduce) { .w-pipe.on i { animation: none; } }
+.w-badge.w-ok { color: var(--good); border-color: var(--good); } .w-badge.w-warn { color: var(--warn); border-color: var(--warn); } .w-badge.w-off { color: var(--muted); border-style: dashed; }
+.w-foot { margin: 2px 0 0; }
+.w-top { display: grid; grid-template-columns: minmax(280px, 1fr) 2fr; gap: 14px; } .w-top > .tile { margin: 0; }
+.w-page .cc-stats { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
+.w-records { margin-top: 14px; }
+.w-tabs { margin: 0 0 14px; } .w-tabs a { padding: 10px 18px; min-height: 44px; border: 1px solid var(--button-border); background: var(--button); color: var(--text); text-decoration: none; margin-left: -1px; }
+.w-tabs a:first-child { border-radius: 8px 0 0 8px; } .w-tabs a:last-child { border-radius: 0 8px 8px 0; } .w-tabs a.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.w-strip { display: grid; grid-template-columns: minmax(240px, 1fr) 1.4fr; gap: 8px 28px; align-items: center; color: inherit; text-decoration: none; } .w-strip:hover { background: var(--panel-2); }
+.w-strip .cc-stats { margin: 0; } .cc-stats strong.w-status { font-size: 16px; font-weight: 600; }
+.w-missing { stroke: var(--muted); stroke-width: 2; stroke-dasharray: 2 3; } .w-hover .pt-bar-day { filter: brightness(1.2); }
+.pt-legend i.w-key-late { width: 12px; height: 12px; background: repeating-linear-gradient(135deg, var(--series-1) 0 2px, transparent 2px 4px); border: 1px solid var(--series-1); }
+.pt-legend i.w-key-missing { height: 0; border-top: 2px dotted var(--muted); border-radius: 0; }
+.w-table { max-height: 460px; overflow: auto; } .w-events { padding-left: 18px; }
+@media (max-width: 760px) { .w-top, .w-strip { grid-template-columns: 1fr; } .w-wide { display: none; } .w-page .cc-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .w-page .pt-filters .seg { width: 100%; } .w-page .pt-filters .seg button { flex: 1; padding: 10px 4px; } }

@@ -88,6 +88,7 @@ const TELEMETRY_KEYS: Record<string, string[][]> = {
   propane: [["propane"]],
   compass: [["compass", "current"], ["compass", "history"]],
   tbb_power: [["tbb"]],
+  water: [["water"]],
   shopping: [["shopping"]],
   cameras: [["cameras"]],
   outlets: [["outlets"]],
@@ -127,6 +128,8 @@ export function useControlCenterLiveSync() {
       } else if (e.type === "module.settings_updated" && String(e.payload.module).match(/^(propane|homeassistant)$/)) {
         qc.invalidateQueries({ queryKey: ["propane"] });
         qc.invalidateQueries({ queryKey: ["homeassistant"] });
+      } else if (e.type === "module.settings_updated" && e.payload.module === "water") {
+        qc.invalidateQueries({ queryKey: ["water"] });
       } else if (e.type.startsWith("module.")) {
         qc.invalidateQueries({ queryKey: ["cc"] });
       }
