@@ -69,10 +69,28 @@ class FamilyMember(TimestampMixin, Base):
     language: Mapped[str] = mapped_column(String(8), default="en")
     preferences: Mapped[dict[str, Any]] = mapped_column(JsonType, default=dict)
     position: Mapped[int] = mapped_column(Integer, default=0)
+    # Who this is when they sign in, so a conversation can use their name. An account has one profile at most.
+    user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("core_users.id", ondelete="SET NULL"), nullable=True, unique=True)
 
     @property
     def said(self) -> str:
         return self.spoken_name or self.name
+
+
+class ChatTurn(Base):
+    """One question and its answer. Written only while conversations are kept (chat_history_days)."""
+
+    __tablename__ = "atlas_chat_turns"
+    __table_args__ = (Index("ix_atlas_chat_turns_user_id_at", "user_id", "at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("core_users.id", ondelete="CASCADE"))
+    conversation_id: Mapped[uuid.UUID]
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    question: Mapped[str] = mapped_column(Text)
+    answer: Mapped[str] = mapped_column(Text)
+    facts: Mapped[list[dict[str, Any]]] = mapped_column(JsonType, default=list)
+    source: Mapped[str] = mapped_column(String(8))  # voice, typed
 
 
 class EventType(Base):

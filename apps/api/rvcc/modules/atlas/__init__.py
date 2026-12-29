@@ -10,7 +10,9 @@ current readings and returns the text. If there is no answer in time, the origin
   background, is limited by a budget, and an admin has to approve the result.
 - Templates are words. They can't run commands, and this module has no way to operate equipment.
 
-Later (docs/ATLAS.md): briefings, trip and campground knowledge, memories, Polish and conversations build on the same
+Talking to Atlas is chat.py: questions in, answers from live readings out, read-only.
+
+Later (docs/ATLAS.md): briefings, trip and campground knowledge, memories and spoken Polish build on the same
 parts: context.SOURCES for knowledge, events.EVENTS for occasions, templates per language, family profiles for people.
 """
 
@@ -22,7 +24,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, SecretStr, field_validator
-from sqlalchemy import case, delete, func, select
+from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from rvcc.adapters import openai
@@ -80,6 +82,17 @@ class AtlasSettings(BaseModel):
     morning: bool = _hidden(False, "Say good morning")
     morning_time: str = _hidden("08:00", "Good morning at", pattern=ann.HHMM)
     history_days: int = _hidden(90, "Keep Atlas's activity (days)", ge=7, le=730)
+    # Talking to Atlas (chat.py)
+    chat_enabled: bool = _hidden(True, "Talk to Atlas")
+    chat_role: Literal["viewer", "member", "adult", "admin"] = _hidden("viewer", "Who can talk to Atlas")
+    chat_button: bool = _hidden(True, "Microphone button on every page")
+    chat_on_wall: bool = _hidden(False, "Microphone button on wall displays")
+    stt_enabled: bool = _hidden(True, "Speech recognition")
+    stt_language: Literal["auto", "en", "pl"] = _hidden("auto", "Spoken language")
+    chat_playback: str = _hidden("device", "Answers play on", pattern=r"^(device|text|speaker:[a-z0-9_-]{1,32})$")
+    silence_sensitivity: Literal["off", "low", "medium", "high"] = _hidden("medium", "Stop when it gets quiet")
+    chat_history_days: int = _hidden(0, "Keep conversations (days)", ge=0, le=365)
+    chat_per_minute: int = _hidden(12, "Questions per minute and person", ge=2, le=60)
     # Intelligence
     ai_enabled: bool = _hidden(False, "Generate templates with OpenAI")
     ai_auto: bool = _hidden(True, "Generate for new event types by itself")
@@ -252,6 +265,7 @@ async def minute_job(c: JobContext) -> None:
     async with database.session() as session:
         await engine.ensure_library(session)
         await occasions(session, c.registry, now)
+        await chat.prune(session, settings_from(c.registry).chat_history_days, now)
         if _pruned["day"] != ai.day_of(now):
             _pruned["day"] = ai.day_of(now)
             await session.execute(delete(Activity).where(Activity.at < now - timedelta(days=settings_from(c.registry).history_days)))
@@ -525,6 +539,7 @@ class MemberIn(BaseModel):
     relationship: str = Field("", max_length=60)
     language: Literal["en", "pl"] = "en"
     address_by_name: bool = True
+    user_id: uuid.UUID | None = None  # the account this person signs in with
 
     @field_validator("name", "spoken_name", "pronunciation", "relationship")
     @classmethod
@@ -544,14 +559,21 @@ class MemberIn(BaseModel):
 
 def member_out(m: FamilyMember) -> dict:
     return {"id": str(m.id), "name": m.name, "spoken_name": m.spoken_name, "pronunciation": m.pronunciation, "role": m.role,
-            "relationship": m.relationship, "language": m.language, "address_by_name": bool((m.preferences or {}).get("address_by_name", True))}
+            "relationship": m.relationship, "language": m.language, "address_by_name": bool((m.preferences or {}).get("address_by_name", True)),
+            "user_id": str(m.user_id) if m.user_id else None}
 
 
 async def _family(db: AsyncSession) -> list[FamilyMember]:
     return list((await db.execute(select(FamilyMember).order_by(FamilyMember.position, FamilyMember.created_at))).scalars())
 
 
-def _apply(m: FamilyMember, body: MemberIn) -> None:
+async def _apply(db: AsyncSession, m: FamilyMember, body: MemberIn) -> None:
+    if body.user_id is not None:
+        if await db.get(User, body.user_id) is None:
+            raise _bad("not_found", "That account no longer exists.", 404)
+        with db.no_autoflush:  # the account moves here from any other profile
+            await db.execute(update(FamilyMember).where(FamilyMember.user_id == body.user_id, FamilyMember.id != m.id).values(user_id=None))
+    m.user_id = body.user_id
     for k in ("name", "spoken_name", "pronunciation", "role", "relationship", "language"):
         setattr(m, k, getattr(body, k))
     m.preferences = {**(m.preferences or {}), "address_by_name": body.address_by_name}
@@ -572,7 +594,7 @@ async def _save_family(db: AsyncSession, user: User, what: str, name: str) -> di
 async def add_member(body: MemberIn, user: User = Admin, db: AsyncSession = Depends(get_db)) -> dict:
     last = await db.scalar(select(func.max(FamilyMember.position)))
     m = FamilyMember(id=uuid.uuid4(), position=(last if last is not None else -1) + 1)
-    _apply(m, body)
+    await _apply(db, m, body)
     db.add(m)
     return await _save_family(db, user, "added", m.name)
 
@@ -587,7 +609,7 @@ async def _member(db: AsyncSession, member_id: uuid.UUID) -> FamilyMember:
 @router.put("/family/{member_id}")
 async def edit_member(member_id: uuid.UUID, body: MemberIn, user: User = Admin, db: AsyncSession = Depends(get_db)) -> dict:
     m = await _member(db, member_id)
-    _apply(m, body)
+    await _apply(db, m, body)
     return await _save_family(db, user, "edited", m.name)
 
 
@@ -739,10 +761,14 @@ async def generate(body: GenerateIn, request: Request, user: User = Admin, db: A
     return {"created": [template_out(t) for t in r.created], "rejected": r.rejected}
 
 
+from . import chat  # noqa: E402  (it uses the settings above)
+
+router.include_router(chat.router)
+
 manifest = ModuleManifest(
     id=MODULE, name="Atlas", version="0.1.0",
     description="Atlas's personality for announcements on speakers that use his voice: a library of approved phrases with current "
-                "readings, family profiles and optional phrase generation with OpenAI within a budget. Works without the internet. "
+                "readings, a microphone button for questions about the RV, family profiles and optional phrase generation with OpenAI within a budget. Works without the internet. "
                 "Critical alerts always keep their original words.",
     settings_model=AtlasSettings, router=router,
     jobs=[JobSpec(name="minute", interval_seconds=60, run=minute_job), JobSpec(name="generate", interval_seconds=300, run=ai_job)],

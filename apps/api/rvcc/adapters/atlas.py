@@ -28,6 +28,7 @@ CLIP_PATH = re.compile(r"/clips/[0-9a-f]{48}\.wav")
 MIN_TTL_SECONDS = 30.0  # a shorter-lived clip might be gone before the speaker fetches it
 MAX_DURATION_SECONDS = 60.0  # the speaker is reserved this long; 300 characters take about half of it
 MAX_BODY_BYTES = 4096
+MAX_CLIP_BYTES = 12_000_000  # a minute of 48 kHz stereo; Atlas's own clips are far smaller
 CONNECT_TIMEOUT = 3.0
 HEALTH_TIMEOUT = 3.0
 
@@ -193,6 +194,31 @@ class AtlasClient:
         except httpx.HTTPError:
             raise AtlasError("offline") from None
         return parse_clip(body, media)
+
+    async def fetch(self, url: str) -> bytes:
+        """The sound of a clip this client generated, for playing in a browser. Raises AtlasError.
+
+        Only a clip address is accepted, and only its path is used: the server comes from the configuration."""
+        if not is_clip_url(url):
+            raise AtlasError("invalid_path")
+        base = _origin(self.s.atlas_clip_url or self.s.atlas_media_url)
+        if base is None:
+            raise AtlasError("not_configured")
+        body = bytearray()
+        try:
+            async with self._http() as http, http.stream("GET", base + urlsplit(url).path) as r:
+                _check_status(r.status_code)
+                async for chunk in r.aiter_bytes():
+                    body += chunk
+                    if len(body) > MAX_CLIP_BYTES:
+                        raise AtlasError("invalid_response")
+        except httpx.TimeoutException:
+            raise AtlasError("timeout") from None
+        except httpx.HTTPError:
+            raise AtlasError("offline") from None
+        if body[:4] != b"RIFF" or body[8:12] != b"WAVE":
+            raise AtlasError("invalid_response")
+        return bytes(body)
 
     async def health(self) -> None:
         """GET /health. Returns when the renderer says it is ready, else raises AtlasError. Sends no token."""

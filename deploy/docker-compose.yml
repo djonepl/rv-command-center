@@ -44,6 +44,11 @@ services:
       RVCC_ATLAS_MEDIA_URL: ${RVCC_ATLAS_MEDIA_URL:-http://10.100.0.11:8098}
       RVCC_ATLAS_TOKEN_FILE: ${RVCC_ATLAS_TOKEN_FILE:-/run/secrets/atlas_token}
       RVCC_ATLAS_TIMEOUT_SECONDS: ${RVCC_ATLAS_TIMEOUT_SECONDS:-15}
+      # Only if the API container can't fetch Atlas's sound from the media address above. Empty = the same address.
+      RVCC_ATLAS_CLIP_URL: ${RVCC_ATLAS_CLIP_URL:-}
+      # Talking to Atlas: the separate offline speech recognition service. Without it questions can be typed.
+      RVCC_ATLAS_STT_URL: ${RVCC_ATLAS_STT_URL:-http://atlas-stt:8767}
+      RVCC_ATLAS_STT_TOKEN_FILE: ${RVCC_ATLAS_STT_TOKEN_FILE:-/run/secrets/atlas_stt_token}
       # Optional: a file with an OpenAI key for generating phrases. Without it the key can be entered in the app.
       RVCC_OPENAI_API_KEY_FILE: ${RVCC_OPENAI_API_KEY_FILE:-/run/secrets/openai_api_key}
     volumes:

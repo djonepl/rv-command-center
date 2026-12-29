@@ -1,10 +1,11 @@
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { api, post, put } from "../../core/api";
 import { useAtlasAction, useFamily } from "./data";
 import type { FamilyRole, Member } from "./types";
 
 const ROLE: Record<FamilyRole, string> = { adult: "Adult", child: "Child", pet: "Pet" };
-const NEW: Omit<Member, "id"> = { name: "", spoken_name: "", pronunciation: "", role: "adult", relationship: "", language: "en", address_by_name: true };
+const NEW: Omit<Member, "id"> = { name: "", spoken_name: "", pronunciation: "", role: "adult", relationship: "", language: "en", address_by_name: true, user_id: null };
 
 /** The people and pets Atlas may address by name. */
 export function FamilyTab() {
@@ -15,7 +16,7 @@ export function FamilyTab() {
   return (
     <div className="tile">
       <h3>FAMILY PROFILES</h3>
-      <p className="muted small">Atlas calls everyone “humans”. Atlas uses a name only when a message is for that person, and never assumes who caused something. Names stay on the RV's server.</p>
+      <p className="muted small">Atlas calls everyone “humans”. Atlas uses a name only when a message is for that person or that person talks to him, and never assumes who caused something. Names stay on the RV's server.</p>
       {msg && <p className="notice small" role="status">{msg}</p>}
       {!items ? <p className="muted">{q.isError ? "Not available." : "Loading…"}</p> : items.map((m) => (open === m.id
         ? <Profile key={m.id} member={m} onMessage={setMsg} onClose={() => setOpen(null)} />
@@ -35,6 +36,7 @@ export function FamilyTab() {
 
 function Profile({ member, onMessage, onClose }: { member?: Member; onMessage: (m: string | null) => void; onClose: () => void }) {
   const [d, setD] = useState<Omit<Member, "id">>(member ?? NEW);
+  const users = useQuery<{ id: string; display_name: string }[]>({ queryKey: ["users"], queryFn: () => api("/api/users") }).data ?? [];
   const upd = (p: Partial<Member>) => setD({ ...d, ...p });
   const save = useAtlasAction((_: void) => (member ? put(`/api/atlas/family/${member.id}`, d) : post("/api/atlas/family", d)), onMessage, onClose);
   const remove = useAtlasAction((_: void) => api(`/api/atlas/family/${member?.id}`, { method: "DELETE" }), onMessage, onClose);
@@ -48,6 +50,9 @@ function Profile({ member, onMessage, onClose }: { member?: Member; onMessage: (
         <label className="field"><span>Pronunciation (optional)</span><input maxLength={80} value={d.pronunciation} placeholder="Spelled the way it sounds" onChange={(e) => upd({ pronunciation: e.target.value })} />
           <small className="muted">Only for Atlas's voice. Logs show the real name.</small></label>
         <label className="field"><span>Preferred language</span><select value={d.language} onChange={(e) => upd({ language: e.target.value as Member["language"] })}><option value="en">English</option><option value="pl">Polish (future)</option></select></label>
+        {d.role !== "pet" && <label className="field"><span>Signs in as</span><select value={d.user_id ?? ""} onChange={(e) => upd({ user_id: e.target.value || null })}>
+          <option value="">Same name, or nobody</option>{users.map((u) => <option key={u.id} value={u.id}>{u.display_name}</option>)}</select>
+          <small className="muted">So Atlas knows who is talking to him in the app.</small></label>}
       </div>
       <label className="check"><input type="checkbox" role="switch" checked={d.address_by_name} onChange={(e) => upd({ address_by_name: e.target.checked })} /> Atlas may address {d.name || "this person"} by name</label>
       <div className="row">

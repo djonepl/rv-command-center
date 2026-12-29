@@ -4,6 +4,25 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-29
+
+### Added
+- **Talk to Atlas**: a microphone button on every page. Tap, ask in English or Polish, and Atlas answers from live readings, in his voice, on this device or on a speaker. Follow-ups such as "And the bunkroom?" work, and questions can be typed. See [docs/ATLAS.md](docs/ATLAS.md).
+- He knows tanks, propane, battery, shore power, temperatures, humidity, weather, doors, leaks, alerts, lights, internet, location, stays and maintenance, and gives a status report. Everything is worked out by built-in rules, without AI or the internet.
+- **Settings › Atlas › Talk to Atlas**: state and speed of the speech recognition, language, who may use it, silence detection, playback, how long conversations are kept, and separate tests for microphone, recognition and voice.
+- Family profiles can be linked to an account (**Signs in as**), so Atlas can greet that person by name.
+
+### Safety
+- Atlas can only look. Conversations have no way to operate equipment.
+- Recordings are never stored, and questions are never logged. Conversations are forgotten after half an hour unless an admin chooses to keep them.
+- Missing or old readings are said to be missing or old, never guessed.
+- Critical alerts are unchanged.
+
+### Upgrade notes
+- Migration 0031 (one new table, one new column). No new variables are needed when Atlas's voice already works.
+- Speech recognition needs the separate `atlas-stt` service and its token in `/opt/rvcc-secrets/atlas_stt_token`. Without it the button is gray and questions can be typed.
+- The microphone needs HTTPS. The button is hidden on TVs and wall displays.
+
 ## [0.37.0] - 2026-12-28
 
 ### Added

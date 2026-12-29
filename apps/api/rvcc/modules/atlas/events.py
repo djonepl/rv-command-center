@@ -13,7 +13,8 @@ from dataclasses import dataclass, field
 CATEGORIES = {
     "tanks": "Water and waste tanks", "propane": "Propane", "power": "Power", "internet": "Internet and Wi-Fi",
     "doors": "Doors and hatches", "sensors": "Sensors and climate", "weather": "Weather", "maintenance": "Maintenance",
-    "system": "RV systems", "greetings": "Greetings", "family": "Family messages", "general": "Everything else",
+    "system": "RV systems", "greetings": "Greetings", "family": "Family messages", "answers": "Conversation",
+    "general": "Everything else",
 }
 
 # Allowed in every template. Only filled in while the reading is current.
@@ -179,6 +180,24 @@ _ALL = [
     EventSpec("notice.warning", "general", "Other warnings", "warning", "A warning from the RV.", _MESSAGE, ("message",)),
     EventSpec("notice.recovery", "general", "Other problems solved", "recovery", "A problem is over.",
               {"message": ("the problem that is over", "Something needs a look"), **DURATION}, ("message",)),
+    # ---- talking to Atlas (chat.py). Remarks follow an answer; the last six are answers themselves.
+    EventSpec("answer.good", "answers", "Remark: all is well", "info", "Follows an answer that is good news. States no reading.", {}),
+    EventSpec("answer.attention", "answers", "Remark: needs attention", "warning", "Follows an answer about something that needs attention.", {}),
+    EventSpec("answer.fresh_good", "answers", "Remark: plenty of fresh water", "info", "Follows an answer: plenty of fresh water.", {}),
+    EventSpec("answer.fresh_low", "answers", "Remark: fresh water low", "warning", "Follows an answer: fresh water is low.", {}),
+    EventSpec("answer.propane_good", "answers", "Remark: plenty of propane", "info", "Follows an answer: plenty of propane.", {}),
+    EventSpec("answer.propane_low", "answers", "Remark: propane low", "warning", "Follows an answer: a propane tank is low.", {}),
+    EventSpec("answer.room_cooler", "answers", "Remark: this room is cooler", "info", "Follows an answer: this room is cooler than the one before.", {}),
+    EventSpec("answer.room_warmer", "answers", "Remark: this room is warmer", "info", "Follows an answer: this room is warmer than the one before.", {}),
+    EventSpec("answer.bunk_cooler", "answers", "Remark: the bunk room is cooler", "info", "Follows an answer: the bunk room is cooler than the room before.", {}),
+    EventSpec("answer.lights_many", "answers", "Remark: many lights are on", "info", "Follows an answer: many lights are on.", {}),
+    EventSpec("answer.trip", "answers", "Remark: a trip is coming up", "info", "Follows an answer about the next stay.", {}),
+    EventSpec("answer.unknown", "answers", "Question not understood", "info", "Atlas did not understand the question.", {}),
+    EventSpec("answer.control", "answers", "Asked to operate something", "info", "Somebody asked Atlas to operate equipment. He can only look.", {}),
+    EventSpec("answer.hello", "answers", "Said hello", "info", "Somebody greets Atlas in a conversation.", {}),
+    EventSpec("answer.thanks", "answers", "Said thank you", "info", "Somebody thanks Atlas.", {}),
+    EventSpec("answer.who", "answers", "Asked who he is", "info", "Somebody asks who Atlas is.", {}),
+    EventSpec("answer.help", "answers", "Asked what he can do", "info", "Somebody asks what Atlas knows about.", {}),
     EventSpec("own.message", "general", "Your own words", "info",
               "Adds a word or two around a message that a person wrote, without changing the message.",
               {"message": ("the message, exactly as written", "The laundry is done")}, ("message",)),

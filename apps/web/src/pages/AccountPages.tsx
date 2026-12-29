@@ -5,6 +5,7 @@ import { useMe, useSystemInfo } from "../core/hooks";
 import { appVersion } from "../core/updates";
 import { useLogout } from "../core/useLogout";
 import { isWallDisplay, setWallDisplay } from "../modules/control_center/Kiosk";
+import { buttonHidden, setButtonHidden, useChatConfig } from "../modules/atlas/chat/data";
 import type { Theme } from "../core/theme";
 import { PageHeader } from "../core/PageHeader";
 
@@ -15,6 +16,8 @@ export function AccountPage({ theme, setTheme }: { theme: Theme; setTheme: (t: T
   const [next, setNext] = useState("");
   const [message, setMessage] = useState<string | null>(null);
   const [wall, setWall] = useState(isWallDisplay);
+  const chat = useChatConfig().data;
+  const [mic, setMic] = useState(() => !buttonHidden());
   const logout = useLogout();
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -47,6 +50,12 @@ export function AccountPage({ theme, setTheme }: { theme: Theme; setTheme: (t: T
             <input type="checkbox" checked={wall} onChange={(e) => { setWallDisplay(e.target.checked); setWall(e.target.checked); }} />
             <span>This device is the wall display (returns to the full-screen dashboard when nobody is using it)</span>
           </label>
+          {chat?.allowed && chat.button && (
+            <label className="check">
+              <input type="checkbox" checked={mic} onChange={(e) => { setButtonHidden(!e.target.checked); setMic(e.target.checked); }} />
+              <span>Show the Atlas microphone button on this device</span>
+            </label>
+          )}
           <p className="muted small">
             Server {info.data?.version ?? "…"} · App {appVersion}
           </p>

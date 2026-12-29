@@ -1,6 +1,7 @@
 """Turning readings, names and alert texts into words that sound right when spoken. Pure functions only."""
 
 import re
+from datetime import date
 
 _ONES = ("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen "
          "seventeen eighteen nineteen").split()
@@ -12,7 +13,8 @@ living room main master side driver passenger left right front rear back upper l
 window screen entry entrance basement bay compartment cabinet cupboard sink toilet fridge refrigerator freezer furnace
 heater pump battery sensor leak light lights outside outdoor inside indoor garage loft hall hallway closet pantry
 laundry washer dryer propane gas power solar camera under the behind near at of and in on slide office deck
-ladder pass-through thermostat temperature humidity""".split())
+ladder pass-through thermostat temperature humidity ceiling accent overhead porch awning desk lamp reading strip floor stairs step
+spare lb""".split())
 _EXPAND = {"drv": "driver", "drvr": "driver", "psg": "passenger", "pass": "passenger", "temp": "temperature"}
 
 
@@ -51,6 +53,39 @@ def fill_words(pct: float) -> str:
     if pct >= 99:
         return "full"
     return f"{share_words(pct)} full"
+
+
+def decimal_words(value: float) -> str:
+    """One decimal, spoken: 13.24 -> "thirteen point two", 13.0 -> "thirteen"."""
+    v = round(abs(value), 1)
+    whole, tenth = int(v), round(v * 10) % 10
+    text = number_words(whole) + (f" point {_ONES[tenth]}" if tenth else "")
+    return f"minus {text}" if value < 0 and v else text
+
+
+_ORDINAL = {"one": "first", "two": "second", "three": "third", "five": "fifth", "eight": "eighth", "nine": "ninth", "twelve": "twelfth"}
+
+
+def ordinal_words(n: int) -> str:
+    """1 to 99: "first", "twenty-second"."""
+    head, dash, last = number_words(n).rpartition("-")
+    last = _ORDINAL.get(last) or (last[:-1] + "ieth" if last.endswith("y") else last + "th")
+    return head + dash + last
+
+
+def date_words(d: date, today: date) -> str:
+    """"today", "tomorrow", "Friday", or "Monday, January fifth"."""
+    days = (d - today).days
+    if days in (0, 1):
+        return ("today", "tomorrow")[days]
+    if 1 < days < 7:
+        return f"{d:%A}"
+    return f"{d:%A}, {d:%B} {ordinal_words(d.day)}"
+
+
+def digits_to_words(text: str) -> str:
+    """Whole numbers up to 9999 in a sentence, as words. Names such as "I-70" or "5G" stay."""
+    return re.sub(r"(?<![\w.,-])(\d{1,4})(?![\w-]|[.,]\d)", lambda m: number_words(int(m[1])), text)
 
 
 def degrees_words(value: float) -> str:

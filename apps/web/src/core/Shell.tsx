@@ -11,6 +11,7 @@ import { AlertBell } from "../modules/control_center/AlertBell";
 import { LightingRegistryPage } from "../modules/compass/LightingRegistry";
 import { SmartDevicesSettings } from "../modules/smart_devices/SensorsPage";
 import { AtlasPage } from "../modules/atlas/AtlasPage";
+import { AtlasChat } from "../modules/atlas/chat/AtlasChat";
 import { ModulesPage } from "../pages/ModulesPage";
 import { UsersPage } from "../pages/UsersPage";
 import { AccountPage, AuditPage } from "../pages/AccountPages";
@@ -135,7 +136,8 @@ export function Shell({ user, theme, setTheme }: { user: User; theme: Theme; set
   const logout = useLogout();
 
   const ccEnabled = list.find((m) => m.id === "control_center")?.enabled;
-  if (location.pathname.startsWith("/kiosk") && ccEnabled) return <Kiosk />;
+  const atlas = list.find((m) => m.id === "atlas")?.enabled;
+  if (location.pathname.startsWith("/kiosk") && ccEnabled) return <><Kiosk />{atlas && <AtlasChat wall />}</>;
 
   return (
     <div className="shell">
@@ -194,6 +196,7 @@ export function Shell({ user, theme, setTheme }: { user: User; theme: Theme; set
         </main>
       </div>
       <BottomBar nav={nav} user={user} onLogout={logout} />
+      {atlas && <AtlasChat />}
     </div>
   );
 }
