@@ -57,6 +57,10 @@ _SENSOR = {"sensor": ("which sensor", "hallway sensor")}
 _MESSAGE = {"message": ("the alert in plain words, one or two sentences", "Something needs a look")}
 _NAMES = {"names": ("who is addressed, for example 'Oliver. Owen.' (write it as its own sentence)", "Oliver. Owen")}
 
+_PERSON = {"person": ("who is addressed. Use it only at the very start: '{person}, ...'", "Lukas")}
+_GALLONS = {"gallons": ("how much water, with its unit, for example 'twelve gallons'", "twelve gallons")}
+_RUNNING = {**_GALLONS, "duration": ("how long the water has been running, for example 'ten minutes'", "ten minutes"), **_PERSON}
+
 _ALL = [
     # ---- tanks
     EventSpec("tank.grey.approaching", "tanks", "Grey tank filling up", "warning",
@@ -70,6 +74,34 @@ _ALL = [
     EventSpec("tank.fresh.recovered", "tanks", "Fresh water fine again", "recovery",
               "The warning about low fresh water is over.",
               {**_tank("fresh water"), "state": ("the level now", "full"), **DURATION}),
+    # ---- water meter: water coming in. It can miss small flows, so nothing here speaks of leaks.
+    EventSpec("water.flow", "tanks", "Water running for long", "warning",
+              "Water has been running into the RV without a break for a while. Maybe somebody is using it, maybe a tap was left open.",
+              _RUNNING, (), "water.stopped"),
+    EventSpec("water.overnight", "tanks", "Water running at night", "warning",
+              "Water has been running for a few minutes in the middle of the night, when people normally sleep.", _RUNNING, (), "water.stopped"),
+    EventSpec("water.stopped", "tanks", "Water stopped", "recovery",
+              "The warning about running water is over.", {**_RUNNING, **DURATION}),
+    EventSpec("water.session", "tanks", "Much water in one go", "warning",
+              "A lot of water was used in one go, without a pause.", _RUNNING, (), "water.over"),
+    EventSpec("water.daily", "tanks", "Much water today", "warning",
+              "The household used more water today than the limit it set for a day.", {**_GALLONS, **_PERSON}, (), "water.over"),
+    EventSpec("water.unusual", "tanks", "More water than usual today", "warning",
+              "Clearly more water was used today than on an average day.", {**_GALLONS, **_PERSON}, (), "water.over"),
+    EventSpec("water.over", "tanks", "Water notice over", "recovery", "An earlier notice about water use no longer applies.", dict(DURATION)),
+    EventSpec("water.battery", "tanks", "Water meter battery low", "warning", "The batteries of the water flow meter are low.", {}, (),
+              "water.meter_back"),
+    EventSpec("water.offline", "tanks", "Water meter disconnected", "warning",
+              "The water flow meter stopped reporting, so water use is not visible right now.", {}, (), "water.meter_back"),
+    EventSpec("water.meter_back", "tanks", "Water meter fine again", "recovery", "The problem with the water flow meter is over.", dict(DURATION)),
+    EventSpec("water.fill_full", "tanks", "Freshwater tank full, water running", "warning",
+              "The freshwater tank has reached the level it was to be filled to, and water is still running into it. Somebody has to close the water.",
+              {"percent": ("the level reached, for example 'one hundred percent'", "one hundred percent"), **_GALLONS, **_PERSON}, (), "water.over"),
+    EventSpec("water.fill_level", "tanks", "Freshwater fill: almost there", "info",
+              "The freshwater tank is being filled and has reached a certain level.",
+              {"percent": ("the level now, for example 'seventy-five percent'", "seventy-five percent"), **_PERSON}, ("percent",)),
+    EventSpec("water.fill_complete", "tanks", "Freshwater fill complete", "info", "Filling the freshwater tank is finished.",
+              {"gallons": ("how much was added, for example 'fifty gallons'", "fifty gallons"), **_PERSON}),
     # ---- propane
     EventSpec("propane.low", "propane", "Propane low", "warning", "A propane tank is getting low.", _PROPANE, ("tank",),
               "propane.recovered"),
@@ -242,6 +274,8 @@ _SMART = {"open": "door.open", "offline": "sensor.offline", "battery": "sensor.b
 _LABELS = {"network.device": "One device uses unusually much internet", "network.archive": "Internet usage history not readable",
            "network.sync": "Internet usage import failing", "network.collector": "Internet usage not being collected",
            "email_reports.failed": "An email report could not be sent", "propane.quality": "Propane reading not reliable"}
+_WATER = {"flow": "water.flow", "overnight": "water.overnight", "session": "water.session", "daily": "water.daily",
+          "unusual": "water.unusual", "battery": "water.battery", "offline": "water.offline", "fill_full": "water.fill_full"}
 _WORD = re.compile(r"^[a-z][a-z_]{1,40}$")
 
 
@@ -287,6 +321,8 @@ def _identify(key, module, severity, title, tank_type, equipment_kind, rule_on_d
         return _known("wifi.ap_offline")
     if head == "smart" and second in _SMART:
         return _known(_SMART[second])
+    if head == "water" and second in _WATER:
+        return _known(_WATER[second])
     if head == "homeassistant":
         return _known("system.hub")
     if head == "cameras":

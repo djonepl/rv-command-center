@@ -20,6 +20,7 @@ class WaterState(Base):
     tracking_since: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     timezone: Mapped[str] = mapped_column(String(64))
     data: Mapped[dict[str, Any]] = mapped_column(JsonType, default=dict)
+    alerts_paused_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
 
@@ -93,6 +94,7 @@ class WaterFill(Base):
     # The last time the stepped sensor went up during this fill, and the gallons added by then.
     step_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
     step_gallons: Mapped[float | None] = mapped_column(Float, nullable=True)
+    notices: Mapped[list[str]] = mapped_column(JsonType, default=list, server_default="[]")  # already announced: level, complete
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("core_users.id", ondelete="SET NULL"), nullable=True)
 
 

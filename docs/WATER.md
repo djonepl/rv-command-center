@@ -60,6 +60,30 @@ The capacity is the one in the freshwater tank's own settings (Compass), else th
 ## Water per stay
 Each stay on the Stays page shows its water, from the arrival Trips saw (else check-in) to the departure (else check-out). If the meter was added during the stay, it says so and counts from then. The average needs a full day. Water recovered after an outage of several days is in the total, but not in the highest day.
 
+## Alerts
+They appear with all other alerts and on the Water usage page. **Modules › Water meter › Alerts** has a switch and the limits for each.
+
+| Alert | Raised when (default) | Severity |
+| --- | --- | --- |
+| Water running | 10 minutes without a break | Warning |
+| Still running | 20 minutes | Critical |
+| Running at night | 3 minutes between 23:00 and 06:00 | Warning |
+| Much water in one go | 20 gallons in one session | Warning |
+| Much water today | 75 gallons, without tank fills | Warning |
+| More than usual | 50% above the average day, and at least 10 gallons | Warning |
+| Meter battery low | 20%. Not judged while the meter reports no battery level | Warning |
+| Meter disconnected | 15 minutes without readings | Warning |
+| Freshwater fill | Target reached with water still running, or a fill of more than 2 hours | Warning |
+
+- **The average day** is made of the last 30 days, needs 7 days that the meter was read all day, and leaves tank fills out.
+- **Fresh readings only.** A flow that was not confirmed lately raises nothing. When contact is lost while an alert is up, it stays up: nobody knows whether the water stopped.
+- **During a freshwater fill** only the fill's own alert applies, not the ones about long or heavy use.
+- **Pause** (Water usage page, family members and up) silences the alerts about water use for 1 hour, 4 hours or a day. The meter's own alerts and the fill alert stay on.
+- **Seen** on an alert stops its announcements until it gets worse.
+- **Speakers, quiet hours, cool-downs and "all clear" messages** are the ones under **Modules › Announcements**. A warning at night is not spoken on a speaker with quiet hours. The critical alert is, unless that speaker is set to stay completely silent.
+
+**Atlas** words the warnings and all-clears on his speakers. Critical alerts keep their plain text. During a fill he speaks once at 75% (when the level is really known) and once when it is complete. Both can be turned off. If you enter a name under *Atlas may address*, he uses it now and then.
+
 ## Refresh
 The button reads the entities from Home Assistant again. It cannot make the meter report: nothing is sent to it. The page says when the meter itself last reported.
 
@@ -74,7 +98,7 @@ The meter may not notice very small leaks. This is not a leak detector.
 ## Going back
 **Just switch it off:** turn off **Water meter** under **Modules**. The page and the card disappear, everything else is unchanged and the recorded history stays. This is usually enough. Water that ran while it was off is picked up when it is turned on again, as described under *Lost contact*.
 
-**Return to an earlier version** (keeps the water history): the steps below with another number in step 3. 0.40.0: `alembic downgrade 0033`, loses the fills. 0.39.0: `alembic downgrade 0032`, loses categories and notes too.
+**Return to an earlier version** (keeps the water history): the steps below with another number in step 3. 0.41.0: `alembic downgrade 0034`, loses nothing but a running pause. 0.40.0: `alembic downgrade 0033`, loses the fills. 0.39.0: `alembic downgrade 0032`, loses categories and notes too.
 
 **Return to 0.38.1.** This deletes the recorded water history. The older version does not start while the database is still on migration 0032, so the order matters:
 

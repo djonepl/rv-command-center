@@ -157,7 +157,7 @@ async def reword(r: ann.WordingRequest) -> ann.Wording | None:
                 return ann.Wording(r.text, speech) if speech else None
             found, values, kind = Found("own.message", EVENTS["own.message"]), {"message": r.text}, "own"
         elif r.event_id:
-            found, values = Found(r.event_id, EVENTS[r.event_id]), {}
+            found, values = Found(r.event_id, EVENTS[r.event_id]), dict(r.values or {})
         elif r.alert is not None:
             info = facts.AlertInfo(**r.alert)
             found, values = await facts.find(session, registry, info, recovery=r.kind == "recovery")

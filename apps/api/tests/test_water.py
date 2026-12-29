@@ -28,6 +28,7 @@ class Rig:
 
     def __init__(self, app, fake, clock):
         self.app, self.fake, self.clock = app, fake, clock
+        self.down_since = None
         self.tank = None  # the freshwater level, once a test sets one
         self.v = {"flow_velocity": (0, "L/min"), "water_once": (3.2, "gal"), "total_usage_after_reset": (500, "gal"),
                   "day_usage_after_reset": (12, "gal"), "battery": (88, "%"), "water_use_data": ("unknown", "gal"),
@@ -44,6 +45,10 @@ class Rig:
         for k, x in values.items():
             self.v[names[k]] = (x, self.v[names[k]][1])
         self.fake.states = [st(f"{P}_{k}", "unavailable" if down else x, u, reported=reported or self.now) for k, (x, u) in self.v.items()]
+        self.down_since = (self.down_since or self.now) if down else None
+        if down:
+            for x in self.fake.states:
+                x["last_changed"] = x["last_updated"] = self.down_since.isoformat()
         if self.tank is not None:
             self.fake.states.append(st("sensor.gd_compass_fresh_tank_level", self.tank, "%", reported=self.now))
         async with db.session() as session:

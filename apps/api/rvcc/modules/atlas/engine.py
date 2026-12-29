@@ -49,17 +49,17 @@ async def ensure_library(session: AsyncSession) -> None:
     gone = [k for k in have if k not in want]
     if not todo and not gone:
         return
-    for k in todo:
-        f = want[k]
-        stmt = insert(Template).values(id=uuid.uuid4(), builtin_key=k, source="builtin", status="approved", language="en",
-                                       placeholders=tpl.used(f["text"]), edited=False, enabled=True, usage_count=0, **f)
+    if todo:  # in one statement: the first announcement after an update may be waiting for this
+        stmt = insert(Template).values([dict(id=uuid.uuid4(), builtin_key=k, source="builtin", status="approved", language="en",
+                                             placeholders=tpl.used(want[k]["text"]), edited=False, enabled=True, usage_count=0, **want[k])
+                                        for k in todo])
         refresh = {c: stmt.excluded[c] for c in ("text", "intensity", "traits", "conditions", "placeholders", "builtin_hash",
                                                  "severity", "category")}
         await session.execute(stmt.on_conflict_do_update(index_elements=["builtin_key"], set_=refresh,
                                                          where=Template.edited.is_(False)))
         # An edited one keeps its text; remember that this version was seen.
-        await session.execute(update(Template).where(Template.builtin_key == k, Template.edited.is_(True))
-                              .values(builtin_hash=f["builtin_hash"]))
+        for k in (await session.execute(select(Template.builtin_key).where(Template.builtin_key.in_(todo), Template.edited.is_(True)))).scalars().all():
+            await session.execute(update(Template).where(Template.builtin_key == k).values(builtin_hash=want[k]["builtin_hash"]))
     if gone:  # lines that no longer ship
         await session.execute(update(Template).where(Template.builtin_key.in_(gone)).values(builtin_key=None, source="custom",
                                                                                             enabled=False))

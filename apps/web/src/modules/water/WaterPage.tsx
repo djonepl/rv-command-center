@@ -8,6 +8,7 @@ import { ago } from "../control_center/format";
 import { useNow } from "../tbb_power/cards";
 import { IntakeChart, IntakeTable } from "./IntakeChart";
 import { LiveFlow, MeterBadge, WaterTabs } from "./WaterCard";
+import { WaterAlerts } from "./WaterAlerts";
 import { FillHistory, FillPanel } from "./FillPanel";
 import { SessionList } from "./SessionList";
 import { BASIS, estimatedNote, EVENT, fmt, lasted, PROBLEM, useRefreshWater, useWater, useWaterDiagnostics, useWaterHistory, when } from "./data";
@@ -45,6 +46,7 @@ export function WaterPage() {
         <button type="button" onClick={() => refresh.mutate()} disabled={refresh.isPending}>{refresh.isPending ? "Reading…" : "Refresh"}</button>
         {me && atLeast(me.role, "admin") && <SettingsButton to="/settings/modules#water" />}</PageHeader>
       <WaterTabs />
+      <WaterAlerts w={w} />
       {(refresh.isSuccess || refresh.isError) && (
         <p className={`small ${refresh.isError ? "error" : "muted"}`} role="status">
           {refresh.isError ? errorMessage(refresh.error) : `Read from Home Assistant. The meter itself last reported ${w.last_update ? ago(w.last_update, now) : "at an unknown time"}.`}
