@@ -19,7 +19,8 @@ def kinds(text, last=None):
 @pytest.mark.parametrize(("text", "kind"), [
     ("Give me an RV status report.", "status"), ("How's everything?", "status"), ("Is everything okay?", "status"), ("How is the RV doing", "status"),
     ("How much fresh water do we have?", "fresh_water"), ("What's the water level?", "fresh_water"), ("Are we low on water", "fresh_water"),
-    ("How full is the gray tank?", "gray_tanks"), ("grey water", "gray_tanks"), ("Do I need to dump the black tank", "black_tanks"),
+    ("How full is the gray tank?", "gray_tanks"), ("grey water", "gray_tanks"),
+    ("How full are the great tanks?", "gray_tanks"), ("How is the great tank two", "gray_tanks"), ("Great, how is the propane", "propane"), ("Do I need to dump the black tank", "black_tanks"),
     ("Do we need to dump?", "tanks"), ("How are the tanks?", "tanks"),
     ("How much propane do we have?", "propane"), ("Is the propane tank full?", "propane"), ("how much gas is left", "propane"),
     ("What's the battery voltage?", "battery"), ("How are the batteries", "battery"),

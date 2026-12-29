@@ -105,6 +105,7 @@ def normalize(text: str) -> str:
     t = re.sub(r"['’]", "", t)
     t = re.sub(r"[^a-z0-9]+", " ", t)
     t = re.sub(r"\bgrey\b", "gray", t)
+    t = re.sub(r"\b(great|grade|grey|gray) (?=(water )?(tanks?|holding)\b)", "gray ", t)  # how speech recognition may hear it
     t = re.sub(r"\bwi fi\b", "wifi", t)
     t = re.sub(r"\bbunk (room|house)\b", "bunkroom", t)
     t = re.sub(r"\bbath room\b", "bathroom", t)
