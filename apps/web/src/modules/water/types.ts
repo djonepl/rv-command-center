@@ -92,6 +92,7 @@ export interface WaterNow {
   tracking_since: string | null;
   totals: { today: DayTotal & { fill_gallons: number | null; direct_gallons: number | null }; yesterday: DayTotal; avg_7d: Average; avg_30d: Average; month: number; year: number; lifetime: number; estimated: { month: number; year: number; lifetime: number } } | null;
   tank: { name: string; pct: number | null; capacity_gal: number | null; capacity_from: "water" | "tank" | "rv_info" | null; target_pct: number };
+  alerts_paused_until: string | null;
   fill: ActiveFill | null;
   suggested_fill: Fill | null;
   stay: { name: string; since: string; basis: "arrival" | "check_in"; gallons: number; fill_gallons: number; direct_gallons: number; estimated: number; uncertain: number; from_tracking: boolean } | null;

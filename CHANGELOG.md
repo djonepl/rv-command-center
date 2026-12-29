@@ -4,6 +4,19 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.42.0] - 2026-12-29
+Water usage, Phase 2: alerts and Atlas.
+
+### Added
+- **Water alerts** through the existing alerts, each with its own switch and limits (Modules › Water meter): running for 10 minutes, still running after 20 (critical), running at night for 3 minutes, more than 20 gallons in one go, more than 75 gallons in a day, 50% above the average day, battery at 20%, meter disconnected for 15 minutes, and a freshwater tank that reached its target while water still runs. Migration 0035.
+- **Pause** alerts about water use for 1 hour, 4 hours or a day from the Water usage page.
+- **Atlas** has words for all of them, says once when a fill reaches 75%, and says when it is complete. He can address somebody by name if you enter one.
+
+### Changed
+- Usage alerts are silent during a freshwater fill. Stale readings never raise one, and an alert stays up while contact with the meter is lost.
+- Pressing *Start freshwater fill* right after finishing one by mistake continues it.
+- Atlas's phrase library loads much faster after an update.
+
 ## [0.41.0] - 2026-12-29
 
 ### Added

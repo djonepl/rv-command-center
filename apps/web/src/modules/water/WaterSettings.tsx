@@ -24,7 +24,6 @@ const NUMBERS: { key: string; label: string }[] = [
   { key: "max_gpm", label: "Highest possible flow (GPM), to reject counter glitches" },
   { key: "volume_decimals", label: "Decimals for sessions and days" },
   { key: "flow_decimals", label: "Decimals for flow" },
-  { key: "battery_low_pct", label: "Low battery (%)" },
 ];
 
 const FILLING: { key: string; label: string; empty?: string }[] = [
@@ -32,6 +31,19 @@ const FILLING: { key: string; label: string; empty?: string }[] = [
   { key: "fill_target_pct", label: "Fill up to (%)" },
   { key: "fill_idle_minutes", label: "End a fill after (minutes without water)" },
   { key: "fill_detect_gallons", label: "Suggest a fill from (gallons)" },
+];
+
+/** Each alert: its switch, and the limits that belong to it. */
+const ALERTS: { key: string; label: string; fields: { key: string; label: string; time?: boolean }[] }[] = [
+  { key: "alert_flow", label: "Water running without a break", fields: [{ key: "alert_flow_minutes", label: "Warn after (minutes)" }] },
+  { key: "alert_long", label: "Still running: critical alert, also during quiet hours", fields: [{ key: "alert_long_minutes", label: "Critical after (minutes)" }] },
+  { key: "alert_night", label: "Water running at night", fields: [{ key: "alert_night_minutes", label: "Warn after (minutes)" }, { key: "night_start", label: "Night from", time: true }, { key: "night_end", label: "Night until", time: true }] },
+  { key: "alert_session", label: "Much water in one session", fields: [{ key: "alert_session_gallons", label: "Warn from (gallons)" }] },
+  { key: "alert_day", label: "Much water in one day, without tank fills", fields: [{ key: "alert_day_gallons", label: "Warn from (gallons)" }] },
+  { key: "alert_unusual", label: "More water than usual", fields: [{ key: "alert_unusual_pct", label: "Above the average day by (%)" }, { key: "alert_unusual_days", label: "The average needs (full days)" }, { key: "alert_unusual_min_gallons", label: "Never below (gallons)" }] },
+  { key: "alert_battery", label: "Meter battery low (once the meter reports it)", fields: [{ key: "battery_low_pct", label: "Low from (%)" }] },
+  { key: "alert_offline", label: "Meter disconnected", fields: [{ key: "alert_offline_minutes", label: "Warn after (minutes)" }] },
+  { key: "alert_fill", label: "Freshwater fill: target reached with water running, or a very long fill", fields: [{ key: "fill_max_minutes", label: "Very long after (minutes)" }] },
 ];
 
 /** Water meter settings: the Home Assistant entity for each reading, and how sessions are told apart. */
@@ -96,6 +108,26 @@ export function WaterSettings() {
         ))}
       </div>
       <label className="check"><input type="checkbox" checked={draft.fill_detect === true} onChange={(e) => set("fill_detect", e.target.checked)} /> Suggest a fill when the freshwater level rises while water comes in</label>
+      <h3>ALERTS</h3>
+      {ALERTS.map((a) => (
+        <div key={a.key} className="w-alert-set">
+          <label className="check"><input type="checkbox" checked={draft[a.key] === true} onChange={(e) => set(a.key, e.target.checked)} /> {a.label}</label>
+          {a.fields.map((x) => (
+            <label key={x.key} className="field"><span>{x.label}</span>
+              {x.time ? <input type="time" value={String(draft[x.key] ?? "")} disabled={draft[a.key] !== true} onChange={(e) => set(x.key, e.target.value)} />
+                : <input type="number" step="any" value={String(draft[x.key] ?? "")} disabled={draft[a.key] !== true} onChange={(e) => set(x.key, e.target.value === "" ? null : Number(e.target.value))} />}</label>
+          ))}
+        </div>
+      ))}
+      <p className="muted small">Stale readings never raise an alert about running water. The meter can miss small flows, so this is no leak detector.</p>
+      <h3>ANNOUNCEMENTS</h3>
+      <label className="check"><input type="checkbox" checked={draft.announce_alerts === true} onChange={(e) => set("announce_alerts", e.target.checked)} /> Speak water warnings (critical ones are always spoken)</label>
+      <label className="check"><input type="checkbox" checked={draft.announce_fill === true} onChange={(e) => set("announce_fill", e.target.checked)} /> Speak the progress of a freshwater fill</label>
+      <div className="pt-form-grid">
+        <label className="field"><span>Announce the fill at (%), 0 = only when complete</span><input type="number" min={0} max={99} value={String(draft.fill_notice_pct ?? "")} onChange={(e) => set("fill_notice_pct", e.target.value === "" ? null : Number(e.target.value))} /></label>
+        <label className="field"><span>Atlas may address (name, empty: nobody)</span><input value={String(draft.address_name ?? "")} maxLength={40} onChange={(e) => set("address_name", e.target.value)} /></label>
+      </div>
+      <p className="muted small">Speakers, quiet hours, cool-downs and “all clear” messages are set for each speaker under Modules › Announcements.</p>
       {msg && <p className="small" role="status">{msg}</p>}
       <div className="row">
         <button className="primary" disabled={save.isPending}>Save water meter settings</button>

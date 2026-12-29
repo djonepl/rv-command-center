@@ -7,6 +7,8 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from rvcc.modules.homeassistant import cache as ha_cache
+
 from . import words
 from .events import Found, identify
 
@@ -86,6 +88,10 @@ async def find(session: AsyncSession, registry, a: AlertInfo, *, recovery: bool 
         v["warning"] = words.plain(a.title)
     elif p[0] == "maintenance":
         v["job"] = _job(a.title)
+    elif p[0] == "water" and len(p) > 1:
+        from rvcc.modules.water import alerts as water_alerts
+
+        v.update(await water_alerts.spoken_facts(session, registry, a.key, recovery, ha_cache.now()))
     elif p[0] == "cameras":
         v["camera"] = words.spoken_name(re.sub(r"\s*battery low$", "", a.title))
     if cat.startswith("notice."):

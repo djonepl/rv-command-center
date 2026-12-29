@@ -164,6 +164,13 @@ async def begin(session: AsyncSession, f: WaterFill) -> None:
                           .execution_options(synchronize_session=False))
 
 
+async def unfinished(session: AsyncSession, s, now: datetime) -> WaterFill | None:
+    """A finished fill whose water never stopped."""
+    return (await session.execute(select(WaterFill).join(WaterSession, WaterSession.fill_id == WaterFill.id).where(
+        WaterFill.status == "done", WaterSession.category == FILL,
+        (WaterSession.ended_at.is_(None)) | (WaterSession.ended_at >= now - timedelta(seconds=s.merge_seconds))).limit(1))).scalars().first()
+
+
 async def finish(session: AsyncSession, f: WaterFill, at: datetime, by: str, pct: float | None) -> None:
     await _claim(session, f, at)
     f.status, f.ended_at, f.ended_by, f.end_pct = "done", at, by, pct

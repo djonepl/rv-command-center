@@ -303,6 +303,7 @@ class WordingRequest:
     alert: dict | None = None
     authored: bool = False  # a person wrote the text
     event_id: str | None = None  # an event that is not an alert (shore power, good morning)
+    values: dict[str, str] | None = None  # what is known about that event, for its placeholders
 
 
 @dataclass(frozen=True)
@@ -347,7 +348,8 @@ class _Reworder:
     Critical announcements never get here in any form: they keep their original words and are not delayed."""
 
     def __init__(self, s: AnnouncementSettings, kind: str, severity: str, now: datetime, alert: Alert | None = None,
-                 authored: bool = False, event_id: str | None = None) -> None:
+                 authored: bool = False, event_id: str | None = None, values: dict[str, str] | None = None) -> None:
+        self.values = values
         self.s, self.kind, self.severity, self.now, self.authored, self.event_id = s, kind, severity, now, authored, event_id
         self.alert = {f: getattr(alert, f) for f in _ALERT_FIELDS} if alert is not None else None
         self._asked: dict[str, Wording | None] = {}
@@ -360,7 +362,7 @@ class _Reworder:
             return
         if d.message not in self._asked:
             self._asked[d.message] = await _wording_call("reword", WordingRequest(
-                self.kind, self.severity, d.message, self.now, self.alert, self.authored, self.event_id))
+                self.kind, self.severity, d.message, self.now, self.alert, self.authored, self.event_id, self.values))
         w = self._asked[d.message]
         if w is not None:
             d.original_message, d.message, d.speech_text, d.wording_id = d.message, w.text, w.speech, w.id
@@ -486,13 +488,15 @@ async def handle_raised(session: AsyncSession, evt: Event, now: datetime | None 
 
 async def queue_text(session: AsyncSession, text: str, destinations: list[str] | None, *, kind: str = "alert",
                      alert: Alert | None = None, severity: str | None = None, now: datetime | None = None,
-                     authored: bool = False, event_id: str | None = None) -> list[Delivery]:
+                     authored: bool = False, event_id: str | None = None,
+                     values: dict[str, str] | None = None) -> list[Delivery]:
     """Queue a message chosen by another module or an alert rule's "announce" action.
 
     destinations None = every enabled destination. With kind "alert" and an alert, the once-per-severity rule
     applies (an alert already announced at this level on a destination is not queued again there), so an
     alert rule and the destination filters never both speak the same alert. Quiet hours apply. Commits.
-    authored: a person wrote the text, so Atlas doesn't reword it. event_id: what happened, when there is no alert.
+    authored: a person wrote the text, so Atlas doesn't reword it. event_id: what happened, when there is no alert,
+    and values: what is known about it, in words.
     """
     now = now or ha_cache.now()
     s = await _settings_db(session)
@@ -502,7 +506,7 @@ async def queue_text(session: AsyncSession, text: str, destinations: list[str] |
     text = logic.clean_text(text)
     if not text:
         return out
-    reword = _Reworder(s, kind, sev, now, alert, authored, event_id)
+    reword = _Reworder(s, kind, sev, now, alert, authored, event_id, values)
     for dest in s.destinations:
         if not dest.enabled or (destinations is not None and dest.key not in destinations):
             continue
