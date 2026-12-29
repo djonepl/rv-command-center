@@ -223,6 +223,17 @@ class Registry:
             return {}
         return {**(row.settings or {}), **(row.secrets or {})}
 
+    def current_values(self, manifest: ModuleManifest, stored: dict[str, Any]) -> dict[str, Any]:
+        """Stored settings plus those that a newer version added since they were last saved, for the settings pages."""
+        if manifest.settings_model is None:
+            return stored
+        try:
+            dumped = manifest.settings_model.model_validate(stored).model_dump(mode="python")
+        except ValidationError:  # still shown as stored, so that an admin can correct them
+            return {**self._defaults(manifest), **stored}
+        secrets = secret_fields(manifest)
+        return {**stored, **{k: _jsonable(v) for k, v in dumped.items() if k not in secrets}}
+
     async def set_health(self, db: AsyncSession, module_id: str, health: str, detail: str | None) -> None:
         row = await db.get(ModuleState, module_id)
         if row is None:

@@ -11,6 +11,7 @@ import { AlertBell } from "../modules/control_center/AlertBell";
 import { LightingRegistryPage } from "../modules/compass/LightingRegistry";
 import { SmartDevicesSettings } from "../modules/smart_devices/SensorsPage";
 import { AtlasPage } from "../modules/atlas/AtlasPage";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { AtlasChat } from "../modules/atlas/chat/AtlasChat";
 import { ModulesPage } from "../pages/ModulesPage";
 import { UsersPage } from "../pages/UsersPage";
@@ -137,7 +138,7 @@ export function Shell({ user, theme, setTheme }: { user: User; theme: Theme; set
 
   const ccEnabled = list.find((m) => m.id === "control_center")?.enabled;
   const atlas = list.find((m) => m.id === "atlas")?.enabled;
-  if (location.pathname.startsWith("/kiosk") && ccEnabled) return <><Kiosk />{atlas && <AtlasChat wall />}</>;
+  if (location.pathname.startsWith("/kiosk") && ccEnabled) return <><Kiosk />{atlas && <ErrorBoundary fallback={null}><AtlasChat wall /></ErrorBoundary>}</>;
 
   return (
     <div className="shell">
@@ -171,7 +172,7 @@ export function Shell({ user, theme, setTheme }: { user: User; theme: Theme; set
           {modules.isLoading ? (
             <p className="muted">Loading…</p>
           ) : (
-            <Routes>
+            <ErrorBoundary resetKey={location.pathname + location.search}><Routes>
               <Route path="/" element={<Navigate to={home} replace />} />
               {Object.entries(modulePages).flatMap(([id, pages]) => {
                 const mod = list.find((m) => m.id === id);
@@ -191,12 +192,12 @@ export function Shell({ user, theme, setTheme }: { user: User; theme: Theme; set
               )}
               <Route path="/settings/account" element={<AccountPage theme={theme} setTheme={setTheme} />} />
               <Route path="*" element={<p className="muted">Nothing at {location.pathname}.</p>} />
-            </Routes>
+            </Routes></ErrorBoundary>
           )}
         </main>
       </div>
       <BottomBar nav={nav} user={user} onLogout={logout} />
-      {atlas && <AtlasChat />}
+      {atlas && <ErrorBoundary fallback={null}><AtlasChat /></ErrorBoundary>}
     </div>
   );
 }
