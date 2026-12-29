@@ -9,6 +9,7 @@ import type { Stay } from "../control_center/types";
 import { PlaceSearch } from "../trips/PlaceSearch";
 import { PageHeader } from "../../core/PageHeader";
 import { StayInternet } from "../network/StayInternet";
+import { StayWater } from "../water/StayWater";
 import { useStayUsage } from "../network/tracking";
 
 type Draft = Omit<Stay, "id" | "cancelled_at" | "nights" | "phase" | "check_in_at" | "check_out_at" | "nights_remaining" |
@@ -101,6 +102,7 @@ export function StaysPage() {
               {s.phone && <><dt>Phone</dt><dd><a href={`tel:${s.phone}`}>{s.phone}</a></dd></>}
             </dl>
             {s.phase !== "upcoming" && <StayInternet u={net[s.id]} />}
+            {s.phase !== "upcoming" && <StayWater id={s.id} />}
             {s.notes && <p className="small instructions">{s.notes}</p>}
             {canEdit && s.phase !== "past" && (
               <div className="row stay-actions">

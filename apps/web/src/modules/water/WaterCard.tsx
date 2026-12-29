@@ -4,7 +4,8 @@ import { useModules } from "../../core/hooks";
 import type { CardProps } from "../control_center/cards";
 import { ago } from "../control_center/format";
 import { useNow } from "../tbb_power/cards";
-import { BASIS, flowText, fmt, lasted, STATUS, useWater } from "./data";
+import { BASIS, flowText, fillLeft, fmt, lasted, STATUS, useWater } from "./data";
+import { FillPanel } from "./FillPanel";
 import type { WaterNow } from "./types";
 
 /** A pipe with water moving through it, faster with more flow. Still when nothing runs, dashed when unknown. */
@@ -60,7 +61,7 @@ export function WaterCard({ kiosk }: CardProps) {
             <div><span className="muted small">Yesterday</span><strong>{f.vol(w.totals?.yesterday.gallons)}</strong></div>
           </div>
           <p className="muted small w-foot">
-            {last ? `Last: ${BASIS[last.basis].mark}${f.vol(last.gallons)} in ${lasted(last.duration_seconds)}, ${ago(last.ended_at, now)}` : w.tracking_since ? "No sessions yet." : "Waiting for the first reading."}
+            {w.fill ? `Filling the freshwater tank: ${f.vol(w.fill.gallons)} added, ${w.fill.target_reached ? "target reached" : `${fillLeft(w.fill, f)} to go`}` : last ? `Last: ${BASIS[last.basis].mark}${f.vol(last.gallons)} in ${lasted(last.duration_seconds)}, ${ago(last.ended_at, now)}` : w.tracking_since ? "No sessions yet." : "Waiting for the first reading."}
             {w.battery_low && <span className="notice"> · Meter battery {Math.round(w.battery_pct!)}%</span>}
           </p>
         </>
@@ -89,6 +90,7 @@ export function WaterStrip() {
   if (!on || !w) return null;
   const f = fmt(w.display);
   return (
+    <>
     <Link to="/water" className="tile w-strip">
       <div className="w-strip-live"><LiveFlow w={w} now={now} /></div>
       <div className="cc-stats">
@@ -97,5 +99,7 @@ export function WaterStrip() {
         <div><span className="muted small">Meter</span><strong className="w-status">{STATUS[w.status].label}</strong></div>
       </div>
     </Link>
+    <FillPanel w={w} />
+    </>
   );
 }

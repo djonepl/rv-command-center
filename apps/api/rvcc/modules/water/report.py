@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .models import WaterDay, WaterHour, WaterIntake, WaterSession
+from .models import WaterDay, WaterFill, WaterHour, WaterIntake, WaterSession
 
 
 def r1(v: float | None, digits: int = 4) -> float | None:
@@ -92,6 +92,24 @@ async def stay_window(session: AsyncSession, registry, now: datetime) -> dict | 
             if now >= tm.check_in_at:
                 return {"name": st.name, "since": tm.check_in_at.astimezone(UTC), "basis": "check_in"}
     return {"name": stop.name, "since": stop.arrived_at, "basis": "arrival"} if stop is not None else None
+
+
+async def split(session: AsyncSession, start: datetime, end: datetime) -> float:
+    """Gallons that went into the freshwater tank in a period. The rest of the intake was used directly."""
+    a = await session.scalar(select(func.coalesce(func.sum(
+        func.greatest(WaterSession.gallons - WaterSession.before_fill_gallons, 0.0)), 0.0)).where(
+        WaterSession.category == "fresh_fill", WaterSession.started_at >= start, WaterSession.started_at < end))
+    b = await session.scalar(select(func.coalesce(func.sum(WaterIntake.gallons), 0.0)).join(WaterFill, WaterFill.id == WaterIntake.fill_id)
+                             .where(WaterFill.status.in_(("active", "done")), WaterIntake.end_at > start, WaterIntake.end_at <= end))
+    return float(a or 0.0) + float(b or 0.0)
+
+
+def divided(total: float | None, fill: float) -> dict:
+    """Fill and direct use, never more than the total they are parts of."""
+    if total is None:
+        return {"fill_gallons": None, "direct_gallons": None}
+    fill = min(fill, total)
+    return {"fill_gallons": r1(fill), "direct_gallons": r1(total - fill)}
 
 
 async def between(session: AsyncSession, start: datetime, end: datetime) -> dict:
@@ -200,7 +218,7 @@ def session_out(s: WaterSession) -> dict:
             "duration_seconds": round((s.ended_at - s.started_at).total_seconds()) if s.ended_at else None,
             "flow_seconds": round(s.flow_seconds),
             "avg_gpm": r1(avg), "avg_note": why, "meter_gallons": r1(s.meter_gallons), "flow_gallons": r1(s.flow_gallons),
-            "check": crosscheck(s), "category": s.category or "general", "classified": s.category is not None, "note": s.note}
+            "check": crosscheck(s), "category": s.category or "general", "classified": s.category is not None, "note": s.note, "fill_id": s.fill_id}
 
 
 async def records(session: AsyncSession, start: datetime) -> dict:

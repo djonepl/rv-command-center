@@ -11,7 +11,7 @@ import type { OutletNow } from "../../modules/outlets/types";
 import { lb, SPARE_LABEL, usePropane } from "../../modules/propane/data";
 import { useSmart } from "../../modules/smart_devices/data";
 import { DEVICE_LABEL, fmtMeasure } from "../../modules/tbb_power/data";
-import { BASIS, estimatedNote, flowText, fmt, lasted, STATUS, useWater, useWaterHistory, when } from "../../modules/water/data";
+import { BASIS, estimatedNote, fillLeft, flowText, fmt, lasted, STATUS, useWater, useWaterHistory, when } from "../../modules/water/data";
 import { useAct, useOn, useTick, useTv, useUnits } from "../context";
 import { Bars, Battery, Bottles, Dish, Door, Drop, Outlet, Shield, Small, Thermometer, WeatherArt, Wifi, type Hue } from "../icons";
 import {
@@ -208,7 +208,8 @@ export function WaterView() {
   const t = w.totals, c = w.current, last = w.last_session, s = STATUS[w.status], f = fmt(w.display);
   const top: { fid: string; title: string; main: string; note: string; tone: Tone }[] = [
     { fid: "now", title: "Now", main: w.flow_gpm === null ? "—" : f.flow(w.flow_gpm), note: flowText(w), tone: w.flow_gpm === null ? "muted" : w.running ? "ok" : "normal" },
-    c ? { fid: "session", title: "This session", main: `${BASIS[c.basis].mark}${f.vol(c.gallons)}`, note: `Running for ${lasted((now - Date.parse(c.started_at)) / 1000)}`, tone: "normal" }
+    w.fill ? { fid: "session", title: "Freshwater fill", main: f.vol(w.fill.gallons), note: w.fill.target_reached ? "Target reached. Close the water." : `${w.fill.tank_pct === null ? "" : `Sensor ${pct(w.fill.tank_pct)} · `}${fillLeft(w.fill, f)} to go`, tone: w.fill.target_reached || w.fill.may_be_full ? "warn" : "normal" }
+      : c ? { fid: "session", title: "This session", main: `${BASIS[c.basis].mark}${f.vol(c.gallons)}`, note: `Running for ${lasted((now - Date.parse(c.started_at)) / 1000)}`, tone: "normal" }
       : { fid: "session", title: "Last session", main: f.vol(last?.gallons), note: last ? `${lasted(last.duration_seconds)}, ${ago(last.ended_at)}` : "None yet", tone: last ? "normal" : "muted" },
     { fid: "today", title: "Today", main: f.vol(t?.today.gallons), note: estimatedNote(f, t?.today.estimated) ?? `Yesterday ${f.vol(t?.yesterday.gallons)}`, tone: "normal" },
     { fid: "stay", title: "This stay", main: f.vol(w.stay?.gallons), note: w.stay?.name ?? "No current stay", tone: w.stay ? "normal" : "muted" },

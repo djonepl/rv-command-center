@@ -4,6 +4,20 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.41.0] - 2026-12-29
+
+### Added
+- **Start freshwater fill** on the Water usage and Tanks pages: gallons added, tank level, flow, what is left to a target you choose, and the time left once the tank sensor has stepped. Finish or cancel it by hand; a forgotten fill ends after 30 minutes without water.
+- RVCC suggests a fill when the freshwater level rises while water comes in. You confirm or dismiss it. Finished sessions can also be made a fill afterwards.
+- Water used directly and water into the freshwater tank are shown apart. Together they are the total.
+- **Water on every stay** (Stays page, also past ones): total, direct use, tank fills, average and highest day, sessions, longest session and peak flow. Stays that began before the meter are marked.
+
+### Safety
+- RVCC cannot stop the water. The tank sensor reports in thirds, so the page warns early that the tank may be full and never relies on the sensor alone.
+
+### Upgrade notes
+- Migration 0034 (one new table, new columns). The tank's capacity comes from its own settings, else from RV info, and can be set under **Modules › Water meter**.
+
 ## [0.40.0] - 2026-12-29
 
 ### Added

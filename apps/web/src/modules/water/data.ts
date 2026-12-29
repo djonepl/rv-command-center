@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, patch, post } from "../../core/api";
-import type { Basis, Display, Unit, WaterDiagnostics, WaterHistory, WaterNow, WaterPoint, WaterSession, WaterStatus } from "./types";
+import type { ActiveFill, Basis, Display, Fill, StayWater as StayWaterStats, Unit, WaterDiagnostics, WaterHistory, WaterNow, WaterPoint, WaterSession, WaterStatus } from "./types";
 
 // Under ["water"] so the live sync refreshes them when Home Assistant pushes new readings.
 export const useWater = (enabled = true) =>
@@ -37,6 +37,20 @@ export function useEditSession() {
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["water"] }); qc.invalidateQueries({ queryKey: ["water-history"] }); },
   });
 }
+
+/** Start, stop or cancel a freshwater fill, or answer a suggested one. */
+export function useFillAction() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ path, body }: { path: string; body?: unknown }) => post<WaterNow>(`/api/water/${path}`, body),
+    onSuccess: (now) => { qc.setQueryData(["water", "current"], now); qc.invalidateQueries({ queryKey: ["water-history"] }); },
+  });
+}
+
+export const useFills = () => useQuery<{ fills: Fill[] }>({ queryKey: ["water-history", "fills"], queryFn: () => api("/api/water/fills"), refetchInterval: 60_000 });
+
+export const useStayWater = (enabled: boolean) =>
+  useQuery<{ stays: Record<string, StayWaterStats>; display: Display }>({ queryKey: ["water-history", "stays"], queryFn: () => api("/api/water/stays"), refetchInterval: 60_000, enabled });
 
 const LITERS = 3.785411784;
 export const DISPLAY: Display = { unit: "gal", decimals: 2, flow_decimals: 2 };
@@ -90,6 +104,19 @@ export const AVERAGE: Record<NonNullable<WaterSession["avg_note"]>, string> = {
   time_unsure: "No average: more water passed than the flow seen explains, so part of the running time was missed.",
   approximate: "Approximate: readings come every few seconds, so the running time of a short session is not exact.",
 };
+/** "about 53%", or "between 10% and 34%" while the sensor has not stepped yet. */
+export function fillLevel(x: ActiveFill): string {
+  if (x.low_pct === null || x.high_pct === null) return "Level unknown";
+  const [a, b] = [Math.round(x.low_pct), Math.round(x.high_pct)];
+  return x.precise || a === b ? `about ${a}%` : `between ${a}% and ${b}%`;
+}
+export function fillLeft(x: ActiveFill, f: Fmt): string {
+  if (x.target_reached) return f.vol(0);
+  if (x.remaining_low_gal === null || x.remaining_high_gal === null) return "—";
+  const [a, b] = [x.remaining_low_gal * f.k, x.remaining_high_gal * f.k].map(Math.round);
+  return x.precise || a === b ? `≈ ${b} ${f.volUnit}` : `${a} to ${b} ${f.volUnit}`;
+}
+
 export const CATEGORIES: [string, string][] = [
   ["general", "General usage"], ["shower", "Shower"], ["kitchen", "Kitchen"], ["laundry", "Laundry"], ["dishwasher", "Dishwasher"],
   ["ro", "Reverse osmosis"], ["fresh_fill", "Freshwater tank filling"], ["maintenance", "Maintenance"], ["other", "Other"],
