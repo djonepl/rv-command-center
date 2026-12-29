@@ -8,6 +8,7 @@ import { ago } from "../control_center/format";
 import { useNow } from "../tbb_power/cards";
 import { IntakeChart, IntakeTable } from "./IntakeChart";
 import { LiveFlow, MeterBadge, WaterTabs } from "./WaterCard";
+import { FillHistory, FillPanel } from "./FillPanel";
 import { SessionList } from "./SessionList";
 import { BASIS, estimatedNote, EVENT, fmt, lasted, PROBLEM, useRefreshWater, useWater, useWaterDiagnostics, useWaterHistory, when } from "./data";
 import type { Average, Unit } from "./types";
@@ -80,8 +81,16 @@ export function WaterPage() {
             <Stat label="This stay" value={f.vol(w.stay?.gallons)}
               note={!w.stay ? "No current stay" : estimatedNote(f, w.stay.estimated) ? `${w.stay.name}. ${estimatedNote(f, w.stay.estimated)}` : w.stay.from_tracking ? `${w.stay.name}, since tracking began` : `${w.stay.name}, since ${when(w.stay.since, w.timezone)}`} />
           </div>
+          {!!(t?.today.fill_gallons || w.stay?.fill_gallons) && (
+            <p className="muted small w-split">
+              {!!t?.today.fill_gallons && <span>Today: {f.vol(t.today.direct_gallons)} used directly, {f.vol(t.today.fill_gallons)} into the freshwater tank.</span>}{" "}
+              {!!w.stay?.fill_gallons && <span>This stay: {f.vol(w.stay.direct_gallons)} used directly, {f.vol(w.stay.fill_gallons)} into the freshwater tank.</span>}
+            </p>
+          )}
         </div>
       </div>
+
+      <FillPanel w={w} />
 
       <div className="row pt-filters" role="toolbar" aria-label="Graph period">
         <h2 className="grow pt-h2">History</h2>
@@ -107,6 +116,8 @@ export function WaterPage() {
 
       <h2 className="pt-h2">Sessions</h2>
       <SessionList w={w} canEdit={!!me && atLeast(me.role, "member")} />
+
+      <FillHistory w={w} />
 
       <h2 className="pt-h2">Meter</h2>
       <div className="tile">

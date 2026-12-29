@@ -28,6 +28,7 @@ class Rig:
 
     def __init__(self, app, fake, clock):
         self.app, self.fake, self.clock = app, fake, clock
+        self.tank = None  # the freshwater level, once a test sets one
         self.v = {"flow_velocity": (0, "L/min"), "water_once": (3.2, "gal"), "total_usage_after_reset": (500, "gal"),
                   "day_usage_after_reset": (12, "gal"), "battery": (88, "%"), "water_use_data": ("unknown", "gal"),
                   "day_water_usage": ("unknown", "gal")}
@@ -43,6 +44,8 @@ class Rig:
         for k, x in values.items():
             self.v[names[k]] = (x, self.v[names[k]][1])
         self.fake.states = [st(f"{P}_{k}", "unavailable" if down else x, u, reported=reported or self.now) for k, (x, u) in self.v.items()]
+        if self.tank is not None:
+            self.fake.states.append(st("sensor.gd_compass_fresh_tank_level", self.tank, "%", reported=self.now))
         async with db.session() as session:
             await ha.refresh(session, {**self.app.state.registry.settings_for("homeassistant"),
                                        **await self.app.state.registry.full_settings(session, "homeassistant")},

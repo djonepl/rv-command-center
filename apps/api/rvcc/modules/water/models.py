@@ -4,7 +4,7 @@ import uuid
 from datetime import date, datetime
 from typing import Any
 
-from sqlalchemy import BigInteger, Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Uuid, func
+from sqlalchemy import BigInteger, Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, String, Uuid, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from rvcc.core.models import JsonType
@@ -43,6 +43,15 @@ class WaterSession(Base):
     flow_seconds: Mapped[float] = mapped_column(Float, default=0)
     category: Mapped[str | None] = mapped_column(String(24), nullable=True)  # None: nobody chose one, general usage
     note: Mapped[str] = mapped_column(String(500), default="", server_default="")
+    # When a fill began while this session was already running: what had run by then was no part of the fill.
+    before_fill_gallons: Mapped[float] = mapped_column(Float, default=0, server_default="0")
+    before_fill_seconds: Mapped[float] = mapped_column(Float, default=0, server_default="0")
+    fill_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("water_fills.id", ondelete="SET NULL"), nullable=True, index=True)
+
+    @property
+    def fill_gallons(self) -> float:
+        """The part that went into the freshwater tank."""
+        return max(0.0, (self.gallons or 0.0) - self.before_fill_gallons) if self.category == "fresh_fill" else 0.0
 
 
 class WaterIntake(Base):
@@ -61,6 +70,30 @@ class WaterIntake(Base):
         ForeignKey("water_sessions.id", ondelete="SET NULL"), nullable=True, index=True)
     counter_from: Mapped[float] = mapped_column(Float)
     counter_to: Mapped[float] = mapped_column(Float)
+    fill_id: Mapped[uuid.UUID | None] = mapped_column(  # only for water without a session, recovered during a fill
+        ForeignKey("water_fills.id", ondelete="SET NULL"), nullable=True, index=True)
+
+
+class WaterFill(Base):
+    """Filling the freshwater tank: one period, with the tank levels around it. Gallons come from its sessions."""
+
+    __tablename__ = "water_fills"
+    __table_args__ = (Index("ux_water_fills_active", "status", unique=True, postgresql_where=text("status = 'active'")),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    status: Mapped[str] = mapped_column(String(16))  # active, done, cancelled, suggested, dismissed
+    source: Mapped[str] = mapped_column(String(16))  # manual, detected, classified (a session chosen afterwards)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ended_by: Mapped[str | None] = mapped_column(String(16), nullable=True)  # person, idle
+    start_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
+    end_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
+    target_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
+    capacity_gal: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # The last time the stepped sensor went up during this fill, and the gallons added by then.
+    step_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
+    step_gallons: Mapped[float | None] = mapped_column(Float, nullable=True)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("core_users.id", ondelete="SET NULL"), nullable=True)
 
 
 class WaterHour(Base):

@@ -46,6 +46,20 @@ Units come from Home Assistant. Liters are converted once (1 gallon = 3.78541178
 ## Categories and notes
 Tap what a session was used for to change it or add a note (family members and up). RVCC never picks a category by itself: without a choice a session is general usage. Gallons cannot be edited.
 
+## Filling the freshwater tank
+1. Press **Start freshwater fill** on the Water usage or Tanks page (family members and up), then open the water. Water from then on belongs to the fill, also what someone uses in the RV meanwhile.
+2. Watch the tank. RVCC only measures: it cannot close the water.
+3. Press **Finish fill**. Gallons that the meter reports a little later are still added. **Cancel** gives the water back to general usage. After 30 minutes without water a fill ends by itself.
+
+The tank sensor reports in thirds: 33% means somewhere between one third and two thirds. So RVCC first shows a range. When the sensor steps up during the fill, the level is known at that moment, and from there the meter's gallons and the tank's capacity give the level, the gallons left and the time left. The warning that the tank may be full comes as soon as the readings allow it, which with a tank at 2/3 is right away.
+
+The capacity is the one in the freshwater tank's own settings (Compass), else the one under RV info. **Modules › Water meter** can override it.
+
+**Suggestions:** when the tank level went up during a session of at least 5 gallons, RVCC asks whether it was a fill. Nothing changes until someone says yes. A finished session can also be set to *Freshwater tank filling* by hand.
+
+## Water per stay
+Each stay on the Stays page shows its water, from the arrival Trips saw (else check-in) to the departure (else check-out). If the meter was added during the stay, it says so and counts from then. The average needs a full day. Water recovered after an outage of several days is in the total, but not in the highest day.
+
 ## Refresh
 The button reads the entities from Home Assistant again. It cannot make the meter report: nothing is sent to it. The page says when the meter itself last reported.
 
@@ -60,7 +74,7 @@ The meter may not notice very small leaks. This is not a leak detector.
 ## Going back
 **Just switch it off:** turn off **Water meter** under **Modules**. The page and the card disappear, everything else is unchanged and the recorded history stays. This is usually enough. Water that ran while it was off is picked up when it is turned on again, as described under *Lost contact*.
 
-**Return to 0.39.0** (keeps the history, loses categories and notes): the steps below with `alembic downgrade 0032` in step 3.
+**Return to an earlier version** (keeps the water history): the steps below with another number in step 3. 0.40.0: `alembic downgrade 0033`, loses the fills. 0.39.0: `alembic downgrade 0032`, loses categories and notes too.
 
 **Return to 0.38.1.** This deletes the recorded water history. The older version does not start while the database is still on migration 0032, so the order matters:
 

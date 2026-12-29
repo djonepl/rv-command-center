@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, errorMessage, put } from "../../core/api";
 import { useHAEntities } from "../homeassistant/data";
 
-type Values = Record<string, string | number | null>;
+type Values = Record<string, string | number | boolean | null>;
 
 const ENTITIES: { key: string; label: string; hint: string }[] = [
   { key: "flow_entity", label: "Live flow", hint: "L/min or gal/min" },
@@ -27,6 +27,13 @@ const NUMBERS: { key: string; label: string }[] = [
   { key: "battery_low_pct", label: "Low battery (%)" },
 ];
 
+const FILLING: { key: string; label: string; empty?: string }[] = [
+  { key: "fresh_capacity_gal", label: "Tank capacity (gal)", empty: "From the tank's settings or RV info" },
+  { key: "fill_target_pct", label: "Fill up to (%)" },
+  { key: "fill_idle_minutes", label: "End a fill after (minutes without water)" },
+  { key: "fill_detect_gallons", label: "Suggest a fill from (gallons)" },
+];
+
 /** Water meter settings: the Home Assistant entity for each reading, and how sessions are told apart. */
 export function WaterSettings() {
   const qc = useQueryClient();
@@ -48,7 +55,7 @@ export function WaterSettings() {
   });
   if (!draft) return <p className="muted">Loading settings…</p>;
   const byId = new Map((sensors.data?.items ?? []).map((e) => [e.entity_id, e]));
-  const set = (key: string, v: string | number | null) => setDraft({ ...draft, [key]: v });
+  const set = (key: string, v: string | number | boolean | null) => setDraft({ ...draft, [key]: v });
   return (
     <form className="settings" onSubmit={(e) => { e.preventDefault(); setMsg(null); save.mutate(); }}>
       <datalist id="water-ha-sensors">{(sensors.data?.items ?? []).map((e) => <option key={e.entity_id} value={e.entity_id}>{e.name}</option>)}</datalist>
@@ -81,6 +88,14 @@ export function WaterSettings() {
           <select value={String(draft.volume_unit ?? "gal")} onChange={(e) => set("volume_unit", e.target.value)}><option value="gal">Gallons</option><option value="L">Liters</option></select></label>
         <label className="field"><span>Time zone for days (empty: the RV's own)</span><input value={String(draft.timezone ?? "")} placeholder="America/Chicago" onChange={(e) => set("timezone", e.target.value)} /></label>
       </div>
+      <h3>FRESHWATER FILLING</h3>
+      <div className="pt-form-grid">
+        {FILLING.map((n) => (
+          <label key={n.key} className="field"><span>{n.label}</span>
+            <input type="number" step="any" value={String(draft[n.key] ?? "")} placeholder={n.empty} onChange={(e) => set(n.key, e.target.value === "" ? null : Number(e.target.value))} /></label>
+        ))}
+      </div>
+      <label className="check"><input type="checkbox" checked={draft.fill_detect === true} onChange={(e) => set("fill_detect", e.target.checked)} /> Suggest a fill when the freshwater level rises while water comes in</label>
       {msg && <p className="small" role="status">{msg}</p>}
       <div className="row">
         <button className="primary" disabled={save.isPending}>Save water meter settings</button>

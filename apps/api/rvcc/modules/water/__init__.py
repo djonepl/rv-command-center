@@ -34,8 +34,8 @@ from rvcc.modules.homeassistant import MODULE as HA
 from rvcc.modules.homeassistant import NotSetUp, connection_info, history_points, refresh_watched
 from rvcc.modules.homeassistant import cache as ha_cache
 
-from . import engine, report, store, units
-from .models import WaterEvent, WaterSession, WaterState
+from . import engine, fills, report, stays, store, units
+from .models import WaterEvent, WaterFill, WaterSession, WaterState
 
 log = logging.getLogger("rvcc.water")
 
@@ -67,6 +67,12 @@ class WaterSettings(BaseModel):
     quiet_hours: float = Field(24, ge=1, le=720, title="Mark the meter as quiet after (hours without a report)")
     max_gpm: float = Field(15, ge=1, le=200, title="Highest possible flow (gal/min), to reject counter glitches")
     battery_low_pct: float = Field(20, ge=0, le=100, title="Low battery (%)")
+    fresh_capacity_gal: float | None = Field(None, gt=0, le=1000, title="Freshwater tank capacity (gal)",
+                                             description="Empty: the capacity in the tank's own settings, else the one under RV info.")
+    fill_target_pct: float = Field(100, ge=10, le=100, title="Fill the freshwater tank up to (%)")
+    fill_idle_minutes: int = Field(30, ge=5, le=240, title="End a fill after (minutes without water)")
+    fill_detect: bool = Field(True, title="Suggest a fill when the freshwater level rises while water comes in")
+    fill_detect_gallons: float = Field(5, ge=0.5, le=200, title="Suggest a fill from (gallons)")
     volume_unit: Literal["gal", "L"] = Field("gal", title="Show volumes in")
     volume_decimals: int = Field(2, ge=0, le=4, title="Decimals for sessions and days")
     flow_decimals: int = Field(2, ge=0, le=4, title="Decimals for flow")
@@ -252,6 +258,7 @@ async def process(session: AsyncSession, registry, now: datetime | None = None) 
         effects += engine.step(st, engine.Obs(now, counter, flow, _convert("session", vals["session"]), continuous), cfg)
         await store.apply(session, effects, tz)
         row.data, row.timezone = st.dump(), tz.key
+        await fills.follow(session, registry, s, now)
         await session.commit()
         return True
 
@@ -320,15 +327,31 @@ async def snapshot(session: AsyncSession, registry, now: datetime | None = None)
         "current": current, "last_session": report.session_out(last) if last else None,
         "estimated_gallons": report.r1(sum(pending.values())), "display": s.display(),
         "tracking_since": row.tracking_since if row else None,
-        "totals": None, "stay": None,
+        "totals": None, "stay": None, "fill": None, "suggested_fill": None,
     }
+    tank = await fills.tank(session, registry, s)
+    out["tank"] = {"name": tank.name, "pct": tank.pct, "capacity_gal": tank.capacity, "capacity_from": tank.capacity_from,
+                   "target_pct": s.fill_target_pct}
+    filling = await fills.active(session)
+    if filling is not None:
+        out["fill"] = await fills.current(session, filling, tank, flow, now)
+    hint = (await session.execute(select(WaterFill).where(WaterFill.status == "suggested")
+                                  .order_by(WaterFill.started_at.desc()).limit(1))).scalars().first()
+    if hint is not None:
+        out["suggested_fill"] = fills.fill_out(hint, (await fills.measured(session, [hint.id]))[hint.id])
     if row is not None:
         out["totals"] = await report.totals(session, now, tz, row.tracking_since, pending)
+        midnight = datetime.combine(now.astimezone(tz).date(), datetime.min.time(), tz)
+        today = out["totals"]["today"]
+        today |= report.divided(today["gallons"], await report.split(session, midnight, now + timedelta(seconds=1)))
         window = await report.stay_window(session, registry, now)
         if window is not None:
             part = await report.between(session, window["since"], now)
             est = sum(v for h, v in pending.items() if h + timedelta(hours=1) > window["since"])
-            out["stay"] = {**window, **part, "gallons": report.r1(part["gallons"] + est), "estimated": report.r1(est),
+            total = report.r1(part["gallons"] + est)
+            out["stay"] = {**window, **part, "gallons": total,
+                           **report.divided(total, await report.split(session, window["since"], now + timedelta(seconds=1))),
+                           "estimated": report.r1(est),
                            "from_tracking": row.tracking_since > window["since"]}
     return out
 
@@ -385,19 +408,117 @@ class SessionEdit(BaseModel):
 
 
 @router.patch("/sessions/{session_id}")
-async def edit_session(session_id: uuid.UUID, body: SessionEdit, _: User = Depends(require_role(Role.member)),
+async def edit_session(session_id: uuid.UUID, body: SessionEdit, request: Request, user: User = Depends(require_role(Role.member)),
                        db: AsyncSession = Depends(get_db)) -> dict:
     """What the water was used for. A category of null takes the choice back. Gallons cannot be edited."""
     row = await db.get(WaterSession, session_id)
     if row is None:
         raise HTTPException(404, detail={"code": "not_found", "message": "This session does not exist."})
     if "category" in body.model_fields_set:
+        reg = request.app.state.registry
+        if body.category == fills.FILL and row.ended_at is not None:
+            await fills.classify(db, reg, settings_from(reg), row, user.id)
+        elif body.category != fills.FILL and row.fill_id is not None:
+            await fills.unclassify(db, row)
         row.category = body.category
     if body.note is not None:
         row.note = body.note.strip()
     await db.commit()
     await _broadcast()
     return report.session_out(row)
+
+
+# ---- filling the freshwater tank ----
+class FillStart(BaseModel):
+    target_pct: float | None = Field(None, ge=10, le=100)
+
+
+async def _changed(db: AsyncSession, reg) -> dict:
+    await db.commit()
+    await _broadcast()
+    return await snapshot(db, reg)
+
+
+async def _active_fill(db: AsyncSession) -> WaterFill:
+    f = await fills.active(db)
+    if f is None:
+        raise HTTPException(409, detail={"code": "no_fill", "message": "No freshwater fill is running."})
+    return f
+
+
+@router.post("/fill/start")
+async def fill_start(request: Request, body: FillStart | None = None, user: User = Depends(require_role(Role.member)),
+                     db: AsyncSession = Depends(get_db)) -> dict:
+    """From now on incoming water is for the freshwater tank. It only labels water: nothing is opened."""
+    reg = request.app.state.registry
+    s = settings_from(reg)
+    async with _lock:
+        if await db.get(WaterState, 1) is None:
+            raise HTTPException(409, detail={"code": "not_tracking", "message": "The meter has not reported yet."})
+        if await fills.active(db) is not None:
+            raise HTTPException(409, detail={"code": "fill_running", "message": "A freshwater fill is already running."})
+        t = await fills.tank(db, reg, s)
+        await fills.begin(db, WaterFill(id=uuid.uuid4(), status="active", source="manual", started_at=ha_cache.now(), start_pct=t.pct,
+                         capacity_gal=t.capacity, target_pct=(body.target_pct if body else None) or s.fill_target_pct, created_by=user.id))
+        await fills.follow(db, reg, s, ha_cache.now())
+        return await _changed(db, reg)
+
+
+@router.patch("/fill")
+async def fill_target(request: Request, body: FillStart, _: User = Depends(require_role(Role.member)),
+                      db: AsyncSession = Depends(get_db)) -> dict:
+    async with _lock:
+        f = await _active_fill(db)
+        f.target_pct = body.target_pct or f.target_pct
+        return await _changed(db, request.app.state.registry)
+
+
+@router.post("/fill/{action}")
+async def fill_end(action: Literal["stop", "cancel"], request: Request, _: User = Depends(require_role(Role.member)),
+                   db: AsyncSession = Depends(get_db)) -> dict:
+    """stop keeps the fill; cancel gives its water back to general usage."""
+    reg = request.app.state.registry
+    async with _lock:
+        f = await _active_fill(db)
+        now = ha_cache.now()
+        if action == "stop":
+            await fills.finish(db, f, now, "person", (await fills.tank(db, reg, settings_from(reg))).pct)
+        else:
+            await fills.release(db, f)
+            f.status, f.ended_at, f.ended_by = "cancelled", now, "person"
+        return await _changed(db, reg)
+
+
+@router.get("/fills")
+async def list_fills(limit: int = Query(20, ge=1, le=200), _: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict:
+    rows = (await db.execute(select(WaterFill).where(WaterFill.status.in_(("done", "suggested")))
+                             .order_by(WaterFill.started_at.desc()).limit(limit))).scalars().all()
+    m = await fills.measured(db, [f.id for f in rows])
+    return {"fills": [fills.fill_out(f, m[f.id]) for f in rows]}
+
+
+@router.post("/fills/{fill_id}/{answer}")
+async def answer_fill(fill_id: uuid.UUID, answer: Literal["confirm", "dismiss"], request: Request,
+                      user: User = Depends(require_role(Role.member)), db: AsyncSession = Depends(get_db)) -> dict:
+    """Was the suggested fill one?"""
+    async with _lock:
+        f = await db.get(WaterFill, fill_id)
+        if f is None or f.status != "suggested":
+            raise HTTPException(404, detail={"code": "not_found", "message": "This suggestion was already answered."})
+        rows = (await db.execute(select(WaterSession).where(WaterSession.fill_id == f.id))).scalars().all()
+        for x in rows:
+            if answer == "confirm":
+                x.category = fills.FILL
+        # A dismissed session keeps its link, so that it is not suggested again.
+        f.status, f.created_by = ("done" if answer == "confirm" else "dismissed"), user.id
+        return await _changed(db, request.app.state.registry)
+
+
+@router.get("/stays")
+async def stay_stats(request: Request, _: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict:
+    """Water per campground stay (current and past), keyed by the stay's id."""
+    reg = request.app.state.registry
+    return {"stays": await stays.stats(db, reg, ha_cache.now(), settings_from(reg)), "display": settings_from(reg).display()}
 
 
 @router.post("/refresh")
@@ -430,7 +551,7 @@ async def diagnostics(request: Request, _: User = Depends(current_user), db: Asy
 
 
 manifest = ModuleManifest(
-    id=MODULE, name="Water meter", version="0.40.0",
+    id=MODULE, name="Water meter", version="0.41.0",
     description="Water entering the RV, from a flow meter in Home Assistant: live flow, sessions, daily totals and "
                 "history. Monitoring only.",
     depends_on=("control_center", HA), settings_model=WaterSettings,

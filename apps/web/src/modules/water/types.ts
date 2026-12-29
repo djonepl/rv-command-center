@@ -26,6 +26,49 @@ export interface WaterSession {
   note: string;
 }
 
+export interface Fill {
+  id: string;
+  status: "active" | "done" | "cancelled" | "suggested" | "dismissed";
+  source: "manual" | "detected" | "classified";
+  started_at: string;
+  ended_at: string | null;
+  ended_by: "person" | "idle" | null;
+  start_pct: number | null;
+  end_pct: number | null;
+  target_pct: number | null;
+  capacity_gal: number | null;
+  gallons: number;
+  recovered_gallons: number;
+  estimated: boolean;
+  duration_seconds: number | null;
+  flow_seconds: number;
+  avg_gpm: number | null;
+  peak_gpm: number;
+  sessions: number;
+}
+export interface ActiveFill extends Fill {
+  tank_pct: number | null;
+  capacity_from: string | null;
+  elapsed_seconds: number;
+  flow_gpm: number | null;
+  /** The estimated level lies between these. Equal once the sensor stepped during the fill (precise). */
+  low_pct: number | null;
+  high_pct: number | null;
+  precise: boolean;
+  remaining_low_gal: number | null;
+  remaining_high_gal: number | null;
+  eta_seconds: number | null;
+  target_reached: boolean;
+  may_be_full: boolean;
+}
+
+export interface StayWater {
+  from: string; to: string; days: number; partial: boolean; current: boolean;
+  gallons: number; estimated: number; fill_gallons: number; direct_gallons: number; fills: number;
+  per_day: number | null; highest_day: { day: string; gallons: number } | null;
+  sessions: number; peak_gpm: number | null; longest_seconds: number | null; longest_gallons: number | null; uncertain: number;
+}
+
 export interface DayTotal { day: string; gallons: number | null; late_gallons: number; estimated: number }
 export interface Average { gallons: number | null; days: number }
 
@@ -47,8 +90,11 @@ export interface WaterNow {
   estimated_gallons: number;
   display: Display;
   tracking_since: string | null;
-  totals: { today: DayTotal; yesterday: DayTotal; avg_7d: Average; avg_30d: Average; month: number; year: number; lifetime: number; estimated: { month: number; year: number; lifetime: number } } | null;
-  stay: { name: string; since: string; basis: "arrival" | "check_in"; gallons: number; estimated: number; uncertain: number; from_tracking: boolean } | null;
+  totals: { today: DayTotal & { fill_gallons: number | null; direct_gallons: number | null }; yesterday: DayTotal; avg_7d: Average; avg_30d: Average; month: number; year: number; lifetime: number; estimated: { month: number; year: number; lifetime: number } } | null;
+  tank: { name: string; pct: number | null; capacity_gal: number | null; capacity_from: "water" | "tank" | "rv_info" | null; target_pct: number };
+  fill: ActiveFill | null;
+  suggested_fill: Fill | null;
+  stay: { name: string; since: string; basis: "arrival" | "check_in"; gallons: number; fill_gallons: number; direct_gallons: number; estimated: number; uncertain: number; from_tracking: boolean } | null;
 }
 
 export type Unit = "hour" | "day" | "week" | "month";

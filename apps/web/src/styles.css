@@ -1376,6 +1376,15 @@ button.ac-text:hover { color: var(--text); }
 .w-bar-est, .pt-legend i.w-key-est { fill: color-mix(in srgb, var(--series-1) 40%, transparent); background: color-mix(in srgb, var(--series-1) 40%, transparent); }
 .w-page .pt-chart figcaption { flex-wrap: wrap; } .w-page .pt-chart figcaption strong { min-width: 150px; } .w-sessions td { vertical-align: middle; }
 @media (max-width: 760px) { .w-detail form { flex-wrap: wrap; } .w-detail .field { flex: 1 1 100%; } }
+.w-fill { margin-top: 14px; } .w-fill.on { border-color: var(--water-fresh); } .w-fill .cc-stats { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
+.w-fill-start { align-items: center; flex-wrap: wrap; gap: 10px 16px; } .w-fill-start input { width: 76px; } .w-fill-start .grow { min-width: 220px; }
+.w-hint { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--border); } .w-hint p { margin: 0; min-width: 240px; }
+.w-watch { border: 1px solid var(--warn); border-radius: 8px; padding: 10px 12px; } .w-watch strong { color: var(--warn); }
+.w-level { display: flex; align-items: center; gap: 12px; margin: 6px 0 10px; } .w-level > span { white-space: nowrap; }
+.w-level-bar { position: relative; flex: 1; height: 18px; border-radius: 9px; background: var(--panel-2); border: 1px solid var(--border); overflow: hidden; }
+.w-level-bar i { position: absolute; top: 0; bottom: 0; left: 0; } .w-level-bar .lo { width: var(--lo); background: var(--water-fresh); }
+.w-level-bar .hi { left: var(--lo); width: calc(var(--hi) - var(--lo)); background: color-mix(in srgb, var(--water-fresh) 35%, transparent); } .w-level-bar .goal { left: calc(var(--goal) - 2px); width: 2px; background: var(--text); }
+.w-split { margin: 10px 0 0; }
 .w-cat { min-height: 36px; padding: 4px 10px; text-align: left; } .w-detail ul { margin: 4px 0 10px; padding-left: 18px; } .w-detail form { align-items: flex-end; } .w-detail .field { margin: 0; }
 .w-table { max-height: 460px; overflow: auto; } .w-events { padding-left: 18px; }
 @media (max-width: 760px) { .w-top, .w-strip { grid-template-columns: 1fr; } .w-wide { display: none; } .w-page .cc-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .w-page .pt-filters .seg { width: 100%; } .w-page .pt-filters .seg button { flex: 1; padding: 10px 4px; } }
