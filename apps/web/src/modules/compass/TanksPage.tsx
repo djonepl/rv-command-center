@@ -11,6 +11,7 @@ import { HealthPanel } from "./Health";
 import { TankEvents, TankUsage } from "./Events";
 import { TankRow, tankTypeLabel } from "./Tanks";
 import { TankValves } from "./Valves";
+import { WaterStrip, WaterTabs } from "../water/WaterCard";
 import { LeakSection } from "../smart_devices/LeakSection";
 import { isTank, levelLabel, pctText, runtime, useCompass, useCompassHistory } from "./data";
 
@@ -33,9 +34,11 @@ export function TanksPage() {
       <PageHeader title="Holding tanks">
         {me && atLeast(me.role, "admin") && <SettingsButton to="/settings/modules#compass" />}
       </PageHeader>
+      <WaterTabs />
       {tanks.length === 0 ? <p className="muted">No tanks are enabled.</p> : (
         <div className="tile"><TankRow tanks={tanks} size={1.35} now={now} /></div>
       )}
+      <WaterStrip />
       <TankValves tanks={tanks} />
       <p className="muted small">
         The tank sensors report in steps (empty, about 1/3, about 2/3, full), not a precise level. Gallons only appear

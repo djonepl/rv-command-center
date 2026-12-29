@@ -1,0 +1,60 @@
+# Water usage
+
+RVCC reads a water flow meter (RESTMO, Bluetooth) through Home Assistant and keeps its own history. It only watches: it never talks to the meter and cannot open or close anything.
+
+## What is measured
+The meter sits in the wet bay and sees **all water that enters the RV**: city water used on hookups, and water that fills the freshwater tank. It does not see black tank flushing, or water the pump draws from the freshwater tank. So:
+
+- Water used from the freshwater tank is not added on top. It was counted once, when the tank was filled.
+- Nothing is concluded about the gray or black tanks. The tank gauges work as before.
+
+## Where to find it
+- **Tanks › Water usage** (or **Water usage** in the menu): live flow, the current and last session, today, yesterday, averages, month, year, lifetime, this stay, meter health and the graphs.
+- The **Water usage** card on the dashboard and the wall display. Hide it with *Customize*.
+- **Utilities › Water usage** on the TVs.
+
+## Setting up
+1. The Home Assistant module must be connected ([HOME-ASSISTANT.md](HOME-ASSISTANT.md)).
+2. Open **Modules › Water meter › Settings** (admin). The entities of the meter are filled in. Under each one you see what Home Assistant reports right now; change any that differ.
+3. That is all. Counting starts with the first reading of the cumulative counter. Water from before that is not included.
+
+| Reading | Default entity | Used for |
+| --- | --- | --- |
+| Live flow | `sensor.eb06ce622ix5zfcp_flow_velocity` | The flow indicator, and when a session starts and ends |
+| Cumulative counter | `sensor.eb06ce622ix5zfcp_total_usage_after_reset` | **Every gallon counted** |
+| Current or last session | `sensor.eb06ce622ix5zfcp_water_once` | Gallons shown while the water runs |
+| Daily counter | `sensor.eb06ce622ix5zfcp_day_usage_after_reset` | Comparison only |
+| Battery | `sensor.eb06ce622ix5zfcp_battery` | Meter health |
+| Water use data, day water usage | `..._water_use_data`, `..._day_water_usage` | Diagnostics only (they report unknown today) |
+
+Units come from Home Assistant. Liters are converted once (1 gallon = 3.785411784 liters); a reading already in gallons is left alone.
+
+## How the counting works
+- **The cumulative counter decides.** It was seen to move only when the water stops, so its rise is given to the session that just ended. If the water ran across an hour or midnight, the flow readings decide how to divide it. Until the counter moves, the gallons on screen come from the meter's session reading or from the flow so far, and are not yet in the history.
+- **Unavailable is not zero.** Missing readings leave a gap. Hours and days in which the meter was not seen are marked in the graphs.
+- **Lost contact.** RVCC asks Home Assistant's recorder what happened meanwhile (up to 9 days back). When it cannot tell, the water is counted as *recovered*: it is in the totals, without an invented session or time. If the outage spans days, it is shown separately on the day the meter reported back.
+- **Resets and battery changes.** A counter that starts again must stay low for a minute before it is accepted, then counting continues from there. Totals never go down.
+- **Impossible jumps** are not counted. They are listed under the diagnostics on the water page.
+- **Averages** use complete days only, without today and the day tracking began.
+- **This stay** starts when Trips saw you arrive, else at the reservation's check-in time.
+- **Days** follow the RV's own time zone (from its position), or the one in the module's settings. Days already recorded keep the zone they were recorded in.
+
+The meter may not notice very small leaks. This is not a leak detector.
+
+## Deploying 0.39.0
+1. Make a database backup ([DEPLOYMENT.md](DEPLOYMENT.md#backups)).
+2. In Portainer, open the stack and click **Pull and redeploy**. Migration 0032 runs by itself and only adds six new tables. There are no new variables, containers or subscriptions.
+3. Check that **Account** shows 0.39.0, then open **Water usage**. The meter should say *Online*.
+4. Run a tap for a minute. The flow should appear within seconds. After it stops, the session should show the same gallons as the meter's app.
+
+## Going back
+**Just switch it off:** turn off **Water meter** under **Modules**. The page and the card disappear, everything else is unchanged and the recorded history stays. This is usually enough. Water that ran while it was off is picked up when it is turned on again, as described under *Lost contact*.
+
+**Return to 0.38.1.** This deletes the recorded water history. The older version does not start while the database is still on migration 0032, so the order matters:
+
+1. Make a database backup.
+2. Revert the 0.39.0 change on GitHub, but do not redeploy yet.
+3. On the server: `docker exec rvcc-api-1 alembic downgrade 0031` (removes only the water tables). Do not restart the stack in between, or the migration is applied again.
+4. In Portainer, click **Pull and redeploy**.
+
+If step 3 was missed and the server does not start, restore the backup made **before** the update, or bring 0.39.0 back and repeat.

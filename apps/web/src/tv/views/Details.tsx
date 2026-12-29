@@ -1,5 +1,5 @@
 /** The detail pages behind the Home tiles and Utilities. All readings come from the dashboard's own queries. */
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { useAlerts, useNetwork, useSensors, useStarlink, useWeather } from "../../modules/control_center/data";
 import { ago, compass as windFrom, dateShort, deg, speed, temp, wallClock, watts } from "../../modules/control_center/format";
 import type { EquipmentWithReading, Wan } from "../../modules/control_center/types";
@@ -11,6 +11,7 @@ import type { OutletNow } from "../../modules/outlets/types";
 import { lb, SPARE_LABEL, usePropane } from "../../modules/propane/data";
 import { useSmart } from "../../modules/smart_devices/data";
 import { DEVICE_LABEL, fmtMeasure } from "../../modules/tbb_power/data";
+import { flowText, gal, gpm, lasted, STATUS, todayGallons, useWater, useWaterHistory, when } from "../../modules/water/data";
 import { useAct, useOn, useTick, useTv, useUnits } from "../context";
 import { Bars, Battery, Bottles, Dish, Door, Drop, Outlet, Shield, Small, Thermometer, WeatherArt, Wifi, type Hue } from "../icons";
 import {
@@ -196,6 +197,58 @@ export function TanksView() {
   );
 }
 
+// ---- water usage -------------------------------------------------------------------------------
+export function WaterView() {
+  const on = useOn()("water");
+  const q = useWater(on), h = useWaterHistory("day", 14, on).data;
+  const now = useTick(q.data?.current ? 1_000 : 30_000);
+  const w = q.data;
+  if (!on) return <Empty>{ofModule("The water meter")}</Empty>;
+  if (!w) return <Empty>{waiting(q.isError)}</Empty>;
+  const t = w.totals, c = w.current, last = w.last_session, s = STATUS[w.status];
+  const top: { fid: string; title: string; main: string; note: string; tone: Tone }[] = [
+    { fid: "now", title: "Now", main: w.flow_gpm === null ? "—" : `${gpm(w.flow_gpm)} GPM`, note: flowText(w), tone: w.flow_gpm === null ? "muted" : w.running ? "ok" : "normal" },
+    c ? { fid: "session", title: "This session", main: gal(c.gallons), note: `Running for ${lasted((now - Date.parse(c.started_at)) / 1000)}`, tone: "normal" }
+      : { fid: "session", title: "Last session", main: gal(last?.gallons), note: last ? `${lasted(last.duration_seconds)}, ${ago(last.ended_at)}` : "None yet", tone: last ? "normal" : "muted" },
+    { fid: "today", title: "Today", main: gal(todayGallons(w)), note: `Yesterday ${gal(t?.yesterday.gallons)}`, tone: "normal" },
+    { fid: "stay", title: "This stay", main: w.stay ? gal(w.stay.gallons + w.pending_gallons) : "—", note: w.stay?.name ?? "No current stay", tone: w.stay ? "normal" : "muted" },
+  ];
+  const points = h?.points ?? [];
+  const max = Math.max(1, ...points.map((p) => (p.gallons ?? 0) + p.late_gallons));
+  return (
+    <div className="tv-page">
+      <Heading title="Water usage" note={<span className={s.tone === "ok" ? "" : "tv-tone-warn"}>{s.label}{w.last_update ? ` · update ${ago(w.last_update)}` : ""}{w.battery_pct !== null ? ` · battery ${pct(w.battery_pct)}` : ""}</span>} />
+      <div className="tv-power-top" data-group="water-now">
+        {top.map((x, i) => (
+          <Reading key={x.fid} fid={`water:${x.fid}`} first={i === 0} className={`tv-stat tv-tone-${x.tone} ${x.fid === "now" && w.running ? "tv-water-on" : ""}`}>
+            <span className="tv-title">{x.title}</span><strong className={x.main.length > 8 ? "small" : ""}>{x.main}</strong><span className="tv-note">{x.note}</span>
+          </Reading>
+        ))}
+      </div>
+      <div className="tv-water-low" data-group="water-more">
+        <Reading fid="water:days" className="tv-water-days">
+          <span className="tv-title">Last 14 days<small>gallons</small></span>
+          <span className="tv-water-bars" role="img" aria-label={points.map((p) => `${dateShort(p.at)} ${gal(p.gallons)}`).join(", ")}>
+            {points.map((p) => {
+              const v = p.gallons === null ? null : p.gallons + p.late_gallons;
+              return <span key={p.at}><small>{v === null ? "—" : Math.round(v)}</small><i className={v === null ? "none" : ""} style={{ "--h": v === null ? 0 : v / max } as CSSProperties} /><em>{dateShort(p.at).split(" ").pop()}</em></span>;
+            })}
+          </span>
+        </Reading>
+        <Reading fid="water:totals" className="tv-water-totals">
+          <div className="tv-facts one">
+            <Fact label="7-day average" value={gal(t?.avg_7d.gallons)} />
+            <Fact label="30-day average" value={gal(t?.avg_30d.gallons)} />
+            <Fact label="This month" value={gal(t?.month)} />
+            <Fact label="This year" value={gal(t?.year)} />
+            <Fact label={w.tracking_since ? `Since ${when(w.tracking_since, w.timezone).split(",")[0]}` : "All time"} value={gal(t?.lifetime)} />
+          </div>
+        </Reading>
+      </div>
+    </div>
+  );
+}
+
 // ---- propane -----------------------------------------------------------------------------------
 const LP_NOTE = { normal: "Normal", warning: "Low", critical: "Critical", offline: "Offline" };
 export function PropaneView() {
@@ -335,9 +388,12 @@ export function UtilitiesView() {
   const net = internetSummary(useNetwork(on("network")).data);
   const compass = useCompass(on("compass")).data;
   const outlets = useOutlets(on("outlets")).data;
+  const meter = useWater(on("water")).data;
   const links: Utility[] = [
     { id: "power", view: "power", title: "Power", text: `${power.main} · ${power.sub}`, tone: power.tone, art: <Battery hue={TONE_HUE[power.tone]} /> },
     { id: "tanks", view: "tanks", title: "Tanks", text: rows.map((r) => `${r.label} ${pct(r.value)}`).join(" · ") || "None set up", tone: rows.some((r) => r.severity || r.missing) ? "warn" : "normal", art: <Drop /> },
+    ...(on("water") ? [{ id: "water", view: "water" as const, title: "Water usage", tone: (meter && STATUS[meter.status].tone !== "ok" ? "warn" : "normal") as Tone, art: <Drop hue={meter?.running ? "sage" : "cream"} />,
+      text: !meter ? "Loading…" : STATUS[meter.status].tone !== "ok" ? STATUS[meter.status].label : `${meter.running ? `${gpm(meter.flow_gpm)} GPM · ` : ""}${gal(todayGallons(meter))} today` }] : []),
     { id: "propane", view: "propane", title: "Propane", text: lp.map((b) => `${b.side} ${pct(b.value)}`).join(" · ") || "Unavailable", tone: "normal", art: <Bottles hues={["amber"]} /> },
     { id: "protection", view: "protection", title: "Protection", text: `${prot.main} · ${prot.sub}`, tone: prot.tone, art: <Shield mark={prot.tone === "ok" ? "check" : prot.tone === "muted" ? "unknown" : "alert"} hue={TONE_HUE[prot.tone]} /> },
     { id: "internet", view: "internet", title: "Internet", text: `${net.main} · ${net.sub}`, tone: net.tone, art: net.kind === "satellite" ? <Dish /> : net.kind === "cellular" ? <Bars bars={net.bars} /> : <Wifi /> },

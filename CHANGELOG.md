@@ -4,6 +4,22 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-12-29
+
+### Added
+- **Water usage**: the flow meter in the wet bay, through Home Assistant. Live flow, the current and last session, today, yesterday, 7 and 30 day averages, month, year, lifetime, this stay, and the meter's connection and battery. On the dashboard, the wall display, next to the holding tanks, and on the TVs. See [docs/WATER.md](docs/WATER.md).
+- Graphs by hour, day, week and month, and a list of sessions with length and peak flow. History is kept in RVCC's own database.
+- The Home Assistant entity for every reading can be changed under **Modules › Water meter**.
+
+### How it counts
+- Only the meter's cumulative counter adds gallons. Resets, battery changes, reconnections and restarts do not lose or double water, and unavailable is never counted as zero.
+- Water that ran while the meter was out of contact is counted, without an invented session or time.
+- Holding tanks work as before. Water drawn from the freshwater tank is not counted again.
+
+### Upgrade notes
+- Migration 0032 (six new tables). No new variables, containers or subscriptions. The module is on after the update; counting starts with the first reading.
+- To undo: turn the module off, or follow *Going back* in [docs/WATER.md](docs/WATER.md).
+
 ## [0.38.1] - 2026-12-29
 
 ### Fixed

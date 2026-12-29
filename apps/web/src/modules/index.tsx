@@ -18,6 +18,7 @@ import { InternetPage } from "./network/InternetPage";
 import { SensorsPage } from "./smart_devices/SensorsPage";
 import { DeviceHealthPage } from "./smart_devices/DeviceHealthPage";
 import { EmailReportsPage } from "./email_reports/EmailReportsPage";
+import { WaterPage } from "./water/WaterPage";
 import { AutomationsPage } from "./automations/AutomationsPage";
 
 /**
@@ -36,6 +37,7 @@ export const modulePages: Record<string, { path: string; element: ReactNode }[]>
   propane: [{ path: "/propane", element: <PropanePage /> }],
   // /solar is the 0.9.0 address, kept for bookmarks and wall tablets.
   compass: [{ path: "/lighting", element: <LightingPage /> }, { path: "/tanks", element: <TanksPage /> }, { path: "/compass", element: <CompassPage /> }],
+  water: [{ path: "/water", element: <WaterPage /> }],
   shopping: [{ path: "/shopping", element: <ShoppingPage /> }],
   cameras: [{ path: "/cameras", element: <CamerasPage /> }],
   outlets: [{ path: "/outlets", element: <OutletsPage /> }],

@@ -20,7 +20,7 @@ import { parseTvPath, TAB_LABEL, TAB_OF, TABS, type View } from "./routes";
 import { minutesIn, periodAt, stateCode, sunTimes } from "./sun";
 import { Empty, Press } from "./ui";
 import { AmbientView, useClock } from "./views/Ambient";
-import { AlertsView, ClimateView, InternetView, PowerView, PropaneView, ProtectionView, TanksView, UtilitiesView, WeatherView } from "./views/Details";
+import { AlertsView, ClimateView, InternetView, PowerView, PropaneView, ProtectionView, TanksView, UtilitiesView, WaterView, WeatherView } from "./views/Details";
 import { TvDialog } from "./views/Dialogs";
 import { FloorplanView } from "./views/Floorplan";
 import { HomeView } from "./views/Home";
@@ -30,7 +30,7 @@ import { SettingsView } from "./views/Settings";
 
 const VIEWS: Record<View, () => ReactNode> = {
   home: HomeView, floorplan: FloorplanView, lights: LightsView, climate: ClimateView, utilities: UtilitiesView, media: MediaView, settings: SettingsView,
-  weather: WeatherView, power: PowerView, tanks: TanksView, propane: PropaneView, protection: ProtectionView, internet: InternetView, alerts: AlertsView,
+  weather: WeatherView, power: PowerView, tanks: TanksView, water: WaterView, propane: PropaneView, protection: ProtectionView, internet: InternetView, alerts: AlertsView,
 };
 
 /** OK does nothing this long after an alert has taken the focus, so a press meant for something else can't dismiss it. */
