@@ -1,0 +1,56 @@
+# atlas-stt: offline speech recognition for RV Command Center. Settings go in .env next to this file
+# (README.md lists them), not in here.
+name: atlas-stt
+
+services:
+  atlas-stt:
+    build: .
+    image: atlas-stt:local
+    container_name: atlas-stt
+    restart: unless-stopped
+    init: true
+    environment:
+      ATLAS_STT_MODEL: ${ATLAS_STT_MODEL:-small}
+      ATLAS_STT_MODEL_REVISION: ${ATLAS_STT_MODEL_REVISION:-}
+      ATLAS_STT_COMPUTE_TYPE: ${ATLAS_STT_COMPUTE_TYPE:-int8}
+      ATLAS_STT_CPU_THREADS: ${ATLAS_STT_CPU_THREADS:-4}
+      ATLAS_STT_LANGUAGES: ${ATLAS_STT_LANGUAGES:-en,pl}
+      ATLAS_STT_BEAM_SIZE: ${ATLAS_STT_BEAM_SIZE:-5}
+      ATLAS_STT_HOTWORDS: ${ATLAS_STT_HOTWORDS:-}
+      ATLAS_STT_MAX_AUDIO_SECONDS: ${ATLAS_STT_MAX_AUDIO_SECONDS:-35}
+      ATLAS_STT_MAX_UPLOAD_MB: ${ATLAS_STT_MAX_UPLOAD_MB:-10}
+      ATLAS_STT_MAX_WAITING: ${ATLAS_STT_MAX_WAITING:-2}
+      ATLAS_STT_TIMEOUT_SECONDS: ${ATLAS_STT_TIMEOUT_SECONDS:-60}
+      OMP_NUM_THREADS: ${ATLAS_STT_CPU_THREADS:-4}
+    volumes:
+      - ./models:/models:Z
+      - ./secrets:/run/secrets:ro,Z
+    # No "ports" on purpose: only containers on rvcc_default can reach http://atlas-stt:8767.
+    networks:
+      - rvcc_default
+    cpus: ${ATLAS_STT_CPU_THREADS:-4}
+    mem_limit: ${ATLAS_STT_MEMORY_LIMIT:-2g}
+    memswap_limit: ${ATLAS_STT_MEMORY_LIMIT:-2g}
+    pids_limit: 128
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8767/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15m
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: "3"
+
+networks:
+  # RVCC's own network. It must exist already and is never changed or removed by this project.
+  rvcc_default:
+    external: true
