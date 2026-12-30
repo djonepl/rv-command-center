@@ -149,7 +149,7 @@ async def reword(r: ann.WordingRequest) -> ann.Wording | None:
     if r.severity == "critical":  # the Announcements module never asks; this must hold on its own as well
         return None
     # An alert is spoken and sent to phones. Whoever asks second gets the same words, so Atlas says one thing.
-    same = (r.kind, r.alert["key"], r.alert.get("raised_at"), r.severity) if r.alert and not r.authored and r.kind in ("alert", "recovery") else None
+    same = (r.kind, r.alert["key"], r.alert.get("raised_at"), r.severity) if r.alert and r.alert.get("raised_at") and not r.authored and r.kind in ("alert", "recovery") else None
     for k in [k for k, (at, _) in _said.items() if abs(r.now - at) > SAID_KEEP]:
         del _said[k]
     if same in _said:
