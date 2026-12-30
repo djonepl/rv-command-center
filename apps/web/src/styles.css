@@ -1424,3 +1424,117 @@ button.ac-text:hover { color: var(--text); }
 .nt-page details { border-top: 1px solid var(--border); padding-top: 12px; } .nt-page summary { cursor: pointer; min-height: 32px; }
 .nt-person { flex-wrap: wrap; } .nt-person > .grow { flex: 1 1 220px; }
 .nt-phone { border: 1px solid var(--border); border-radius: 10px; padding: 8px 14px 14px; margin: 0 0 12px; min-width: 0; } .nt-phone legend { padding: 0 6px; font-size: 13px; color: var(--muted); }
+
+/* ---- Phones only: Lighting list, light controls and the full-screen floor plan ------------------
+   These classes are drawn only when core/phone.ts says the screen is a phone. */
+.ml-card { padding: 14px; }
+.ml-head { display: flex; align-items: center; gap: 10px; min-height: 44px; margin-bottom: 4px; }
+.ml-head h3 { margin: 0; } .ml-head h3 a { color: inherit; text-decoration: none; display: flex; align-items: center; min-height: 44px; }
+.ml-count { font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; } .ml-count.ml-lit { color: var(--text); font-weight: 600; }
+.ml-head button { margin-left: auto; padding: 8px 14px; font-size: 15px; }
+.ml-health { margin: 0 0 6px; }
+.ml-list { list-style: none; margin: 0; padding: 0; }
+.ml-row { display: flex; align-items: center; gap: 10px; min-height: 58px; padding: 5px 0; border-top: 1px solid var(--border); }
+.ml-text { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+.ml-text strong { font-weight: 600; overflow-wrap: break-word; }
+.ml-na .ml-text strong { color: var(--muted); }
+.ml-switch { flex: none; display: grid; place-items: center; min-width: 52px; min-height: 44px; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.ml-switch input[type="checkbox"][role="switch"] { width: 51px; height: 31px; }
+.ml-switch input[type="checkbox"][role="switch"]::after { top: 2px; left: 2px; width: 25px; height: 25px; background: #fff; box-shadow: 0 1px 4px rgb(0 0 0 / .35); }
+.ml-more { flex: none; width: 44px; min-height: 44px; padding: 0; margin-right: -8px; display: grid; place-items: center; }
+button.ml-more { background: none; border-color: transparent; color: var(--muted); }
+.ml-all { width: 100%; display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 4px; background: none; border-color: transparent; color: var(--accent-2); }
+.ml-all svg { transition: transform .2s; } .ml-all.ml-open svg { transform: rotate(180deg); }
+.ml-card .cp-scenes button { min-height: 44px; }
+/* The Atlas button steps aside while switches are under it. */
+@media (max-width: 600px) { .ac-fab { transition: transform .25s ease; } .ac-aside .ac-fab { transform: translateX(calc(86px - 100vw + env(safe-area-inset-left) + env(safe-area-inset-right))); } }
+@media (min-width: 601px) and (max-width: 960px) and (max-height: 500px) and (pointer: coarse) { .ac-fab { transition: transform .25s ease; } .ac-aside .ac-fab { transform: translateX(-128px); } }
+
+.mf-list { list-style: none; margin: 0; padding: 0; }
+.mf-list li { display: flex; align-items: center; gap: 6px; padding: 6px 0; border-top: 1px solid var(--border); }
+.mf-list button { min-width: 44px; padding: 0; display: grid; place-items: center; }
+.mf-add { display: flex; flex-wrap: wrap; gap: 8px; } .mf-reset { margin-top: 12px; }
+
+.ls-open { overflow: hidden; }
+.ls-backdrop { position: fixed; inset: 0; z-index: 55; background: rgb(0 0 0 / .5); display: flex; align-items: flex-end; justify-content: center; animation: ls-fade .18s ease; }
+.ls-sheet { width: 100%; max-width: 560px; max-height: calc(100% - env(safe-area-inset-top) - 12px); overflow-y: auto; overscroll-behavior: contain; outline: none; background: var(--panel); border: 1px solid var(--border); border-bottom: 0; border-radius: 18px 18px 0 0; padding: 14px 16px calc(18px + env(safe-area-inset-bottom)); box-shadow: 0 -10px 40px rgb(0 0 0 / .4); animation: ls-up .22s ease; }
+@keyframes ls-fade { from { opacity: 0; } } @keyframes ls-up { from { transform: translateY(40px); opacity: 0; } }
+.ls-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.ls-head .grow { display: flex; flex-direction: column; line-height: 1.3; } .ls-head strong { font-size: 17px; }
+.ls-close { flex: none; width: 44px; padding: 0; display: grid; place-items: center; }
+.ls .dimmer { padding: 0 0 6px; } .ls input[type="range"] { min-height: 44px; }
+.ls .dimmer-presets { display: grid; grid-template-columns: repeat(5, 1fr); } .ls .dimmer-presets button { min-height: 44px; padding: 2px 0; }
+.ls .cc-color-body { justify-content: center; } .ls .cc-color input[type="range"] { min-height: 0; height: 28px; border-radius: 14px; margin: 8px 0; padding: 0; }
+.ls .cc-preset > button { min-height: 44px; } .ls .cc-preset-x { min-width: 44px; } .ls .cc-trans select { min-height: 44px; }
+
+.fpl { width: 100%; display: flex; flex-direction: row; align-items: center; gap: 14px; padding: 14px; min-height: 76px; text-align: left; border-radius: 12px; }
+.fpl:disabled { opacity: 1; } .fpl:active:not(:disabled) { background: var(--panel-2); }
+.fpl > svg { flex: none; color: var(--muted); }
+.fpl-icon { flex: none; width: 46px; height: 46px; border-radius: 12px; display: grid; place-items: center; color: var(--accent-2); background: color-mix(in srgb, var(--accent-2) 15%, var(--panel)); }
+.fpl-text { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.35; } .fpl-text strong { font-size: 17px; }
+
+/* The viewer. Its stage is turned with a transform, which also makes everything `fixed` inside it turn along. */
+.fpv-open { overflow: hidden; }
+.fpv-open .shell > .sidebar, .fpv-open .shell > .content, .fpv-open .bottombar, .fpv-open .ac-fab { visibility: hidden; }
+.fpv { position: fixed; inset: 0; z-index: 55; background: var(--bg); overflow: hidden; overscroll-behavior: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.fpv-stage { position: absolute; top: 0; left: 0; transform-origin: 0 0; display: flex; flex-direction: column; overflow: hidden;
+  --t: env(safe-area-inset-top); --r: env(safe-area-inset-right); --b: env(safe-area-inset-bottom); --l: env(safe-area-inset-left); padding: var(--pt) var(--pr) var(--pb) var(--pl); }
+/* The phone's safe areas as seen from the turned stage: its left edge is the top of the phone, and so on. */
+.fpv-turn-0 { --pt: var(--t); --pr: var(--r); --pb: var(--b); --pl: var(--l); }
+.fpv-turn-90 { --pt: var(--r); --pr: var(--b); --pb: var(--l); --pl: var(--t); }
+.fpv-turn-180 { --pt: var(--b); --pr: var(--l); --pb: var(--t); --pl: var(--r); }
+.fpv-turn-270 { --pt: var(--l); --pr: var(--t); --pb: var(--r); --pl: var(--b); }
+.fpv-bar { position: relative; z-index: 3; touch-action: none; flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--panel); border-bottom: 1px solid var(--border); }
+.fpv-bar strong { padding-left: 4px; }
+.fpv-bar button { position: relative; min-width: 44px; height: 44px; padding: 0 10px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.fpv-bar button.on { border-color: var(--accent-2); color: var(--accent-2); }
+.fpv-bar .fpv-close { background: var(--accent); border-color: var(--accent); color: #fff; }
+.fpv-dot { position: absolute; top: -3px; right: -3px; width: 10px; height: 10px; border-radius: 50%; background: var(--warn); }
+.fpv-area { position: relative; flex: 1; min-height: 0; overflow: hidden; touch-action: none; }
+.fpv-plane { position: absolute; top: 0; left: 0; }
+.fpv-plane.fpv-ease { transition: width .24s ease, height .24s ease, transform .24s ease; }
+.fpv-plane > img { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.fpv-leads { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.fpv-leads line { stroke: #0a101a; stroke-width: 2; opacity: .75; } .fpv-leads circle { fill: #fff; stroke: #0a101a; stroke-width: 2; }
+.fpv-item { position: absolute; width: 0; height: 0; transition: left .2s ease, top .2s ease; }
+/* The button is the 44 px a finger needs; the face is what is drawn. */
+.fpv-mark { position: absolute; left: -22px; top: -22px; width: 44px; height: 44px; min-height: 0; padding: 0; background: none; border: 0; display: grid; place-items: center; touch-action: none; -webkit-tap-highlight-color: transparent;
+  --face: #131d2b; --ink: #fff; --line: rgba(255, 255, 255, .85); }
+.fpv-face { position: relative; display: grid; place-items: center; min-width: 34px; height: 34px; border-radius: 17px; background: var(--face); color: var(--ink); border: 2px solid var(--line); box-shadow: 0 1px 5px rgba(0, 0, 0, .6); font-size: 12px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.fpv-text .fpv-face { width: 42px; letter-spacing: -.02em; }
+.fpv-label { position: absolute; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; padding: 3px 8px; border-radius: 9px; background: rgba(10, 16, 26, .9); color: #fff; font-size: 12px; line-height: 15px; text-align: left; white-space: nowrap; box-shadow: 0 1px 5px rgba(0, 0, 0, .5); }
+.fpv-label span { font-size: 11px; font-weight: 600; opacity: .85; }
+.fpv-right .fpv-label { left: calc(100% - 3px); } .fpv-left .fpv-label { right: calc(100% - 3px); }
+.fpv-light { --face: #f4f6f9; --line: #33414f; } .fpv-light .bulb-glass { stroke: #5b6b7e; }
+.fpv-light.fpv-lit { --face: #fff6dc; --line: #e0a100; } .fpv-lit .fpv-face { box-shadow: 0 0 0 4px rgba(255, 196, 77, .5), 0 1px 5px rgba(0, 0, 0, .6); }
+.fpv-lit .bulb:not(.bulb-color) .bulb-glass { stroke: #c98a00; fill: #ffc44d; } .fpv-lit .bulb.bulb-color .bulb-glass { stroke: color-mix(in srgb, var(--bulb-color) 65%, #000); }
+.fpv-tank-fresh { --face: #1f5f99; } .fpv-tank-grey { --face: #55677b; } .fpv-tank-black { --face: #6b421a; } .fpv-lp { --line: #ffb347; }
+.fpv-cam { --line: #72c5b3; } .fpv-on { --face: #12705f; --line: #8ff0dc; }
+.fpv-warning, .fpv-mark.sdm-low { --line: #ffb020; } .fpv-critical { --face: #8e1414; --line: #ff8080; }
+/* Sensor states share the colors of the big plan's markers, on the face instead of the whole button. */
+.fpv-mark.sdm-open, .fpv-mark.sdm-wet, .fpv-mark.sdm-off, .fpv-mark.sdm-dry { background: none; border: 0; animation: none; opacity: 1; }
+.fpv-mark.sdm-open { --face: #a86400; --line: #ffd27a; } .fpv-mark.sdm-wet { --face: #c4141e; --line: #fff; } .fpv-mark.sdm-dry .fpv-face { opacity: .85; }
+.fpv-off, .fpv-mark.sdm-off { --face: #505864; } .fpv-off .fpv-face, .sdm-off .fpv-face { border-style: dashed; } .fpv-light.fpv-off { --face: #d5dbe3; }
+.sdm-wet .fpv-face { animation: sd-pulse 1.6s ease-in-out infinite; }
+.fpv-busy .fpv-face::after { content: ""; position: absolute; inset: -6px; border-radius: 50%; border: 2px solid #e0a100; border-right-color: transparent; animation: cp-spin .9s linear infinite; }
+
+.fpv-layers, .fpv-panel { position: absolute; z-index: 4; top: calc(var(--pt) + 64px); max-height: calc(var(--stage-h) - var(--pt) - var(--pb) - 72px); overflow-y: auto; overscroll-behavior: contain; touch-action: pan-x pan-y; }
+.fpv-layers { right: calc(var(--pr) + 10px); width: min(560px, calc(var(--stage-w) - var(--pl) - var(--pr) - 20px)); padding: 8px 14px 4px; background: var(--panel); border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 10px 34px rgb(0 0 0 / .5); }
+.fpv-layers-head { display: flex; align-items: center; gap: 8px; } .fpv-layers-head button { padding: 6px 12px; font-size: 14px; } .fpv-layers-head .fpv-layers-x { width: 44px; padding: 0; display: grid; place-items: center; }
+.fpv-layer-list { display: grid; grid-template-columns: 1fr 1fr; gap: 0 20px; margin-top: 4px; } .fpv-tall .fpv-layer-list { grid-template-columns: 1fr; }
+.fpv-layer-list label { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 15px; line-height: 1.2; } .fpv-layer-list svg { flex: none; color: var(--accent-2); }
+.fpv-panel { width: min(360px, calc((var(--stage-w) - var(--pl) - var(--pr)) / 2 - 14px)); border-radius: 12px; box-shadow: 0 10px 34px rgb(0 0 0 / .5); }
+.fpv-panel-left { left: calc(var(--pl) + 10px); } .fpv-panel-right { right: calc(var(--pr) + 10px); }
+.fpv-tall .fpv-panel { top: auto; bottom: calc(var(--pb) + 10px); left: 10px; right: 10px; width: auto; }
+/* The modules' popovers, without their place on the plan: the panel around them has it. */
+.fpv-panel > .fp-pop.fp-pop { position: static; left: auto !important; top: auto !important; bottom: auto !important; transform: none !important; width: auto; margin: 0; padding: 14px; box-shadow: none; }
+.fpv-panel button, .fpv-panel .button-link { min-height: 44px; } .fpv-panel .row > button[aria-label="Close"], .fpv-panel .icon-button { min-width: 44px; }
+.fpv-panel .cam-shot { max-height: calc(var(--stage-h) * .45); }
+.fpv-facts { margin: 8px 0 12px; } .fpv-facts > div { display: flex; justify-content: space-between; gap: 14px; padding: 5px 0; } .fpv-facts dt { color: var(--muted); } .fpv-facts dd { margin: 0; font-weight: 600; text-align: right; }
+.fpv .cam-viewer { position: absolute; } .fpv .cam-viewer img { max-height: calc(var(--stage-h) - 110px); }
+.fpv .sd-backdrop { position: absolute; place-items: center; padding: calc(var(--pt) + 8px) calc(var(--pr) + 8px) calc(var(--pb) + 8px) calc(var(--pl) + 8px); }
+.fpv .sd-modal { max-height: calc(var(--stage-h) - var(--pt) - var(--pb) - 16px); border-radius: 14px; touch-action: pan-x pan-y; }
+.fpv-msg { position: absolute; z-index: 5; left: 50%; bottom: calc(var(--pb) + 12px); transform: translateX(-50%); max-width: 80%; margin: 0; padding: 10px 16px; border-radius: 10px; background: var(--panel); border: 1px solid var(--warn); color: var(--warn); font-size: 14px; }
+@media (prefers-reduced-motion: reduce) { .ls-backdrop, .ls-sheet { animation: none; } .fpv-plane.fpv-ease, .fpv-item, .ml-all svg, .ac-aside .ac-fab { transition: none; } .fpv-busy .fpv-face::after, .sdm-wet .fpv-face { animation: none; } }
+/* The page never scrolls sideways: the title wraps and gives way to the badges beside it. */
+@media (max-width: 600px) { .topbar > .mobile-only { min-width: 0; overflow: hidden; line-height: 1.15; } .topbar > :not(.mobile-only):not(.grow) { flex-shrink: 0; } }

@@ -4,6 +4,8 @@ import { useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { errorMessage, put } from "../../core/api";
 import { useModules } from "../../core/hooks";
+import { useIsPhone } from "../../core/phone";
+import { FavoriteLightsEditor } from "../compass/MobileLighting";
 import { CARDS } from "./cards";
 import { useCCSettings, useLayout } from "./data";
 import type { Layout } from "./types";
@@ -141,9 +143,12 @@ export function DashboardPage() {
   // Customize copies the saved layout into its own state once, so wait until it has loaded.
   const layoutQ = useLayout();
   const modulesQ = useModules();
+  const phone = useIsPhone();
+  const hasLighting = !!modulesQ.data?.some((m) => m.enabled && m.cards.some((c) => c.id === "compass.lighting"));
   const ready = layoutQ.isSuccess && modulesQ.isSuccess;
   if (customizing && !ready) return <p className="muted">Loading…</p>;
-  return customizing ? <Customize onDone={() => setParams({})} /> : <CardGrid />;
+  if (!customizing) return <CardGrid />;
+  return <>{phone && hasLighting && <FavoriteLightsEditor />}<Customize onDone={() => setParams({})} /></>;
 }
 
 function Customize({ onDone }: { onDone: () => void }) {

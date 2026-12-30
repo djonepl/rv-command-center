@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent as RPointerEvent } from "react";
+import { useEffect, useRef, useState, type SyntheticEvent, type PointerEvent as RPointerEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { errorMessage, put } from "../../core/api";
 import { useModules } from "../../core/hooks";
@@ -44,32 +44,42 @@ const LP = "lp:"; // edit-mode keys of propane tanks, so they never clash with C
 const SN = "sn:"; // edit-mode keys of Sonos speakers
 const SD = "sd:"; // edit-mode keys of smart devices (sensors, doors, leaks)
 
-function LightIcon({ d, onOpen, onError }: { d: DeviceNow; onOpen: () => void; onError: (m: string) => void }) {
+/** Tap switches the light; hold (or right-click) opens the controls of a dimmable one. */
+export function useLightPress(d: DeviceNow, onOpen: () => void, onError: (m: string) => void) {
   const cmd = useCommand(onError);
-  const { on, brightness } = shownState(d);
+  const { on } = shownState(d);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const long = useRef(false);
   const dimmable = isDimmable(d);
-  const color = lightCss(d);
   useEffect(() => () => clearTimeout(timer.current), []);
-  const down = () => {
-    long.current = false;
-    if (!dimmable) return;
-    timer.current = setTimeout(() => { long.current = true; onOpen(); }, LONG_PRESS_MS);
-  };
   const up = () => clearTimeout(timer.current);
+  return {
+    onPointerDown: () => {
+      long.current = false;
+      if (!dimmable) return;
+      timer.current = setTimeout(() => { long.current = true; onOpen(); }, LONG_PRESS_MS);
+    },
+    onPointerUp: up, onPointerLeave: up, onPointerCancel: up,
+    onLostPointerCapture: up, // the finger turned out to be moving the plan
+    onContextMenu: (e: SyntheticEvent) => { if (dimmable) { e.preventDefault(); onOpen(); } },
+    onClick: () => {
+      if (long.current) { long.current = false; return; }
+      if (d.can_control) cmd.mutate({ key: d.key, action: on ? "off" : "on" });
+      else if (dimmable) onOpen();
+    },
+  };
+}
+
+function LightIcon({ d, onOpen, onError }: { d: DeviceNow; onOpen: () => void; onError: (m: string) => void }) {
+  const { on, brightness } = shownState(d);
+  const dimmable = isDimmable(d);
+  const color = lightCss(d);
+  const press = useLightPress(d, onOpen, onError);
   return (
     <button type="button" className={`fp-light ${on ? "fp-on" : ""} ${d.available ? "" : "fp-na"} ${d.pending?.status === "sent" ? "fp-pending" : ""}`}
       title={`${d.name}: ${!d.available ? "unavailable" : on ? `on${dimmable && brightness != null ? ` ${brightness}%` : ""}` : "off"}${d.can_control ? `. Tap to switch${dimmable ? `, hold for ${d.kind === "color_light" ? "color and " : ""}brightness` : ""}.` : ` (${d.control_blocked?.message ?? "no control"})`}`}
       aria-label={`${d.name}, ${!d.available ? "unavailable" : on ? "on" : "off"}`} aria-pressed={on ?? undefined}
-      disabled={!d.can_control && !dimmable}
-      onPointerDown={down} onPointerUp={up} onPointerLeave={up}
-      onContextMenu={(e) => { if (dimmable) { e.preventDefault(); onOpen(); } }}
-      onClick={() => {
-        if (long.current) { long.current = false; return; }
-        if (d.can_control) cmd.mutate({ key: d.key, action: on ? "off" : "on" });
-        else if (dimmable) onOpen();
-      }}>
+      disabled={!d.can_control && !dimmable} {...press}>
       <Bulb on={on} unavailable={!d.available} size={26} color={color} />
       {!d.available && <span className="fp-badge" aria-hidden="true">!</span>}
       {dimmable && on && brightness != null && <span className="fp-pct">{brightness}%</span>}

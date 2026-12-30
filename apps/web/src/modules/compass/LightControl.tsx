@@ -16,7 +16,7 @@ export function Bulb({ on, unavailable, size = 30, color }: { on: boolean | null
   );
 }
 
-function stateText(d: DeviceNow, on: boolean | null, brightness: number | null): string {
+export function stateText(d: DeviceNow, on: boolean | null, brightness: number | null): string {
   if (!d.available) return d.found ? "Unavailable" : "Not found in Home Assistant";
   if (on === null) return "Unknown";
   if (!on) return isDimmable(d) && d.last_brightness_pct ? `Off · was ${d.last_brightness_pct}%` : "Off";
@@ -64,7 +64,7 @@ export function Dimmer({ d, onError }: { d: DeviceNow; onError: (m: string) => v
 }
 
 /** Advanced: the light's own effects. Never started automatically; "Solid" goes back to a steady light. */
-function Effects({ d, onError }: { d: DeviceNow; onError: (m: string) => void }) {
+export function Effects({ d, onError }: { d: DeviceNow; onError: (m: string) => void }) {
   const cmd = useCommand(onError);
   const [pick, setPick] = useState(d.effect_list![0]);
   return (

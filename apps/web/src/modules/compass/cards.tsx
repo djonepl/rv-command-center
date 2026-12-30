@@ -2,7 +2,10 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import type { CardProps } from "../control_center/cards";
 import { useNow } from "../tbb_power/cards";
+import { useIsPhone } from "../../core/phone";
 import { Floorplan } from "./Floorplan";
+import { FloorplanLauncher } from "./FloorplanLauncher";
+import { MobileLightingCard } from "./MobileLighting";
 import { HealthBadge, HealthPanel } from "./Health";
 import { SceneBar } from "./Scenes";
 import { UtilityTile } from "./Utilities";
@@ -20,8 +23,14 @@ function Head({ title, to, badge }: { title: string; to: string; badge?: React.R
   );
 }
 
-/** Dashboard lights: tap to toggle, ⋯ for brightness, and All off. */
-export function LightingCard({ kiosk }: CardProps) {
+/** Dashboard lights. Phones get a list with one light per row; every other screen keeps the tiles. */
+export function LightingCard(props: CardProps) {
+  const phone = useIsPhone() && !props.kiosk;
+  return phone ? <MobileLightingCard /> : <LightTilesCard {...props} />;
+}
+
+/** Lights as tiles: tap to toggle, ⋯ for brightness, and All off. */
+function LightTilesCard({ kiosk }: CardProps) {
   const q = useCompass();
   const [msg, setMsg] = useState<string | null>(null);
   const group = useGroupCommand(setMsg);
@@ -89,11 +98,14 @@ export function CompassHealthCard(_: CardProps) {
   );
 }
 
-/** The floorplan with light icons, on the dashboard and wall display. */
+/** The floorplan with light icons, on the dashboard and wall display. On phones a button that opens it full screen. */
 export function FloorplanCard({ kiosk }: CardProps) {
   const q = useCompass();
+  const phone = useIsPhone() && !kiosk;
+  const [viewing, setViewing] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   if (q.data && !q.data.floorplan) return null; // nothing to show until a floorplan is uploaded
+  if (phone || viewing) return <FloorplanLauncher data={q.data} open={viewing} setOpen={setViewing} />;
   return (
     <section className={`tile cc-card cp-card cp-fp-card ${kiosk ? "cp-fp-kiosk" : ""}`}>
       <Head title="Floorplan" to="/lighting" />
