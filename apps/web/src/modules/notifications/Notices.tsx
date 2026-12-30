@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { Icon } from "../../core/Icon";
 import { useMe, useModules } from "../../core/hooks";
 import { atLeast } from "../../core/types";
@@ -13,9 +13,10 @@ export function Notices() {
   useNotificationsLiveSync();
   const items = useInbox(on).data?.items ?? [];
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
+  const here = useLocation().pathname;
   const hide = (k: string) => setHidden((old) => new Set(old).add(k));
   const shown = items.filter((i) => !hidden.has(stamp(i))).slice(0, 3);
-  if (!on || shown.length === 0) return null;
+  if (!on || here === "/notifications" || shown.length === 0) return null;
   return <div className="nt-stack" role="region" aria-label="Notifications">{shown.map((i) => <Notice key={i.id} i={i} hide={() => hide(stamp(i))} />)}</div>;
 }
 

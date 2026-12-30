@@ -126,14 +126,14 @@ function People({ onMessage }: { onMessage: (m: string | null) => void }) {
   const say = (list: Delivery[]) => setResult(list.map((d) => `${d.device}: ${outcome(d).text}.`).join(" "));
   const test = useAction((b: { recipient_id: string; critical: boolean }) => post<{ deliveries: Delivery[]; critical_allowed: boolean }>("/api/notifications/test", b), setResult, (r) => say(r.deliveries));
   const speech = useAction(() => post<{ deliveries: { destination_name: string; status: string; detail: string | null }[] }>("/api/notifications/test-speech"), setResult,
-    (r) => setResult(r.deliveries.map((d) => `${d.destination_name}: ${d.status === "accepted" ? "playing" : d.detail ?? d.status}.`).join(" ")));
+    (r) => setResult(r.deliveries.map((d) => `${d.destination_name}: ${d.status === "accepted" ? "Home Assistant accepted it. Did you hear it?" : `${d.detail ?? d.status}.`}`).join(" ")));
   const people = q.data?.items;
   return (
     <div className="tile">
       <h3>PEOPLE AND PHONES</h3>
       {!people ? <p className="muted">{q.isError ? "Not available." : "Loading…"}</p> : people.length === 0 && !edit ? <p className="muted">Nobody yet. Add yourself and choose your iPhone.</p>
         : people.map((r) => edit?.id === r.id ? null : (
-          <div key={r.id} className="list-item row">
+          <div key={r.id} className="list-item row nt-person">
             <span className="grow"><strong>{r.name}</strong> {!r.enabled && <span className="badge">Off</span>}<br />
               <span className="small muted">{r.devices.length ? r.devices.map((d) => `${d.name}${d.enabled ? "" : " (off)"}${d.available === false ? ", unknown to Home Assistant" : ""}`).join(", ") : "No phone"}
                 {r.quiet_hours && ` · quiet ${r.quiet_start} to ${r.quiet_end}`}</span></span>
@@ -181,7 +181,7 @@ function Editor({ start, taken, close, onMessage }: { start: RecipientDraft; tak
       </div>
       <h4>Phones</h4>
       {r.devices.map((d, n) => (
-        <fieldset key={d.service} className="an-atlas">
+        <fieldset key={d.service} className="nt-phone">
           <legend>notify.{d.service}</legend>
           <div className="at-fields">
             <label className="field"><span>Name</span><input required maxLength={80} value={d.name} onChange={(e) => device(n, { name: e.target.value })} /></label>

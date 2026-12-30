@@ -208,7 +208,7 @@ async def _with_deliveries(db: AsyncSession, items: list[Item]) -> list[dict]:
     ids = [uuid.UUID(x) for d in rows for x in d.spoken_ids]
     if ids:
         for a in (await db.execute(select(Spoken).where(Spoken.id.in_(ids)))).scalars():
-            spoken[str(a.id)] = f"{a.destination_name}: " + {"accepted": "played", "queued": "waiting", "sending": "playing"}.get(a.status, a.detail or a.status)
+            spoken[str(a.id)] = f"{a.destination_name}: " + {"accepted": "sent to the speaker", "queued": "waiting", "sending": "being sent"}.get(a.status, a.detail or a.status)
     for d in rows:
         by[d.item_id].append(d)
     names = {u.id: u.display_name for u in (await db.execute(select(User))).scalars()}

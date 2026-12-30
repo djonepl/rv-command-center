@@ -1411,3 +1411,5 @@ button.ac-text:hover { color: var(--text); }
 .nt-deliveries { list-style: none; margin: 4px 0; padding: 0; } .nt-deliveries li > span:first-child { font-weight: 600; margin-right: 4px; }
 .nt-actions { margin-top: 14px; } .nt-times { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; } .nt-number { width: 96px; }
 .nt-page details { border-top: 1px solid var(--border); padding-top: 12px; } .nt-page summary { cursor: pointer; min-height: 32px; }
+.nt-person { flex-wrap: wrap; } .nt-person > .grow { flex: 1 1 220px; }
+.nt-phone { border: 1px solid var(--border); border-radius: 10px; padding: 8px 14px 14px; margin: 0 0 12px; min-width: 0; } .nt-phone legend { padding: 0 6px; font-size: 13px; color: var(--muted); }

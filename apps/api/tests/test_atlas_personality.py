@@ -288,7 +288,8 @@ async def test_only_atlas_speakers_change_and_two_say_the_same(admin, app, argus
                    adest("bath", "media_player.bath", message_template="Hey. {title}"))
     await manual(admin, "Outside gate is open")
     said = {d.destination_key: d for d in await rows()}
-    assert said["kitchen"].message == said["bedroom"].message != said["office"].message
+    assert said["kitchen"].message == said["bedroom"].message
+    assert said["office"].wording_id is None  # one of Atlas's phrases happens to equal the original words
     assert said["kitchen"].wording_id == said["bedroom"].wording_id is not None
     assert said["office"].message == "Attention. Outside gate is open."
     assert said["bath"].message == "Hey. Outside gate is open"  # that speaker's own words
