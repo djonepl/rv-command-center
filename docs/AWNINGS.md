@@ -72,34 +72,53 @@ Every command to Home Assistant goes through one place in the server (`homeassis
 - every cover and valve command, and every service of the OneControl integration;
 - every entity whose id or Home Assistant name points to a slide-out, leveling, hydraulics, landing gear, stabilizers, jacks or an awning motor (awning **lights** still work).
 
-Alert rules and automations with such an entity cannot be saved. Atlas has no tool for them. There is no address in the API that moves an awning.
+Alert rules and automations with such an entity cannot be saved. Atlas has no tool for them. The addresses under `/api/awnings/control` move simulated awnings only.
 
 **The limit of this:** RVCC cannot see inside a Home Assistant script. A script with a harmless name that moves a slide-out would not be recognized. Do not write such scripts, and keep the integration's own controls disabled.
 
-## Phase 2: control, not built
-It needs the owner's separate approval. `CONTROLS_ENABLED` is a constant in the code, not a setting, and the command log (`awning_commands`) is empty. Before anything is built, these must be shown at the RV:
-1. The estimates of Phase 1 are accurate.
-2. The integration can allow the two awnings **without** the slide-outs, leveling, landing gear and stabilizers. Today its permission covers the whole gateway.
-3. A lost connection or a failed controller cannot leave a motor running beyond a safe time. A timer in software is no proof of that.
+## Phase 2: supervised controls, practice only
+**Awnings › Practice controls** (administrators) is the finished button, permissions, watch and log, connected to **simulated** awnings. Practice does not touch the real awnings' position, history, warnings or Atlas.
 
-Then: hold to move with commands that expire by themselves in the server and in Home Assistant, a stop that always goes first, stop when the button, the page or the connection is lost, a limit on the running time, one awning and one direction at a time, and an entry for every command. Retracting comes first. Never: movement started by weather, by voice, by a single tap or with nobody there, and never slide-outs or leveling.
+**Real motors are off, and not only by a setting:** the only motors in the code are simulated, the control files import nothing of Home Assistant (a test checks it), the motion guard still refuses every awning motor, and `CONTROLS_ENABLED` and the three conditions below are constants. A request for a real awning is refused and logged.
+
+How a press works:
+1. An administrator ticks *I can see the awning, and nobody is near it*. It holds for two minutes, for that awning and person.
+2. Holding the button retracts. The app reports "still held" about three times a second. Extending is not offered.
+3. Letting go stops, and so do leaving the page, another window in front, or a locked phone.
+4. **The server stops by itself** when it hears nothing for 1.2 seconds, when contact to the motor is lost, when the motor does not react within 3 seconds or runs the wrong way, or after 60 seconds.
+5. **STOP** works for everybody who is signed in, without ticking anything, and goes to both awnings. While the motor does not report that it stopped, STOP is repeated and the page says to use the factory switch.
+6. One awning at a time. A press that has ended never moves anything again, so a late or repeated command does nothing.
+
+The 60 seconds are not a travel time. The motor has no limit switch and RVCC cannot tell when the awning is in, so the person has to let go. Calibrated times are not used here.
+
+The **command log** (`awning_commands`) records every command, allowed or refused: who, what, how it ended, how long, and whether the stop was confirmed. It is never cleaned up.
+
+### Before real motors
+Each needs a test at the RV, and then the owner's separate approval and a new version:
+1. **Isolation.** The integration can allow the two awnings **without** slide-outs, leveling, landing gear, hydraulics and stabilizers. Today its permission covers the whole gateway.
+2. **Fail-safe.** The motor stops within a safe time when, during a movement, the phone, RVCC, Home Assistant, the network or the gateway fails. RVCC's watch is software and does not prove this: if RVCC itself stops, nobody sends the STOP. Test each failure, with somebody at the factory switch.
+3. **Owner's approval** of real operation.
+
+Never: movement started by weather, by voice, by presence, by a single tap or with nobody there, and never slide-outs, leveling, landing gear, hydraulics or stabilizers. Atlas has no tool for any of it.
 
 ## Deploying
 1. Make a database backup ([DEPLOYMENT.md](DEPLOYMENT.md#backups)).
 2. Run `rvcc-update` on Osiris. Migrations run by themselves and only add tables and columns. There are no new variables or containers.
-3. Check that **Account** shows 0.51.0, then open **Awnings**. Both should say *Connected*.
+3. Check that **Account** shows 0.52.0, then open **Awnings**. Both should say *Connected*.
 
 ## Going back
 **Just switch it off:** turn off **Awnings** under **Modules**. The page, messages and the travel check disappear, the history stays. The refusals above stay on.
 
+**Return to 0.51.0.** Revert the 0.52.0 pull request on `main` and run `rvcc-update`. There is nothing to do in the database.
+
 **Return to 0.50.0.** The measurements and travel times stay, the choices are lost:
 1. Make a database backup.
-2. Revert the 0.51.0 pull request on `main`, but do not update yet.
+2. Revert the 0.52.0 and 0.51.0 pull requests on `main`, but do not update yet.
 3. On the server: `docker exec rvcc-api-1 alembic downgrade 0039`. Do not restart the stack in between.
 4. Run `rvcc-update`.
 
 **Return to 0.49.0.** This deletes the calibration and history of the awnings:
 1. Make a database backup.
-2. Revert the 0.51.0 and 0.50.0 pull requests on `main`, but do not update yet.
+2. Revert the 0.52.0, 0.51.0 and 0.50.0 pull requests on `main`, but do not update yet.
 3. On the server: `docker exec rvcc-api-1 alembic downgrade 0038`. Do not restart the stack in between.
 4. Run `rvcc-update`.

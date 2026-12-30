@@ -96,7 +96,7 @@ class AwningProfile(Base):
 
 
 class AwningCommand(Base):
-    """For Phase 2: every command to an awning motor, allowed or refused. Nothing writes here in Phase 1: there is no command."""
+    """Every awning command, allowed or refused. So far they are all practice with simulated motors, or refusals. Never cleaned up."""
 
     __tablename__ = "awning_commands"
 
