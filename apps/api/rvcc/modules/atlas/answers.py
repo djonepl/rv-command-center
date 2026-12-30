@@ -741,6 +741,10 @@ async def maintenance(a: Ask, i: Intent) -> Part:
     snap = await service.snapshot(a.session, s, a.today)
     if not snap.all():
         return Part("No maintenance items are entered yet.", known=False, brief="")
+    if i.detail:
+        from .rig_answers import job
+
+        return await job(a, i, snap)
     due = service.attention(snap)
     if not due:
         return Part("No maintenance is due.", [_fact("Due", "Nothing")], "answer.good", brief="")
@@ -780,11 +784,17 @@ async def status(a: Ask, i: Intent) -> Part:
     return Part(" ".join(said), facts, None if bad or unknown else "answer.good")
 
 
+async def rig(a: Ask, i: Intent) -> Part:
+    from .rig_answers import rig as answer_rig
+
+    return await answer_rig(a, i)
+
+
 ANSWERS: dict[str, Callable[[Ask, Intent], Awaitable[Part]]] = {
     "status": status, "fresh_water": fresh_water, "gray_tanks": gray_tanks, "black_tanks": black_tanks, "tanks": tanks, "propane": propane,
     "battery": battery, "shore": shore, "temperature": temperature, "humidity": humidity, "weather": weather, "doors": doors, "leaks": leaks,
     "alerts": alerts, "lights": lights, "internet": internet, "location": location, "trips": trips, "maintenance": maintenance,
-    "awnings": awnings, "departure": departure,
+    "awnings": awnings, "departure": departure, "rig": rig,
 }
 
 

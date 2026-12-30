@@ -8,7 +8,7 @@ import { clockTime, CONFIDENCE, fillGoal, fillLeft, fillLevel, fmt, lasted, need
 import type { Plan } from "./data";
 import type { ActiveFill, WaterNow } from "./types";
 
-const FROM: Record<string, string> = { rv_info: " (from RV info)", tank: "", water: "" };
+const FROM: Record<string, string> = { rv_info: " (from Equipment)", tank: "", water: "" };
 
 /** Filling the freshwater tank: plan, progress, controls, and a suggestion when it looks like somebody filled it. */
 export function FillPanel({ w }: { w: WaterNow }) {
@@ -52,7 +52,7 @@ function PlanFields({ w, plan, set, sensor }: { w: WaterNow; plan: Plan; set: (p
       {plan.mode === "gal" && <label className="field w-num"><span>Gallons to add</span><input type="number" inputMode="decimal" min={0.5} max={1000} step="any" value={plan.gallons} onChange={(e) => set({ ...plan, gallons: e.target.value })} /></label>}
       <label className="field w-num"><span>Level at the start, in %</span>
         <input type="number" inputMode="numeric" min={0} max={100} value={plan.start} placeholder={sensor === null ? "unknown" : `sensor: ${Math.round(sensor)}`} onChange={(e) => set({ ...plan, start: e.target.value })} /></label>
-      {w.tank.capacity_gal === null && plan.mode === "pct" && <p className="notice small">The tank's capacity is not known. Enter it under RV info, or fill by gallons.</p>}
+      {w.tank.capacity_gal === null && plan.mode === "pct" && <p className="notice small">The tank's capacity is not known. Enter it under Equipment, or fill by gallons.</p>}
     </>
   );
 }

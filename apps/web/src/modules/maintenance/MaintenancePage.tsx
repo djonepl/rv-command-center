@@ -5,7 +5,8 @@ import { useMe } from "../../core/hooks";
 import { atLeast } from "../../core/types";
 import { useControlCenterLiveSync } from "../control_center/data";
 import { dateShort } from "../control_center/format";
-import { intervalText, num, quickDone, statusClass, statusLabel, useMaintenance, useServiceLog } from "./data";
+import { intervalText, num, quickDone, statusClass, statusLabel, useDocuments, useMaintenance, useServiceLog } from "./data";
+import { Documents } from "./Documents";
 import type { ItemInput, MaintItem, ServiceEntry, TimeUnit, Vehicle, VehicleInput } from "./types";
 import { PageHeader } from "../../core/PageHeader";
 
@@ -41,7 +42,8 @@ const isGeneral = (v: Vehicle) => v.kind === "general";
 const toNum = (s: string): number | null => (s.trim() === "" ? null : Number(s));
 const kindLabel = (k: string) => (k === "rv" ? "RV" : k.charAt(0).toUpperCase() + k.slice(1));
 
-export function MaintenancePage() {
+/** only: the id of one vehicle, to show just that one inside another page (the truck under Equipment). */
+export function MaintenancePage({ only = null }: { only?: string | null }) {
   useControlCenterLiveSync();
   const me = useMe().data!;
   const q = useMaintenance();
@@ -68,14 +70,27 @@ export function MaintenancePage() {
   if (view.kind === "service") return <ServiceForm vehicle={view.vehicle} entry={view.entry} itemIds={view.itemIds} onClose={close} />;
   if (view.kind === "history") {
     const fresh = q.data?.vehicles.find((v) => v.id === view.vehicle.id) ?? view.vehicle;
-    return <History vehicle={fresh} canEdit={canEdit} onBack={close} onEdit={(e) => setView({ kind: "service", vehicle: fresh, entry: e, itemIds: e.items.map((i) => i.id) })} />;
+    return <History vehicle={fresh} canEdit={canEdit} canRead={atLeast(me.role, "member")} onBack={close} onEdit={(e) => setView({ kind: "service", vehicle: fresh, entry: e, itemIds: e.items.map((i) => i.id) })} />;
   }
 
   const d = q.data;
-  const vehicles = d?.vehicles ?? [];
+  const vehicles = (d?.vehicles ?? []).filter((v) => !only || v.id === only);
   const general = d?.general ?? emptyGeneral();
   const hasDemo = vehicles.some((v) => v.demo);
   const markDone = (itemId: string) => run(() => post(`/api/maintenance/items/${itemId}/done`));
+  const tiles = (
+    <div className={`maint-vehicles ${only ? "maint-one" : ""}`}>
+      {vehicles.map((v) => (
+        <VehicleTile key={v.id} v={v} canEdit={canEdit} canRead={atLeast(me.role, "member")} onError={setError}
+          onEdit={() => setView({ kind: "vehicle", draft: { ...v, make: v.make ?? "", model: v.model ?? "", identifier: v.identifier ?? "" } })}
+          onAddItem={() => setView({ kind: "item", vehicle: v, draft: blankItem() })}
+          onEditItem={(i) => setView({ kind: "item", vehicle: v, draft: i })}
+          onService={(ids) => setView({ kind: "service", vehicle: v, entry: null, itemIds: ids })}
+          onHistory={() => setView({ kind: "history", vehicle: v })} />
+      ))}
+    </div>
+  );
+  if (only) return <>{error && <p className="error">{error}</p>}{tiles}</>;
   return (
     <section>
       <PageHeader title="Maintenance" className="maint-head">
@@ -124,16 +139,7 @@ export function MaintenancePage() {
           onHistory={() => setView({ kind: "history", vehicle: general })} />
       )}
 
-      <div className="maint-vehicles">
-        {vehicles.map((v) => (
-          <VehicleTile key={v.id} v={v} canEdit={canEdit} canRead={atLeast(me.role, "member")} onError={setError}
-            onEdit={() => setView({ kind: "vehicle", draft: { ...v, make: v.make ?? "", model: v.model ?? "", identifier: v.identifier ?? "" } })}
-            onAddItem={() => setView({ kind: "item", vehicle: v, draft: blankItem() })}
-            onEditItem={(i) => setView({ kind: "item", vehicle: v, draft: i })}
-            onService={(ids) => setView({ kind: "service", vehicle: v, entry: null, itemIds: ids })}
-            onHistory={() => setView({ kind: "history", vehicle: v })} />
-        ))}
-      </div>
+      {tiles}
     </section>
   );
 }
@@ -475,8 +481,9 @@ function ServiceForm({ vehicle, entry, itemIds, onClose }: { vehicle: Vehicle; e
   );
 }
 
-function History({ vehicle, canEdit, onBack, onEdit }: { vehicle: Vehicle; canEdit: boolean; onBack: () => void; onEdit: (e: ServiceEntry) => void }) {
+function History({ vehicle, canEdit, canRead, onBack, onEdit }: { vehicle: Vehicle; canEdit: boolean; canRead: boolean; onBack: () => void; onEdit: (e: ServiceEntry) => void }) {
   const q = useServiceLog(vehicle.id);
+  const docs = useDocuments(vehicle.id, canRead && vehicle.id !== "").data;
   const rows = q.data ?? [];
   const total = rows.reduce((sum, r) => sum + (r.cost ? Number(r.cost) : 0), 0);
   return (
@@ -484,6 +491,13 @@ function History({ vehicle, canEdit, onBack, onEdit }: { vehicle: Vehicle; canEd
       <PageHeader title={`Service log · ${vehicle.name}`}>
         <button onClick={onBack}>Back</button>
       </PageHeader>
+      {docs && !isGeneral(vehicle) && (canEdit || docs.some((d) => d.service_id === null)) && (
+        <section className="tile">
+          <h3>DOCUMENTS</h3>
+          <p className="muted small">About the vehicle itself, such as the registration or a manual. Invoices go with their service below.</p>
+          <Documents vehicleId={vehicle.id} docs={docs} canEdit={canEdit} />
+        </section>
+      )}
       {q.isLoading && <p className="muted">Loading…</p>}
       {!q.isLoading && rows.length === 0 && <p className="muted">Nothing logged yet.</p>}
       {rows.length > 0 && (
@@ -501,6 +515,7 @@ function History({ vehicle, canEdit, onBack, onEdit }: { vehicle: Vehicle; canEd
                 </div>
                 {r.items.length > 0 && r.title !== r.items.map((i) => i.name).join(", ") && <div className="small">{r.items.map((i) => i.name).join(" · ")}</div>}
                 {r.notes && <div className="small instructions">{r.notes}</div>}
+                {docs && <Documents vehicleId={vehicle.id} serviceId={r.id} docs={docs} canEdit={canEdit} />}
               </div>
               {canEdit && <button onClick={() => onEdit(r)}>Edit</button>}
             </div>

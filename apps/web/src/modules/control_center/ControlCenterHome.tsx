@@ -22,7 +22,7 @@ export function ControlCenterHome() {
         <nav className="tabs" aria-label="Control Center sections">
           <NavLink to="/control-center" end>Dashboard</NavLink>
           <NavLink to="/control-center/alerts">Alerts</NavLink>
-          {atLeast(me.role, "admin") && <NavLink to="/control-center/equipment">Equipment</NavLink>}
+          {atLeast(me.role, "admin") && <NavLink to="/control-center/equipment">Readings</NavLink>}
         </nav>
         {onDashboard && (
           <button onClick={() => setParams(customizing ? {} : { customize: "1" })}>{customizing ? "Done" : "Customize"}</button>

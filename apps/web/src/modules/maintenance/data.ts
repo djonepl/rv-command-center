@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../../core/api";
-import type { MaintOverview, ServiceEntry } from "./types";
+import type { MaintDocument, MaintOverview, ServiceEntry } from "./types";
 
 // Live updates: useControlCenterLiveSync() refreshes ["maintenance"] on maintenance.* events.
 export const useMaintenance = (enabled = true) =>
@@ -16,6 +16,9 @@ export const useServiceLog = (vehicleId: string | null) =>
     queryKey: ["maintenance", "services", vehicleId ?? "all"],
     queryFn: () => api(`/api/maintenance/services${vehicleId ? `?vehicle_id=${vehicleId}` : ""}`),
   });
+
+export const useDocuments = (vehicleId: string, enabled: boolean) =>
+  useQuery<MaintDocument[]>({ queryKey: ["maintenance", "documents", vehicleId], queryFn: () => api(`/api/maintenance/vehicles/${vehicleId}/documents`), enabled });
 
 /** "5,000" or "12.5": meters read best without decimals once they are large. */
 export const num = (v: number) => (Math.abs(v) >= 100 ? Math.round(v).toLocaleString() : String(Math.round(v * 10) / 10));

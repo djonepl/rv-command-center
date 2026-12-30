@@ -96,3 +96,27 @@ def test_follow_ups_borrow_the_topic():
     assert ask("And the bunkroom?") == []  # nothing to follow
     assert ask("And the bunkroom?", ask("Is the internet working?")) == []
     assert kinds("And the battery?", first) == ["battery"]
+
+
+@pytest.mark.parametrize(("text", "area", "detail"), [
+    ("How tall is our rig?", (), "height"), ("How long are we when hooked up?", (), "length"), ("How much payload do we have left?", (), "payload"),
+    ("How much does our truck weigh?", ("truck",), "truck_weight"), ("What is our rear axle rating?", ("rear",), "axle"),
+    ("How much did we weigh at the last CAT Scale?", (), "last_weighing"), ("How much additional weight would a full freshwater tank add?", (), "water_weight"),
+    ("Are we overweight?", (), "over"), ("What's our pin weight", (), "pin"), ("How heavy is the trailer", ("trailer",), "trailer_weight"),
+    ("How much can we tow", (), "towing"), ("What's the tire pressure for the truck", ("truck",), "tires"), ("Ile waży ciężarówka?", ("truck",), "truck_weight"),
+])
+def test_size_and_weight_of_truck_and_rv(text, area, detail):
+    assert ask(text) == [Intent("rig", area, detail=detail)]
+
+
+def test_vehicle_words_do_not_take_over_other_questions():
+    assert ask("When is my next oil change?") == [Intent("maintenance", detail="job:oil")]
+    assert ask("When was the last oil change on the truck?") == [Intent("maintenance", ("truck",), detail="job:oil")]
+    assert kinds("Is the water filter overdue?") == ["maintenance"]
+    assert kinds("How tall are we and what's the weather?") == ["rig", "weather"]
+    assert kinds("How long are we staying?") == ["trips"]
+    assert kinds("How high is the temperature in the bedroom?") == ["temperature"]
+    assert kinds("How high is the water level?") == ["fresh_water"]
+    assert kinds("How long is the awning?") == ["awnings"]
+    assert ask("and the front one?", ask("What is our rear axle rating?")) == [Intent("rig", ("front",), detail="axle")]
+    assert ask("and the trailer?", ask("How much does the truck weigh?")) == [Intent("rig", ("trailer",), detail="trailer_weight")]

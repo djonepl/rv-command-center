@@ -46,6 +46,10 @@ Unless you set it per reminder, a reminder becomes **Due soon** at most a quarte
 
 Tap **Done** on an item (or **Log service** on the vehicle) to record work: the date, odometer, hours, who did it, cost and notes. One entry can cover several items (for example an annual service). The items it covers count as done on that date and reading. Editing or deleting an entry recalculates them. **Service log** shows the history with the total cost.
 
+## Documents
+
+Open a vehicle's **Service log** to add invoices, manuals or pictures: under the service they belong to, or at the top for the vehicle itself (registration, manuals). PDF, JPEG, PNG or WebP, up to 12 MB (pictures 8 MB). They are kept in the database, so the normal backup has them. Deleting a service entry keeps its documents with the vehicle. Members and up can open them, adults can add and delete.
+
 ## Reminders
 
 - The **Maintenance** page lists what needs attention at the top.

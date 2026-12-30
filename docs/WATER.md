@@ -55,7 +55,7 @@ While it runs you can **change the target**, correct the level, and **pause** (p
 
 **How the level is worked out:** the tank sensor reports in steps of a third, so 33% means "at least a third". The level at the start plus the meter's gallons gives the level now. When the sensor steps up, the level is known exactly at that moment and the estimate is corrected. The page says how sure it is, and when the sensor and the estimate disagree. The time left comes from the flow of the last minutes. All of it is an estimate until the counter confirms the gallons.
 
-The capacity comes from **RV info**, else from the freshwater tank's own settings. **Modules › Water meter** can override it.
+The capacity comes from **Equipment › RV**, else from the freshwater tank's own settings. **Modules › Water meter** can override it.
 
 ### Messages during a fill
 | Message | Default | Priority |
