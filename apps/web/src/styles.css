@@ -1377,7 +1377,18 @@ button.ac-text:hover { color: var(--text); }
 .w-page .pt-chart figcaption { flex-wrap: wrap; } .w-page .pt-chart figcaption strong { min-width: 150px; } .w-sessions td { vertical-align: middle; }
 @media (max-width: 760px) { .w-detail form { flex-wrap: wrap; } .w-detail .field { flex: 1 1 100%; } }
 .w-fill { margin-top: 14px; } .w-fill.on { border-color: var(--water-fresh); } .w-fill .cc-stats { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
-.w-fill-start { align-items: center; flex-wrap: wrap; gap: 10px 16px; } .w-fill-start input { width: 76px; } .w-fill-start .grow { min-width: 220px; }
+.w-fill-start, .w-edit { display: grid; gap: 12px; }
+.w-edit { margin: 14px 0; padding: 14px; border: 1px solid var(--border); border-radius: 8px; }
+.w-plan { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 18px; }
+.w-plan .field { margin: 0; }
+.w-goal { flex-wrap: wrap; }
+.w-goal button { min-height: 44px; }
+.w-num input { width: 150px; }
+.w-needed { margin: 0; }
+.w-needed strong { font-size: 18px; }
+.w-watch.bad { border-color: var(--bad); }
+.w-bad { color: var(--bad); border-color: var(--bad); }
+.w-fill-keys { flex-wrap: wrap; }
 .w-hint { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--border); } .w-hint p { margin: 0; min-width: 240px; }
 .w-watch { border: 1px solid var(--warn); border-radius: 8px; padding: 10px 12px; } .w-watch strong { color: var(--warn); }
 .w-level { display: flex; align-items: center; gap: 12px; margin: 6px 0 10px; } .w-level > span { white-space: nowrap; }

@@ -35,7 +35,8 @@ def est(**k):
 
 def test_before_the_sensor_steps_only_a_range_is_known():
     e = est(gallons=9)
-    assert (e["low_pct"], e["high_pct"]) == (10, 34) and not e["precise"] and e["eta_seconds"] is None
+    assert (e["low_pct"], e["high_pct"]) == (10, 34) and not e["precise"]
+    assert (e["est_pct"], e["confidence"], e["eta_seconds"]) == (10, "low", 2430)  # 81 gallons at 2 gal/min, but nobody should rely on it
     assert (e["remaining_low_gal"], e["remaining_high_gal"]) == (pytest.approx(59.4), 81)
 
 

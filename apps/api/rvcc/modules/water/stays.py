@@ -53,24 +53,50 @@ async def windows(session: AsyncSession, registry, now: datetime) -> list[tuple]
     return [w for w in out if w[1] < w[2]]
 
 
-async def stats(session: AsyncSession, registry, now: datetime, settings) -> dict:
+async def places(session: AsyncSession, registry, now: datetime) -> list[dict]:
+    """Water per place Trips saw the RV stop at, newest first, reservation or not, and what came in on the way between them."""
+    if registry is None or not registry.is_enabled("trips"):
+        return []
+    from rvcc.modules.trips.models import TripStop
+
+    stops = (await session.execute(select(TripStop).where(TripStop.source != "demo", TripStop.arrived_at <= now)
+                                   .order_by(TripStop.arrived_at.desc()).limit(MAX_STAYS))).scalars().all()
+    spans, later = [], now
+    for x in stops:
+        end = min(x.departed_at or later, later)
+        if x.arrived_at < end:
+            spans.append((x.id, "UTC", x.arrived_at, end))
+        later = x.arrived_at
+    got = await over(session, spans, now)
+    return [{"id": x.id, "name": x.name, **got[str(x.id)]} for x in stops if str(x.id) in got]
+
+
+async def stats(session: AsyncSession, registry, now: datetime) -> dict:
+    return await over(session, [(st.id, st.timezone, start, end) for st, start, end in await windows(session, registry, now)], now)
+
+
+async def over(session: AsyncSession, spans: list[tuple], now: datetime) -> dict:
+    """{id: water} for periods (id, time zone, start, end)."""
     row = await session.get(WaterState, 1)
-    spans = [w for w in await windows(session, registry, now) if row is not None and w[2] > row.tracking_since]
+    spans = [w for w in spans if row is not None and w[3] > row.tracking_since]
     if not spans:
         return {}
-    begin = min(w[1] for w in spans)
+    begin = min(w[2] for w in spans)
     ledger = (await session.execute(select(WaterIntake).where(WaterIntake.end_at > begin).order_by(WaterIntake.end_at))).scalars().all()
     runs = (await session.execute(select(WaterSession).where(WaterSession.started_at >= begin))).scalars().all()
     kept = set((await session.execute(select(WaterFill.id).where(WaterFill.status.in_(("active", "done"))))).scalars())
+    asked = set((await session.execute(select(WaterFill.id).where(WaterFill.status == "suggested"))).scalars())
     pending = engine.pending(engine.State.load(row.data), now)
     out = {}
-    for st, start, end in spans:
-        zone = ZoneInfo(st.timezone)
+    for sid, zone_name, start, end in spans:
+        zone = ZoneInfo(zone_name)
         rows = [x for x in ledger if start < x.end_at <= end]
         mine = [x for x in runs if start <= x.started_at < end]
         est = sum(v for h, v in pending.items() if start < h + timedelta(hours=1) and h < end) if end >= now else 0.0
         total = sum(x.gallons for x in rows) + est
         fill = sum(x.fill_gallons for x in mine) + sum(x.gallons for x in rows if x.fill_id in kept)
+        unsure = sum(x.gallons for x in rows if x.session_id is None and x.fill_id is None and x.kind in ("recovered", "reset", "flow"))
+        unsure += sum(x.gallons or 0.0 for x in mine if x.category is None and x.fill_id in asked)
         days: dict = defaultdict(float)
         for x in rows:
             if x.precision != "late":  # used over several days: no single day can claim it
@@ -80,9 +106,9 @@ async def stats(session: AsyncSession, registry, now: datetime, settings) -> dic
         top = report.highest(days)
         done = [x for x in mine if x.ended_at is not None]
         longest = max(done, key=lambda x: (x.ended_at - x.started_at, x.started_at), default=None)
-        out[str(st.id)] = {
+        out[str(sid)] = {
             "from": since, "to": end, "days": round(length, 2), "partial": row.tracking_since > start + timedelta(hours=1),
-            "current": end >= now, "gallons": report.r1(total), "estimated": report.r1(est), **report.divided(total, fill),
+            "current": end >= now, "gallons": report.r1(total), "estimated": report.r1(est), **report.divided(total, fill, unsure),
             "fills": len({x.fill_id for x in mine if x.category == "fresh_fill"} - {None}),
             # Less than a day says little about a day.
             "per_day": report.r1(total / length) if length >= 1 else None,

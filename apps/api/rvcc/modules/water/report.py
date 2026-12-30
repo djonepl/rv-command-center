@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .models import WaterDay, WaterFill, WaterHour, WaterIntake, WaterSession
+from .models import WaterDay, WaterEvent, WaterFill, WaterHour, WaterIntake, WaterSession, WaterState
 
 
 FULL_DAY = 0.9  # share of a day the meter must have been read for the day to count in an average
@@ -108,12 +108,27 @@ async def split(session: AsyncSession, start: datetime, end: datetime) -> float:
     return float(a or 0.0) + float(b or 0.0)
 
 
-def divided(total: float | None, fill: float) -> dict:
-    """Fill and direct use, never more than the total they are parts of."""
+async def unclassified(session: AsyncSession, start: datetime, end: datetime) -> float:
+    """Gallons nobody can assign: they came in while contact was lost, or in a session that looks like a fill and waits for an answer."""
+    a = await session.scalar(select(func.coalesce(func.sum(WaterIntake.gallons), 0.0)).where(
+        WaterIntake.session_id.is_(None), WaterIntake.fill_id.is_(None), WaterIntake.kind.in_(("recovered", "reset", "flow")),
+        WaterIntake.end_at > start, WaterIntake.end_at <= end))
+    b = await session.scalar(select(func.coalesce(func.sum(WaterSession.gallons), 0.0)).join(WaterFill, WaterFill.id == WaterSession.fill_id).where(
+        WaterFill.status == "suggested", WaterSession.category.is_(None), WaterSession.started_at >= start, WaterSession.started_at < end))
+    return float(a or 0.0) + float(b or 0.0)
+
+
+def divided(total: float | None, fill: float, unknown: float = 0.0) -> dict:
+    """Fill, unclassified and direct use, never more than the total they are parts of."""
     if total is None:
-        return {"fill_gallons": None, "direct_gallons": None}
+        return {"fill_gallons": None, "direct_gallons": None, "unclassified_gallons": None}
     fill = min(fill, total)
-    return {"fill_gallons": r1(fill), "direct_gallons": r1(total - fill)}
+    unknown = min(unknown, total - fill)
+    return {"fill_gallons": r1(fill), "direct_gallons": r1(total - fill - unknown), "unclassified_gallons": r1(unknown)}
+
+
+async def breakdown(session: AsyncSession, total: float | None, start: datetime, end: datetime) -> dict:
+    return divided(total, await split(session, start, end), await unclassified(session, start, end))
 
 
 async def between(session: AsyncSession, start: datetime, end: datetime) -> dict:
@@ -241,3 +256,21 @@ async def records(session: AsyncSession, start: datetime) -> dict:
     count = await session.scalar(select(func.count()).select_from(done.subquery()))
     return {"sessions": count or 0, "peak": await first(WaterSession.peak_gpm),
             "longest": await first(WaterSession.ended_at - WaterSession.started_at), "largest": await first(WaterSession.gallons)}
+
+
+async def accounting(session: AsyncSession, row: WaterState, pending: dict[datetime, float]) -> dict:
+    """Does what was counted match what the meter's counter rose by? Only when it ran through without a reset, a glitch or a change of meter."""
+    counted = float(await session.scalar(select(func.coalesce(func.sum(WaterIntake.gallons), 0.0))) or 0.0)
+    events = (await session.execute(select(WaterEvent).order_by(WaterEvent.at, WaterEvent.id))).scalars().all()
+    breaks = [e for e in events if e.kind != "started"]
+    first = next((e.detail.get("counter") for e in events if e.kind == "started"), None)
+    counter = (row.data or {}).get("counter")
+    rose = counter - first if counter is not None and first is not None and not breaks else None
+    last = (await session.execute(select(WaterIntake).order_by(WaterIntake.end_at.desc(), WaterIntake.id.desc()).limit(1))).scalars().first()
+    recent = (await session.execute(select(WaterSession).where(WaterSession.ended_at.is_not(None)).order_by(WaterSession.started_at.desc())
+                                    .limit(50))).scalars().all()
+    checks = [c for c in map(crosscheck, recent) if c]
+    return {"confirmed": r1(counted), "estimated": r1(sum(pending.values())), "counter_rise": r1(rose),
+            "difference": r1(rose - counted) if rose is not None else None, "breaks": len(breaks),
+            "reconciled_at": last.end_at if last else None, "reconciled_gallons": r1(last.gallons) if last else None,
+            "sessions_checked": len(checks), "sessions_differ": checks.count("differs")}

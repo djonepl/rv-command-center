@@ -36,6 +36,10 @@ export interface Fill {
   start_pct: number | null;
   end_pct: number | null;
   target_pct: number | null;
+  /** Instead of target_pct. */
+  target_gallons: number | null;
+  start_from: "sensor" | "person" | null;
+  est_end_pct: number | null;
   capacity_gal: number | null;
   gallons: number;
   recovered_gallons: number;
@@ -46,7 +50,20 @@ export interface Fill {
   peak_gpm: number;
   sessions: number;
 }
+export type Confidence = "high" | "medium" | "low";
+export type FillPhase = "waiting" | "running" | "stopped" | "reached" | "over" | "no_contact";
 export interface ActiveFill extends Fill {
+  phase: FillPhase;
+  paused_at: string | null;
+  flow_avg_gpm: number | null;
+  /** The working estimate. low/high are what the sensor allows. */
+  est_pct: number | null;
+  planned_gal: number | null;
+  remaining_gal: number | null;
+  progress_pct: number | null;
+  done_at: string | null;
+  mismatch: "sensor_ahead" | "sensor_behind" | null;
+  confidence: Confidence;
   tank_pct: number | null;
   capacity_from: string | null;
   elapsed_seconds: number;
@@ -61,6 +78,14 @@ export interface ActiveFill extends Fill {
   target_reached: boolean;
   may_be_full: boolean;
 }
+
+export interface Breakdown { gallons: number | null; estimated: number; fill_gallons: number | null; direct_gallons: number | null; unclassified_gallons: number | null }
+export interface Fresh {
+  gallons: number | null; low_gallons: number | null; high_gallons: number | null; pct: number | null; confidence: Confidence | null;
+  since: string | null; since_kind: "sensor" | "fill" | null; per_day: number | null; per_day_from_days: number; days_left: number | null;
+  on_city_water: boolean; last_fill: { ended_at: string; gallons: number; estimated: boolean } | null;
+}
+export type PlaceWater = StayWater & { id: string; name: string };
 
 export interface StayWater {
   from: string; to: string; days: number; partial: boolean; current: boolean;
@@ -95,7 +120,9 @@ export interface WaterNow {
   alerts_paused_until: string | null;
   fill: ActiveFill | null;
   suggested_fill: Fill | null;
-  stay: { name: string; since: string; basis: "arrival" | "check_in"; gallons: number; fill_gallons: number; direct_gallons: number; estimated: number; uncertain: number; from_tracking: boolean } | null;
+  breakdown: Record<"today" | "month" | "year" | "lifetime", Breakdown> | null;
+  fresh: Fresh | null;
+  stay: { name: string; since: string; basis: "arrival" | "check_in"; gallons: number; fill_gallons: number; direct_gallons: number; unclassified_gallons: number; estimated: number; uncertain: number; from_tracking: boolean } | null;
 }
 
 export type Unit = "hour" | "day" | "week" | "month";
@@ -121,6 +148,12 @@ export interface WaterHistory {
 export interface WaterDiagnostics {
   entities: { measure: string; label: string; entity_id: string | null; state: string | null; unit: string | null; problem: string | null; value: number | null; reported_at: string | null }[];
   counter: number | null;
+  last_contact: string | null;
+  battery: number | null;
+  accounting: {
+    confirmed: number; estimated: number; counter_rise: number | null; difference: number | null; breaks: number;
+    reconciled_at: string | null; reconciled_gallons: number | null; sessions_checked: number; sessions_differ: number;
+  } | null;
   events: { at: string; kind: string; detail: Record<string, unknown> }[];
 }
 

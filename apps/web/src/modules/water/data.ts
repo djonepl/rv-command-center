@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, patch, post } from "../../core/api";
-import type { ActiveFill, Basis, WaterAnalytics, Display, Fill, StayWater as StayWaterStats, Unit, WaterDiagnostics, WaterHistory, WaterNow, WaterPoint, WaterSession, WaterStatus } from "./types";
+import type { ActiveFill, Basis, Confidence, FillPhase, PlaceWater, WaterAnalytics, Display, Fill, StayWater as StayWaterStats, Unit, WaterDiagnostics, WaterHistory, WaterNow, WaterPoint, WaterSession, WaterStatus } from "./types";
 
 // Under ["water"] so the live sync refreshes them when Home Assistant pushes new readings.
 export const useWater = (enabled = true) =>
@@ -57,6 +57,48 @@ export const useWaterAnalytics = (days: number, withFills: boolean) =>
     queryKey: ["water-history", "analytics", days, withFills], queryFn: () => api(`/api/water/analytics?days=${days}&with_fills=${withFills}`),
     refetchInterval: 300_000, placeholderData: (prev) => prev,
   });
+
+export const useWaterPlaces = () => useQuery<{ places: PlaceWater[] }>({ queryKey: ["water-history", "places"], queryFn: () => api("/api/water/places"), refetchInterval: 60_000 });
+
+/** Another target or starting level for the running fill. */
+export function usePlanFill() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: PlanBody) => patch<WaterNow>("/api/water/fill", body),
+    onSuccess: (now) => { qc.setQueryData(["water", "current"], now); },
+  });
+}
+
+export const PRESETS = [25, 50, 75, 90, 95, 100];
+export interface Plan { mode: "pct" | "gal"; pct: string; gallons: string; start: string }
+export interface PlanBody { target_pct?: number; target_gallons?: number; start_pct?: number | null }
+const within = (s: string, lo: number, hi: number) => (s.trim() !== "" && Number(s) >= lo && Number(s) <= hi ? Number(s) : null);
+
+/** What to send, or null while something is missing or out of range. */
+export function planBody(p: Plan): PlanBody | null {
+  const goal = p.mode === "gal" ? within(p.gallons, 0.5, 1000) : within(p.pct, 1, 100), start = within(p.start, 0, 100);
+  if (goal === null || (p.start.trim() !== "" && start === null)) return null;
+  return { ...(p.mode === "gal" ? { target_gallons: goal } : { target_pct: goal }), ...(start !== null ? { start_pct: start } : {}) };
+}
+export function neededGallons(p: Plan, sensor: number | null, capacity: number | null): number | null {
+  const b = planBody(p);
+  if (!b) return null;
+  if (b.target_gallons) return b.target_gallons;
+  const from = b.start_pct ?? sensor;
+  return from === null || capacity === null ? null : (Math.max(0, b.target_pct! - from) / 100) * capacity;
+}
+export const PHASE: Record<FillPhase, { label: string; text: string }> = {
+  waiting: { label: "Waiting for water", text: "" },
+  running: { label: "Water is running", text: "" },
+  stopped: { label: "Water stopped before the target", text: "Open it again to go on, or finish the fill." },
+  reached: { label: "Target reached, water is off", text: "You can finish the fill." },
+  over: { label: "Target reached, water is still running", text: "Close the water now. RVCC cannot stop it." },
+  no_contact: { label: "No contact with the meter", text: "RVCC cannot see the water. Go to the tank, and close the water unless you can watch it." },
+};
+export const CONFIDENCE: Record<Confidence, { label: string; tone: "ok" | "warn" | "off" }> = {
+  high: { label: "Good estimate", tone: "ok" }, medium: { label: "Fair estimate", tone: "warn" }, low: { label: "Rough estimate", tone: "warn" },
+};
+export const fillGoal = (x: ActiveFill, f: Fmt) => (x.target_gallons ? f.vol(x.target_gallons) : `${Math.round(x.target_pct ?? 100)}%${x.capacity_gal ? ` of ${f.total(x.capacity_gal)}` : ""}`);
 
 const LITERS = 3.785411784;
 export const DISPLAY: Display = { unit: "gal", decimals: 2, flow_decimals: 2 };
@@ -118,9 +160,8 @@ export function fillLevel(x: ActiveFill): string {
 }
 export function fillLeft(x: ActiveFill, f: Fmt): string {
   if (x.target_reached) return f.vol(0);
-  if (x.remaining_low_gal === null || x.remaining_high_gal === null) return "—";
-  const [a, b] = [x.remaining_low_gal * f.k, x.remaining_high_gal * f.k].map(Math.round);
-  return x.precise || a === b ? `≈ ${b} ${f.volUnit}` : `${a} to ${b} ${f.volUnit}`;
+  if (x.remaining_gal === null) return "—";
+  return `${x.target_gallons ? "" : "≈ "}${f.vol(x.remaining_gal)}`;
 }
 
 export const CATEGORIES: [string, string][] = [
@@ -152,6 +193,7 @@ export function title(p: WaterPoint, unit: Unit, tz: string): string {
   return unit === "week" ? `Week of ${d}` : d;
 }
 
+export const clockTime = (iso: string, tz: string) => zoned(iso, tz, { hour: "numeric", minute: "2-digit" });
 export const when = (iso: string, tz: string) => zoned(iso, tz, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 /** A round axis maximum at or above v. */
@@ -177,3 +219,8 @@ export const EVENT: Record<string, string> = {
 export const PROBLEM: Record<string, string> = {
   not_set: "Not set", not_found: "Not in Home Assistant", unavailable: "Unavailable", not_a_number: "Not a number", unit: "Unit not supported",
 };
+
+/** Can messages about a fill reach anybody? Nothing is shown while the Notifications module is off. */
+export const useMessageStatus = (enabled: boolean) => useQuery<{ active: boolean; problem: string | null; last_success: { at: string | null } | null }>({
+  queryKey: ["notifications", "status"], queryFn: () => api("/api/notifications/status"), enabled, retry: false, refetchInterval: 60_000,
+});

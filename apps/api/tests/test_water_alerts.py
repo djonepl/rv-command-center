@@ -77,7 +77,7 @@ async def test_stale_readings_raise_nothing(admin, rig):  # noqa: F811
     seen = rig.now
     for _ in range(20):  # Home Assistant repeats the last value; the meter said nothing new
         await rig.read(30, reported=seen)
-    assert await up(admin) == {}
+    assert set(await up(admin)) <= {"water:lost"}  # nothing about running water, only that nobody can see it
 
 
 async def test_an_alert_is_held_while_contact_is_lost(admin, rig):  # noqa: F811
@@ -201,11 +201,15 @@ async def test_a_fill_raises_no_usage_alerts_but_warns_when_full(admin, fill_rig
     await flow(r, 15)
     got = await up(admin)
     assert set(got) == {"water:fill_full"} and got["water:fill_full"]["title"] == "Freshwater tank reached 60%, water still running"
+    assert got["water:fill_full"]["severity"] == "critical"
     await admin.post("/api/water/fill/stop")
-    assert await up(admin) == {}  # finished: what runs from here counts from now
-    await flow(r, 10)
-    got = await up(admin)
-    assert set(got) == {"water:flow"} and "so far" not in got["water:flow"]["detail"]
+    assert await up(admin) == {}  # finished: a moment to walk to the tap
+    await flow(r, 2)
+    got = await up(admin)  # and then it is watched until the water is off
+    assert set(got) == {"water:fill_full"} and got["water:fill_full"]["severity"] == "critical"
+    await r.read(30, flow=0)
+    await r.read(60)
+    assert await up(admin) == {}
 
 
 async def test_a_forgotten_fill_is_noticed_without_any_level(admin, rig):  # noqa: F811
@@ -214,7 +218,7 @@ async def test_a_forgotten_fill_is_noticed_without_any_level(admin, rig):  # noq
     await flow(rig, 28)
     assert await up(admin) == {}
     await flow(rig, 2)
-    assert (await up(admin))["water:fill_full"]["title"] == "Freshwater fill running for 30 minutes"
+    assert (await up(admin))["water:fill_long"]["title"] == "Freshwater fill running for 30 minutes"
 
 
 # ---- what is said ----
@@ -224,6 +228,7 @@ async def speakers(admin, app, monkeypatch):
         return ZoneInfo("UTC")
     monkeypatch.setattr(ann, "local_tz", utc)
     await setup(admin, app, dest(announce_recovery=True))
+    assert (await admin.put("/api/modules/notifications/settings", json={"active": False})).status_code == 200  # the speakers alone
 
 
 async def said():
@@ -232,24 +237,18 @@ async def said():
 
 
 async def test_fill_progress_is_said_once(admin, fill_rig, speakers):  # noqa: F811
+    """Without the notification service the speakers get the progress, and the warnings come from the alerts."""
     r = fill_rig
-    await admin.post("/api/water/fill/start")
-    await flow(r, 5)
-    r.tank = 66
-    await flow(r, 3)
-    assert await said() == []
-    await flow(r, 4)
-    assert [m for *_, m in await said()] == ["The freshwater tank is about 76 percent full."]
-    r.tank = 100
-    await flow(r, 1)
+    await admin.post("/api/water/fill/start", json={"target_gallons": 40})
+    await flow(r, 21)
     await r.read(30, flow=0)
     await r.read(60)
-    got = [m for *_, m in await said()]
-    assert len(got) == 2 and got[1].startswith("Freshwater filling complete. ")
     await admin.post("/api/water/fill/stop")
-    assert len(await said()) == 2
-    async with db.session() as s:
-        assert sorted((await s.scalar(select(WaterFill))).notices) == ["complete", "level"]
+    got = [m for *_, m in await said()]
+    assert got[0] == "Freshwater fill monitoring started. The target is 40 gallons."
+    assert [m.split(".")[0] for m in got[1:]] == [
+        "Water is flowing into the freshwater tank", "The freshwater fill is 75 percent done", "The freshwater fill has about 2 minutes left",
+        "About 1 minute left on the freshwater fill", "Freshwater fill complete"]
 
 
 async def test_fill_announcements_can_be_off_and_keep_quiet_hours(admin, app, fill_rig, speakers):  # noqa: F811
@@ -268,7 +267,7 @@ async def test_fill_announcements_can_be_off_and_keep_quiet_hours(admin, app, fi
     await admin.post("/api/water/fill/start")
     await flow(r, 3)
     await admin.post("/api/water/fill/stop")
-    assert [x[1] for x in await said()] == ["skipped"]
+    assert {x[1] for x in await said()} == {"skipped"}
 
 
 async def test_water_alerts_can_be_silent(admin, rig, speakers):  # noqa: F811

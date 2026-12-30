@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, errorMessage, put } from "../../core/api";
 import { useHAEntities } from "../homeassistant/data";
 
-type Values = Record<string, string | number | boolean | null>;
+type Values = Record<string, string | number | boolean | null | number[]>;
 
 const ENTITIES: { key: string; label: string; hint: string }[] = [
   { key: "flow_entity", label: "Live flow", hint: "L/min or gal/min" },
@@ -27,7 +27,7 @@ const NUMBERS: { key: string; label: string }[] = [
 ];
 
 const FILLING: { key: string; label: string; empty?: string }[] = [
-  { key: "fresh_capacity_gal", label: "Tank capacity (gal)", empty: "From the tank's settings or RV info" },
+  { key: "fresh_capacity_gal", label: "Tank capacity (gal)", empty: "From RV info or the tank's settings" },
   { key: "fill_target_pct", label: "Fill up to (%)" },
   { key: "fill_idle_minutes", label: "End a fill after (minutes without water)" },
   { key: "fill_detect_gallons", label: "Suggest a fill from (gallons)" },
@@ -42,9 +42,20 @@ const ALERTS: { key: string; label: string; fields: { key: string; label: string
   { key: "alert_day", label: "Much water in one day, without tank fills", fields: [{ key: "alert_day_gallons", label: "Warn from (gallons)" }] },
   { key: "alert_unusual", label: "More water than usual", fields: [{ key: "alert_unusual_pct", label: "Above the average day by (%)" }, { key: "alert_unusual_days", label: "The average needs (full days)" }, { key: "alert_unusual_min_gallons", label: "Never below (gallons)" }] },
   { key: "alert_battery", label: "Meter battery low (once the meter reports it)", fields: [{ key: "battery_low_pct", label: "Low from (%)" }] },
+  { key: "alert_high", label: "Very high flow, as with a burst hose", fields: [{ key: "alert_high_gpm", label: "Warn from (GPM)" }] },
+  { key: "alert_cycles", label: "Water keeps starting and stopping", fields: [{ key: "alert_cycles_count", label: "Warn from (short runs)" }, { key: "alert_cycles_minutes", label: "Within (minutes)" }] },
+  { key: "alert_slow", label: "Possible slow leak: no hour without water, or the counter creeps up without flow", fields: [{ key: "alert_slow_hours", label: "Hours without a pause" }] },
+  { key: "alert_lost", label: "Contact lost while water was running", fields: [{ key: "alert_lost_minutes", label: "Warn after (minutes)" }] },
+  { key: "alert_counter", label: "The meter's counter restarted or jumped", fields: [] },
+  { key: "alert_silent", label: "Out-of-date readings: no report for the hours set above", fields: [] },
   { key: "alert_offline", label: "Meter disconnected", fields: [{ key: "alert_offline_minutes", label: "Warn after (minutes)" }] },
-  { key: "alert_fill", label: "Freshwater fill: target reached with water running, or a very long fill", fields: [{ key: "fill_max_minutes", label: "Very long after (minutes)" }] },
+  { key: "alert_fill", label: "Freshwater fill: target reached with water running, contact lost, or a very long fill", fields: [{ key: "fill_repeat_seconds", label: "Repeat while water runs, every (seconds)" }, { key: "fill_lost_minutes", label: "Contact counts as lost after (minutes)" }, { key: "fill_max_minutes", label: "Very long after (minutes)" }] },
 ];
+
+/** When a fill speaks up before it is done. */
+const MARKS = [{ key: "fill_info_marks", label: "Tell the progress at (% of the planned water)" }, { key: "fill_warn_marks", label: "Warn at (% of the planned water)" }];
+const COUNTDOWN = [{ key: "fill_soon_minutes", label: "Warn before the end (minutes, 0 = not)" }, { key: "fill_urgent_minutes", label: "Urgent before the end (minutes, 0 = not)" }];
+const numbers = (text: string) => text.split(/[,;\s]+/).map((x) => Number(x.replace("%", ""))).filter((x) => x > 0);
 
 /** Water meter settings: the Home Assistant entity for each reading, and how sessions are told apart. */
 export function WaterSettings() {
@@ -67,7 +78,7 @@ export function WaterSettings() {
   });
   if (!draft) return <p className="muted">Loading settings…</p>;
   const byId = new Map((sensors.data?.items ?? []).map((e) => [e.entity_id, e]));
-  const set = (key: string, v: string | number | boolean | null) => setDraft({ ...draft, [key]: v });
+  const set = (key: string, v: Values[string]) => setDraft({ ...draft, [key]: v });
   return (
     <form className="settings" onSubmit={(e) => { e.preventDefault(); setMsg(null); save.mutate(); }}>
       <datalist id="water-ha-sensors">{(sensors.data?.items ?? []).map((e) => <option key={e.entity_id} value={e.entity_id}>{e.name}</option>)}</datalist>
@@ -124,14 +135,19 @@ export function WaterSettings() {
         </div>
       ))}
       <p className="muted small">Stale readings never raise an alert about running water. The meter can miss small flows, so this is no leak detector.</p>
-      <h3>ANNOUNCEMENTS</h3>
+      <h3>MESSAGES</h3>
       <label className="check"><input type="checkbox" checked={draft.announce_alerts === true} onChange={(e) => set("announce_alerts", e.target.checked)} /> Speak water warnings (critical ones are always spoken)</label>
-      <label className="check"><input type="checkbox" checked={draft.announce_fill === true} onChange={(e) => set("announce_fill", e.target.checked)} /> Speak the progress of a freshwater fill</label>
+      <label className="check"><input type="checkbox" checked={draft.announce_fill === true} onChange={(e) => set("announce_fill", e.target.checked)} /> Tell the progress of a freshwater fill (the warnings above always come)</label>
       <div className="pt-form-grid">
-        <label className="field"><span>Announce the fill at (%), 0 = only when complete</span><input type="number" min={0} max={99} value={String(draft.fill_notice_pct ?? "")} onChange={(e) => set("fill_notice_pct", e.target.value === "" ? null : Number(e.target.value))} /></label>
+        {MARKS.map((m) => (
+          <label key={m.key} className="field"><span>{m.label}</span><input defaultValue={(draft[m.key] as number[] | undefined)?.join(", ")} placeholder="None" onChange={(e) => set(m.key, numbers(e.target.value))} /></label>
+        ))}
+        {COUNTDOWN.map((m) => (
+          <label key={m.key} className="field"><span>{m.label}</span><input type="number" min={0} step="any" value={String(draft[m.key] ?? "")} onChange={(e) => set(m.key, e.target.value === "" ? null : Number(e.target.value))} /></label>
+        ))}
         <label className="field"><span>Atlas may address (name, empty: nobody)</span><input value={String(draft.address_name ?? "")} maxLength={40} onChange={(e) => set("address_name", e.target.value)} /></label>
       </div>
-      <p className="muted small">Speakers, quiet hours, cool-downs and “all clear” messages are set for each speaker under Modules › Announcements.</p>
+      <p className="muted small">Small or fast fills skip messages that would come too close together. Phones are set under Settings › Notifications, speakers and their quiet hours under Modules › Announcements.</p>
       {msg && <p className="small" role="status">{msg}</p>}
       <div className="row">
         <button className="primary" disabled={save.isPending}>Save water meter settings</button>

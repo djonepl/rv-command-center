@@ -37,7 +37,7 @@ from rvcc.modules.homeassistant import MODULE as HA
 from rvcc.modules.homeassistant import NotSetUp, connection_info, history_points, refresh_watched
 from rvcc.modules.homeassistant import cache as ha_cache
 
-from . import alerts, analytics, engine, fills, report, stays, store, units
+from . import alerts, analytics, engine, fills, filltalk, fresh, report, stays, store, units
 from .models import WaterEvent, WaterFill, WaterSession, WaterState
 
 log = logging.getLogger("rvcc.water")
@@ -72,7 +72,7 @@ class WaterSettings(BaseModel):
     max_gpm: float = Field(15, ge=1, le=200, title="Highest possible flow (gal/min), to reject counter glitches")
     battery_low_pct: float = Field(20, ge=0, le=100, title="Low battery (%)")
     fresh_capacity_gal: float | None = Field(None, gt=0, le=1000, title="Freshwater tank capacity (gal)",
-                                             description="Empty: the capacity in the tank's own settings, else the one under RV info.")
+                                             description="Empty: the capacity under RV info, else the one in the tank's own settings.")
     fill_target_pct: float = Field(100, ge=10, le=100, title="Fill the freshwater tank up to (%)")
     fill_idle_minutes: int = Field(30, ge=5, le=240, title="End a fill after (minutes without water)")
     fill_detect: bool = Field(True, title="Suggest a fill when the freshwater level rises while water comes in")
@@ -94,14 +94,30 @@ class WaterSettings(BaseModel):
     alert_unusual_pct: float = Field(50, ge=5, le=500, title="Warn from (% above the average day)")
     alert_unusual_days: int = Field(7, ge=2, le=30, title="The average needs at least (full days)")
     alert_unusual_min_gallons: float = Field(10, ge=0, le=1000, title="Never below (gallons)")
+    alert_high: bool = Field(True, title="Very high flow")
+    alert_high_gpm: float = Field(6, ge=0.5, le=100, title="Warn from (gal/min)")
+    alert_cycles: bool = Field(True, title="Water keeps starting and stopping")
+    alert_cycles_count: int = Field(12, ge=3, le=200, title="Warn from (short runs)")
+    alert_cycles_minutes: int = Field(60, ge=10, le=720, title="Within (minutes)")
+    alert_slow: bool = Field(True, title="Possible slow leak")
+    alert_slow_hours: int = Field(24, ge=6, le=72, title="Warn when no hour was without water for (hours)")
+    alert_lost: bool = Field(True, title="Contact lost while water was running")
+    alert_lost_minutes: float = Field(5, ge=1, le=240, title="Warn after (minutes)")
+    alert_silent: bool = Field(False, title="No news from the meter for long")
+    alert_counter: bool = Field(True, title="The meter's counter restarted or jumped")
     alert_battery: bool = Field(True, title="Meter battery low")
     alert_offline: bool = Field(True, title="Meter disconnected")
     alert_offline_minutes: float = Field(15, ge=1, le=1440, title="Warn after (minutes without readings)")
-    alert_fill: bool = Field(True, title="Freshwater fill: target reached or running very long")
+    alert_fill: bool = Field(True, title="Freshwater fill: target reached, contact lost or running very long")
+    fill_lost_minutes: float = Field(2, ge=0.5, le=30, title="During a fill, contact counts as lost after (minutes)")
+    fill_repeat_seconds: int = Field(60, ge=30, le=900, title="Repeat the warnings of a fill every (seconds)")
     fill_max_minutes: int = Field(120, ge=10, le=1440, title="A fill runs very long after (minutes)")
     announce_alerts: bool = Field(True, title="Speak water alerts on the announcement speakers")
     announce_fill: bool = Field(True, title="Speak the progress of a freshwater fill")
-    fill_notice_pct: float = Field(75, ge=0, le=99, title="Announce the fill at (%), 0 = not")
+    fill_info_marks: list[float] = Field([75], max_length=6, title="Tell the progress at (% of the planned water)")
+    fill_warn_marks: list[float] = Field([90, 95], max_length=6, title="Warn at (% of the planned water)")
+    fill_soon_minutes: float = Field(2, ge=0, le=30, title="Warn before the end (minutes, 0 = not)")
+    fill_urgent_minutes: float = Field(1, ge=0, le=15, title="Urgent before the end (minutes, 0 = not)")
     occupants: int | None = Field(None, ge=1, le=20, title="People in the RV",
                                   description="For the use per person. Empty: the adults and children in Atlas's family list.")
     address_name: str = Field("", max_length=40, title="Atlas may address (name, empty = nobody)")
@@ -116,6 +132,13 @@ class WaterSettings(BaseModel):
     @classmethod
     def _entity(cls, v: str | None) -> str | None:
         return (v or "").strip() or None
+
+    @field_validator("fill_info_marks", "fill_warn_marks")
+    @classmethod
+    def _marks(cls, v: list[float]) -> list[float]:
+        if any(not 1 <= x <= 99 for x in v):
+            raise ValueError("Use percentages from 1 to 99.")
+        return sorted(set(v))
 
     @field_validator("address_name")
     @classmethod
@@ -265,9 +288,14 @@ async def process(session: AsyncSession, registry, now: datetime | None = None) 
     """Take the current readings into account. False when Home Assistant cannot be read (nothing is assumed then)."""
     async with _lock:
         now = now or ha_cache.now()
-        if registry is None or not registry.is_enabled(HA) or (await connection_info(session, registry))["state"] != "connected":
+        if registry is None or not registry.is_enabled(HA):
             return False
         s = settings_from(registry)
+        if (await connection_info(session, registry))["state"] != "connected":
+            notices = await filltalk.progress(session, registry, s, now, None)  # somebody may be filling the tank right now
+            await session.commit()
+            await filltalk.deliver(session, registry, notices, now)
+            return False
         vals = await _values(session, s)
         row = await session.get(WaterState, 1, with_for_update=True)
         counter = _convert("total", vals["total"])
@@ -290,7 +318,7 @@ async def process(session: AsyncSession, registry, now: datetime | None = None) 
                 effects.append(engine.Note(now, "meter_changed", {"from": st.source, "to": s.total_entity}))
                 st = engine.State()
             st.source = s.total_entity
-        flow, _ = _flow_now(s, vals, now)
+        flow, stale = _flow_now(s, vals, now)
         continuous = False
         if st.last_at is not None and (now - st.last_at).total_seconds() > s.outage_seconds:
             missed = await _replay(session, registry, s, vals, st.last_at, now)
@@ -298,12 +326,14 @@ async def process(session: AsyncSession, registry, now: datetime | None = None) 
                 effects += engine.step(st, o, cfg)
             continuous = bool(missed)
         effects += engine.step(st, engine.Obs(now, counter, flow, _convert("session", vals["session"]), continuous), cfg)
+        if flow is not None:
+            st.fast_since = (st.fast_since or now) if flow >= s.alert_high_gpm else None
         await store.apply(session, effects, tz)
         row.data, row.timezone = st.dump(), tz.key
-        await fills.follow(session, registry, s, now)
-        notices = await alerts.fill_progress(session, registry, s, now, flow)
+        await fills.follow(session, registry, s, now, flow)
+        notices = await filltalk.progress(session, registry, s, now, flow, stale)
         await session.commit()
-    await alerts.speak(session, registry, notices, now)
+    await filltalk.deliver(session, registry, notices, now)
     return True
 
 
@@ -321,6 +351,16 @@ def _register_override() -> None:
 
 
 _register_override()
+
+
+def _own_messages() -> None:
+    from rvcc.modules import notifications
+
+    for key in (alerts.FILL, alerts.FILL_LOST):  # filltalk.py sends these itself, with repeats until the water is off
+        notifications.own_alerts(key)
+
+
+_own_messages()
 
 
 async def _broadcast() -> None:
@@ -388,14 +428,14 @@ async def snapshot(session: AsyncSession, registry, now: datetime | None = None)
         "estimated_gallons": report.r1(sum(pending.values())), "display": s.display(),
         "tracking_since": row.tracking_since if row else None,
         "alerts_paused_until": row.alerts_paused_until if row and row.alerts_paused_until and row.alerts_paused_until > now else None,
-        "totals": None, "stay": None, "fill": None, "suggested_fill": None,
+        "totals": None, "breakdown": None, "stay": None, "fill": None, "fresh": None, "suggested_fill": None,
     }
     tank = await fills.tank(session, registry, s)
     out["tank"] = {"name": tank.name, "pct": tank.pct, "capacity_gal": tank.capacity, "capacity_from": tank.capacity_from,
                    "target_pct": s.fill_target_pct}
     filling = await fills.active(session)
     if filling is not None:
-        out["fill"] = await fills.current(session, filling, tank, flow, now)
+        out["fill"] = await fills.current(session, filling, tank, flow, now, contact=status in ("online", "quiet") and not stale)
     hint = (await session.execute(select(WaterFill).where(WaterFill.status == "suggested")
                                   .order_by(WaterFill.started_at.desc()).limit(1))).scalars().first()
     if hint is not None:
@@ -404,16 +444,24 @@ async def snapshot(session: AsyncSession, registry, now: datetime | None = None)
         out["totals"] = await report.totals(session, now, tz, row.tracking_since, pending)
         midnight = datetime.combine(now.astimezone(tz).date(), datetime.min.time(), tz)
         today = out["totals"]["today"]
-        today |= report.divided(today["gallons"], await report.split(session, midnight, now + timedelta(seconds=1)))
+        soon = now + timedelta(seconds=1)
+        today |= await report.breakdown(session, today["gallons"], midnight, soon)
+        first, tot = midnight.date(), out["totals"]
+        since = {"month": datetime.combine(first.replace(day=1), datetime.min.time(), tz),
+                 "year": datetime.combine(first.replace(month=1, day=1), datetime.min.time(), tz), "lifetime": row.tracking_since - timedelta(seconds=1)}
+        out["breakdown"] = {k: {"gallons": tot[k], "estimated": tot["estimated"][k], **await report.breakdown(session, tot[k], at, soon)}
+                            for k, at in since.items()}
+        out["breakdown"]["today"] = {k: today[k] for k in ("gallons", "estimated", "fill_gallons", "direct_gallons", "unclassified_gallons")}
         window = await report.stay_window(session, registry, now)
         if window is not None:
             part = await report.between(session, window["since"], now)
             est = sum(v for h, v in pending.items() if h + timedelta(hours=1) > window["since"])
             total = report.r1(part["gallons"] + est)
             out["stay"] = {**window, **part, "gallons": total,
-                           **report.divided(total, await report.split(session, window["since"], now + timedelta(seconds=1))),
+                           **await report.breakdown(session, total, window["since"], now + timedelta(seconds=1)),
                            "estimated": report.r1(est),
                            "from_tracking": row.tracking_since > window["since"]}
+        out["fresh"] = await fresh.stock(session, tank, now, tz, out["fill"], out["totals"]["today"]["direct_gallons"] or 0.0)
     return out
 
 
@@ -490,8 +538,31 @@ async def edit_session(session_id: uuid.UUID, body: SessionEdit, request: Reques
 
 
 # ---- filling the freshwater tank ----
-class FillStart(BaseModel):
-    target_pct: float | None = Field(None, ge=10, le=100)
+class FillPlan(BaseModel):
+    """How far to fill: a level or a number of gallons. start_pct corrects what the tank sensor says (null: the sensor again)."""
+
+    target_pct: float | None = Field(None, ge=1, le=100)
+    target_gallons: float | None = Field(None, ge=0.5, le=1000)
+    start_pct: float | None = Field(None, ge=0, le=100)
+
+    @model_validator(mode="after")
+    def _one(self):
+        if self.target_pct is not None and self.target_gallons is not None:
+            raise ValueError("Choose a level or a number of gallons, not both.")
+        return self
+
+
+async def _plan(db: AsyncSession, f: WaterFill, body: FillPlan, t: fills.Tank) -> None:
+    if body.target_gallons is not None:
+        f.target_pct, f.target_gallons = None, body.target_gallons
+    elif body.target_pct is not None:
+        f.target_pct, f.target_gallons = body.target_pct, None
+    if body.start_pct is not None:
+        f.start_pct, f.start_from = body.start_pct, "person"
+        f.step_pct, f.step_gallons = t.pct, None  # what somebody saw counts from here on, until the sensor steps up again
+    elif "start_pct" in body.model_fields_set and f.start_from == "person":
+        f.start_pct, f.start_from = await fills.level_at(db, t.key, f.started_at), "sensor"
+    f.notices = [x for x in f.notices or [] if x in ("started", "flowing")]  # another plan: its marks are ahead again
 
 
 async def _changed(db: AsyncSession, reg) -> dict:
@@ -508,55 +579,67 @@ async def _active_fill(db: AsyncSession) -> WaterFill:
 
 
 @router.post("/fill/start")
-async def fill_start(request: Request, body: FillStart | None = None, user: User = Depends(require_role(Role.member)),
+async def fill_start(request: Request, body: FillPlan | None = None, user: User = Depends(require_role(Role.member)),
                      db: AsyncSession = Depends(get_db)) -> dict:
     """From now on incoming water is for the freshwater tank. It only labels water: nothing is opened."""
     reg = request.app.state.registry
-    s = settings_from(reg)
+    s, body = settings_from(reg), body or FillPlan()
     async with _lock:
-        if await db.get(WaterState, 1) is None:
+        row = await db.get(WaterState, 1)
+        if row is None:
             raise HTTPException(409, detail={"code": "not_tracking", "message": "The meter has not reported yet."})
         if await fills.active(db) is not None:
             raise HTTPException(409, detail={"code": "fill_running", "message": "A freshwater fill is already running."})
         t = await fills.tank(db, reg, s)
         again = await fills.unfinished(db, s, ha_cache.now())
         if again is not None:  # finished by mistake: the same water is still running
-            again.status, again.ended_at, again.ended_by, again.end_pct = "active", None, None, None
-            again.target_pct = (body.target_pct if body else None) or again.target_pct or s.fill_target_pct
-            again.notices = [x for x in again.notices or [] if x != "complete"]
+            again.status, again.ended_at, again.ended_by, again.end_pct, again.est_end_pct = "active", None, None, None, None
+            await _plan(db, again, body, t)
             await db.flush()
             return await _changed(db, reg)
-        await fills.begin(db, WaterFill(id=uuid.uuid4(), status="active", source="manual", started_at=ha_cache.now(), start_pct=t.pct,
-                         capacity_gal=t.capacity, target_pct=(body.target_pct if body else None) or s.fill_target_pct, created_by=user.id))
-        await fills.follow(db, reg, s, ha_cache.now())
+        f = WaterFill(id=uuid.uuid4(), status="active", source="manual", started_at=ha_cache.now(), start_pct=t.pct,
+                      start_from="sensor" if t.pct is not None else None, capacity_gal=t.capacity, target_pct=s.fill_target_pct,
+                      counter_start=(row.data or {}).get("counter"), notices=[], created_by=user.id)
+        await _plan(db, f, body, t)
+        await fills.begin(db, f)
+        now = ha_cache.now()
+        await fills.follow(db, reg, s, now)
+        notices = filltalk.started(s, f, await fills.current(db, f, t, None, now))
+        await db.commit()
+        await filltalk.deliver(db, reg, notices, now)
         return await _changed(db, reg)
 
 
 @router.patch("/fill")
-async def fill_target(request: Request, body: FillStart, _: User = Depends(require_role(Role.member)),
+async def fill_target(request: Request, body: FillPlan, _: User = Depends(require_role(Role.member)),
                       db: AsyncSession = Depends(get_db)) -> dict:
     async with _lock:
         f = await _active_fill(db)
-        f.target_pct = body.target_pct or f.target_pct
-        return await _changed(db, request.app.state.registry)
+        reg = request.app.state.registry
+        await _plan(db, f, body, await fills.tank(db, reg, settings_from(reg)))
+        return await _changed(db, reg)
 
 
 @router.post("/fill/{action}")
-async def fill_end(action: Literal["stop", "cancel"], request: Request, _: User = Depends(require_role(Role.member)),
+async def fill_end(action: Literal["stop", "cancel", "pause", "resume"], request: Request, _: User = Depends(require_role(Role.member)),
                    db: AsyncSession = Depends(get_db)) -> dict:
-    """stop keeps the fill; cancel gives its water back to general usage."""
+    """stop keeps the fill; cancel gives its water back to general usage. A pause only holds back progress messages and the
+    automatic end: the water is still counted, and reaching the target still raises its alert."""
     reg = request.app.state.registry
     now, notices = ha_cache.now(), []
     async with _lock:
         f = await _active_fill(db)
         if action == "stop":
             await fills.finish(db, f, now, "person", (await fills.tank(db, reg, settings_from(reg))).pct)
-            notices = await alerts.fill_finished(db, settings_from(reg), f)
+            notices = await filltalk.finished(db, settings_from(reg), f, now)
+        elif action in ("pause", "resume"):
+            f.paused_at = (f.paused_at or now) if action == "pause" else None
         else:
             await fills.release(db, f)
             f.status, f.ended_at, f.ended_by = "cancelled", now, "person"
+            notices = filltalk.cancelled(f)
         out = await _changed(db, reg)
-    await alerts.speak(db, reg, notices, now)
+    await filltalk.deliver(db, reg, notices, now)
     return out
 
 
@@ -586,11 +669,17 @@ async def list_fills(limit: int = Query(20, ge=1, le=200), _: User = Depends(cur
 
 
 @router.post("/fills/{fill_id}/{answer}")
-async def answer_fill(fill_id: uuid.UUID, answer: Literal["confirm", "dismiss"], request: Request,
+async def answer_fill(fill_id: uuid.UUID, answer: Literal["confirm", "dismiss", "release"], request: Request,
                       user: User = Depends(require_role(Role.member)), db: AsyncSession = Depends(get_db)) -> dict:
-    """Was the suggested fill one?"""
+    """Was the suggested fill one? release: a finished fill was none after all, and its water becomes ordinary use."""
     async with _lock:
         f = await db.get(WaterFill, fill_id)
+        if answer == "release":
+            if f is None or f.status != "done":
+                raise HTTPException(404, detail={"code": "not_found", "message": "This is not a finished fill."})
+            await fills.release(db, f)
+            f.status = "cancelled"
+            return await _changed(db, request.app.state.registry)
         if f is None or f.status != "suggested":
             raise HTTPException(404, detail={"code": "not_found", "message": "This suggestion was already answered."})
         rows = (await db.execute(select(WaterSession).where(WaterSession.fill_id == f.id))).scalars().all()
@@ -606,7 +695,14 @@ async def answer_fill(fill_id: uuid.UUID, answer: Literal["confirm", "dismiss"],
 async def stay_stats(request: Request, _: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict:
     """Water per campground stay (current and past), keyed by the stay's id."""
     reg = request.app.state.registry
-    return {"stays": await stays.stats(db, reg, ha_cache.now(), settings_from(reg)), "display": settings_from(reg).display()}
+    return {"stays": await stays.stats(db, reg, ha_cache.now()), "display": settings_from(reg).display()}
+
+
+@router.get("/places")
+async def place_stats(request: Request, _: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict:
+    """Water per stop of the RV's trips, newest first."""
+    reg = request.app.state.registry
+    return {"places": await stays.places(db, reg, ha_cache.now())}
 
 
 async def _people(db: AsyncSession, reg, s: WaterSettings) -> tuple[int | None, str | None]:
@@ -679,12 +775,13 @@ async def diagnostics(request: Request, _: User = Depends(current_user), db: Asy
                          "value": report.r1(_convert(m, v), 3), "reported_at": v.reported_at if v else None})
     events = (await db.execute(select(WaterEvent).order_by(WaterEvent.at.desc(), WaterEvent.id.desc()).limit(20))).scalars()
     row = await db.get(WaterState, 1)
-    return {"entities": entities, "counter": (row.data or {}).get("counter") if row else None,
+    return {"entities": entities, "accounting": await report.accounting(db, row, engine.pending(engine.State.load(row.data), ha_cache.now())) if row else None,
+            "last_contact": _reported(vals), "battery": _convert("battery", vals["battery"]), "counter": (row.data or {}).get("counter") if row else None,
             "events": [{"at": e.at, "kind": e.kind, "detail": e.detail} for e in events]}
 
 
 manifest = ModuleManifest(
-    id=MODULE, name="Water meter", version="0.43.0",
+    id=MODULE, name="Water meter", version="0.46.0",
     description="Water entering the RV, from a flow meter in Home Assistant: live flow, sessions, daily totals and "
                 "history. Monitoring only.",
     depends_on=("control_center", HA), settings_model=WaterSettings,

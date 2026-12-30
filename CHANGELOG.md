@@ -4,6 +4,22 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.46.0] - 2026-12-30
+Water management: smart fills, freshwater left, more alerts.
+
+### Added
+- **Smart freshwater fill:** targets of 25 to 100%, your own percentage or gallons, a level entered by hand, time left and finishing time, pause, and changing the target while it runs. Migration 0037.
+- **Fill messages** through Notifications: started, flowing, 75, 90 and 95% of the planned water, two minutes and one minute left, target reached. While water runs past the target a critical message repeats every 60 seconds until the flow stops. Marking it as seen does not end that.
+- **Freshwater left:** estimated gallons, percent and days left, and the usual use per day from the tank.
+- **Where it went:** city water used directly, tank fills and unclassified water, always adding up to the total. Water per place from Trips.
+- **More alerts:** very high flow, water that keeps starting and stopping, a possible slow leak, contact lost while water ran, contact lost during a fill (critical), a counter that restarted or jumped, and out-of-date readings (off by default).
+- **Meter diagnostics:** confirmed and estimated gallons, last confirmation, and a check of everything counted against the counter.
+
+### Changed
+- Water that runs past a fill's target is now a critical alert. It stays up until the water stops, also after *Finish fill*.
+- The tank's capacity comes from RV info first, then from the tank's own settings.
+- The setting *Announce the fill at (%)* is replaced by separate marks for progress and warnings.
+
 ## [0.45.0] - 2026-12-30
 Atlas notifications. See [docs/NOTIFICATIONS.md](docs/NOTIFICATIONS.md).
 

@@ -94,7 +94,16 @@ class WaterFill(Base):
     # The last time the stepped sensor went up during this fill, and the gallons added by then.
     step_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
     step_gallons: Mapped[float | None] = mapped_column(Float, nullable=True)
-    notices: Mapped[list[str]] = mapped_column(JsonType, default=list, server_default="[]")  # already announced: level, complete
+    notices: Mapped[list[str]] = mapped_column(JsonType, default=list, server_default="[]")  # already announced (filltalk.py)
+    start_from: Mapped[str | None] = mapped_column(String(8), nullable=True)  # who said start_pct: sensor or person
+    target_gallons: Mapped[float | None] = mapped_column(Float, nullable=True)  # instead of target_pct
+    counter_start: Mapped[float | None] = mapped_column(Float, nullable=True)  # the meter's cumulative counter at the start
+    flow_avg: Mapped[float | None] = mapped_column(Float, nullable=True)  # smoothed flow, for the time left
+    flow_avg_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    paused_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reached_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # when the target was reached with water running
+    notice_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # when progress was last announced
+    est_end_pct: Mapped[float | None] = mapped_column(Float, nullable=True)  # the estimated level when it ended
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("core_users.id", ondelete="SET NULL"), nullable=True)
 
 

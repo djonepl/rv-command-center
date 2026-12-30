@@ -114,6 +114,7 @@ class State:
     flow: float | None = None
     flow_at: datetime | None = None
     once: float | None = None
+    fast_since: datetime | None = None  # the flow has been above the limit for a high flow since then
     session: Session | None = None
     awaiting: Session | None = None  # finished, but the counter has not moved for it yet
 
@@ -129,7 +130,7 @@ class State:
     @classmethod
     def load(cls, data: dict | None) -> "State":
         data = dict(data or {})
-        times = {"last_at", "lost_at", "confirmed_at", "changed_at", "drop_since", "flow_at", "started_at", "since", "ended_at"}
+        times = {"last_at", "lost_at", "confirmed_at", "changed_at", "drop_since", "flow_at", "fast_since", "started_at", "since", "ended_at"}
 
         def parse(d: dict, kind):
             known = {k: v for k, v in d.items() if k in kind.__dataclass_fields__}
