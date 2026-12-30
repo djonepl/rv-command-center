@@ -29,6 +29,8 @@ RECENT_TRAFFIC = timedelta(minutes=7)
 IDENTITY_CURRENT = timedelta(minutes=10)  # how current an IP's owner must be to credit it a MAC-less FAILED entry
 ROUTER_FRESH = timedelta(seconds=120)
 NB = "nb:"  # online_source prefix for neighbor observations; online_at holds the observation time
+# How the router's last list said each device is connected ("2.4G", "5G", "cable", ...). Only kept in memory, for Household presence.
+connection: dict[str, str] = {}
 STATES = ("online", "recent", "offline", "unknown")
 LABELS = {"online": "Online", "recent": "Recently active", "offline": "Offline", "unknown": "Unknown"}
 
@@ -141,6 +143,7 @@ async def update_from_router(session: AsyncSession, clients, now: datetime, rout
     if not items and not isinstance(clients, (dict, list)):
         return None
     online_macs: set[str] = set()
+    connection.clear()
     for c in items:
         mac = clean_mac(str(c.get("mac", "")))
         if not mac:
@@ -161,6 +164,7 @@ async def update_from_router(session: AsyncSession, clients, now: datetime, rout
         dev.router_online = online
         if online:
             online_macs.add(mac)
+            connection[mac] = str(c.get("iface") or "")[:20]
             dev.router_seen_at = now
             if _num(c.get("rx")) + _num(c.get("tx")) > 500:  # bytes per second right now
                 dev.last_activity_at = now

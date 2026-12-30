@@ -329,7 +329,7 @@ async def deliver(session: AsyncSession, registry, notices: list, now: datetime)
         if isinstance(n, Over) or n.kind != "progress":
             continue
         await ann.queue_text(session, n.text, None, kind="manual", severity="info" if n.severity == "info" else "warning",
-                             event_id=n.event_id if n.severity != "urgent" else None, authored=n.severity == "urgent", now=now,
+                             event_id=n.event_id if n.severity != "urgent" else None, authored=n.severity == "urgent", now=now, urgency=n.severity,
                              values={**n.values, **({"person": n.person} if n.person else {})})
 
 

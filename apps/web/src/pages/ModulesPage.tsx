@@ -35,6 +35,7 @@ const CUSTOM_SETTINGS: Record<string, (m: ModuleInfo) => ReactNode> = {
   outlets: (m) => <><ModuleSettings module={m} /><OutletsSettingsEditor /></>,
   announcements: (m) => <><ModuleSettings module={m} /><AnnouncementsSettingsEditor /></>,
   email_reports: (m) => <><ModuleSettings module={m} /><RecipientsSettings /></>,
+  presence: () => <p><Link to="/settings/presence" className="button-link">Open Settings › Presence</Link></p>,
   notifications: () => <p><Link to="/settings/notifications" className="button-link">Open Settings › Notifications</Link></p>,
   atlas: () => <p><Link to="/settings/atlas" className="button-link">Open Settings › Atlas</Link></p>,
   sonos: (m) => <><ModuleSettings module={m} /><SonosSettingsEditor /></>,

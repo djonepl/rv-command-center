@@ -80,6 +80,7 @@ A speaker's own message, when set, replaces the severity template for new and es
   nothing. Handled event ids and the highest severity announced per alert and speaker are stored.
 - **Cool-down** (default 10 min, per speaker): an alert that clears and comes straight back (same
   alert key) is not announced again within the cool-down. Shown in history as skipped.
+- **Nobody home:** only critical alerts are spoken ([PRESENCE.md](PRESENCE.md)).
 - **Quiet hours** (per speaker, local time of the RV, may run across midnight such as 22:00–07:00):
   only critical alerts and their reminders play (or nothing, if set so). Skipped ones are recorded
   and not played later.

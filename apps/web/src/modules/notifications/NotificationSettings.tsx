@@ -104,7 +104,7 @@ function Urgency({ s, save }: { s: Settings; save: Save }) {
   );
 }
 
-function NumberSetting({ label, hint, value, min, max, save }: { label: string; hint: string; value: number; min: number; max: number; save: (v: number) => void }) {
+export function NumberSetting({ label, hint, value, min, max, save }: { label: string; hint: string; value: number; min: number; max: number; save: (v: number) => void }) {
   const [draft, setDraft] = useState<string | null>(null);
   const commit = () => {
     const v = Math.round(Number(draft));

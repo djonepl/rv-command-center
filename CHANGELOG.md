@@ -4,6 +4,20 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-30
+Household presence: Atlas knows when nobody is home. Also a look around after you leave, a welcome when you are back, and Pet Mode. Set-up: [docs/PRESENCE.md](docs/PRESENCE.md).
+
+### Added
+- **Household presence:** a page, a dashboard card and *Settings › Presence*. Choose whose phones count (enabled, optional, several per person). RVCC decides from the access points and the router lists it reads already, handles private Wi-Fi addresses, and says *Not sure* when the monitoring doesn't work. Home or Away can be set by hand for a while. Everybody can keep their coming and going private.
+- **After everyone has left** RVCC checks awnings, weather, water, leaks, doors, shore power, temperature and urgent alerts, and sends one message if something needs attention. *Check now* does the same before you go.
+- **Welcome home** (off by default) with what happened meanwhile, once per return.
+- **Pet Mode:** watches temperature, shore power, inverter, battery and optionally the air conditioner, with alerts that repeat and escalate. It does not replace an independent temperature alarm.
+- Notification categories *Pet Mode*, *Checks after everyone has left* and *Welcome home*.
+- Migration 0042: new tables only.
+
+### Changed
+- Once a phone is set up under *Settings › Presence*, the speakers only say critical alerts while everyone is away or RVCC is not sure. Phones then also get information, unless somebody chose a level for that category. Without a phone nothing changes.
+
 ## [0.53.0] - 2026-12-30
 Equipment: the truck, truck and RV hitched together, and scale weighings. Set-up: [docs/EQUIPMENT.md](docs/EQUIPMENT.md).
 

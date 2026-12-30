@@ -12,6 +12,7 @@ import { LightingRegistryPage } from "../modules/compass/LightingRegistry";
 import { SmartDevicesSettings } from "../modules/smart_devices/SensorsPage";
 import { AtlasPage } from "../modules/atlas/AtlasPage";
 import { NotificationSettings } from "../modules/notifications/NotificationSettings";
+import { PresenceSettings } from "../modules/presence/PresenceSettings";
 import { Notices } from "../modules/notifications/Notices";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { AtlasChat } from "../modules/atlas/chat/AtlasChat";
@@ -36,6 +37,8 @@ function navFor(user: User, modules: ModuleInfo[]): NavItem[] {
           ? [{ id: "devices-settings", label: "Devices", path: "/settings/devices", icon: "sensor", section: "settings" as const }] : []),
         ...(modules.some((m) => m.id === "atlas" && m.enabled)
           ? [{ id: "atlas-settings", label: "Atlas", path: "/settings/atlas", icon: "speaker", section: "settings" as const }] : []),
+        ...(modules.some((m) => m.id === "presence" && m.enabled)
+          ? [{ id: "presence-settings", label: "Presence", path: "/settings/presence", icon: "home", section: "settings" as const }] : []),
         ...(modules.some((m) => m.id === "notifications" && m.enabled)
           ? [{ id: "notifications-settings", label: "Notifications", path: "/settings/notifications", icon: "bell", section: "settings" as const }] : []),
         { id: "users", label: "Users", path: "/settings/users", icon: "users", section: "settings" },
@@ -190,6 +193,7 @@ export function Shell({ user, theme, setTheme }: { user: User; theme: Theme; set
                   <Route path="/settings/lighting" element={list.find((m) => m.id === "compass")?.enabled ? <LightingRegistryPage /> : <DisabledNotice module={list.find((m) => m.id === "compass")} />} />
                   <Route path="/settings/devices" element={list.find((m) => m.id === "smart_devices")?.enabled ? <SmartDevicesSettings /> : <DisabledNotice module={list.find((m) => m.id === "smart_devices")} />} />
                   <Route path="/settings/atlas" element={list.find((m) => m.id === "atlas")?.enabled ? <AtlasPage /> : <DisabledNotice module={list.find((m) => m.id === "atlas")} />} />
+                  <Route path="/settings/presence" element={list.find((m) => m.id === "presence")?.enabled ? <PresenceSettings /> : <DisabledNotice module={list.find((m) => m.id === "presence")} />} />
                   <Route path="/settings/notifications" element={list.find((m) => m.id === "notifications")?.enabled ? <NotificationSettings /> : <DisabledNotice module={list.find((m) => m.id === "notifications")} />} />
                   <Route path="/settings/users" element={<UsersPage />} />
                   <Route path="/settings/audit" element={<AuditPage />} />

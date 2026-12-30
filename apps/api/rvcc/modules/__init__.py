@@ -6,7 +6,7 @@ from rvcc.core.contract import ModuleManifest
 CATEGORIES: dict[str, str] = {
     "control_center": "Apps", "checklist": "Apps",
     "alerts": "Alerts & notifications", "announcements": "Alerts & notifications",
-    "email_reports": "Alerts & notifications", "notifications": "Alerts & notifications", "atlas": "Alerts & notifications",
+    "email_reports": "Alerts & notifications", "notifications": "Alerts & notifications", "presence": "Alerts & notifications", "atlas": "Alerts & notifications",
     "power": "Power & tanks", "tbb_power": "Power & tanks", "propane": "Power & tanks", "rv_sensors": "Power & tanks", "water": "Power & tanks",
     "compass": "RV systems & smart home", "homeassistant": "RV systems & smart home", "outlets": "RV systems & smart home",
     "cameras": "RV systems & smart home", "sonos": "RV systems & smart home",
@@ -37,6 +37,7 @@ def builtin_manifests() -> list[ModuleManifest]:
     from rvcc.modules.notifications import manifest as notifications
     from rvcc.modules.outlets import manifest as outlets
     from rvcc.modules.power import manifest as power
+    from rvcc.modules.presence import manifest as presence
     from rvcc.modules.propane import manifest as propane
     from rvcc.modules.reservations import manifest as reservations
     from rvcc.modules.shopping import manifest as shopping
@@ -52,7 +53,7 @@ def builtin_manifests() -> list[ModuleManifest]:
     from rvcc.modules.weather import manifest as weather
 
     manifests = [control_center, checklist, power, rv_sensors, location, weather, network, starlink, unifi, reservations, trips, maintenance, rv_info,
-            homeassistant, propane, tbb_power, compass, awnings, water, smart_devices, shopping, cameras, outlets, sonos, automations, alerts, announcements, atlas, notifications, email_reports]
+            homeassistant, propane, tbb_power, compass, awnings, water, smart_devices, shopping, cameras, outlets, sonos, automations, alerts, announcements, atlas, notifications, presence, email_reports]
     for m in manifests:
         if m.category == "Other":
             m.category = CATEGORIES.get(m.id, "Other")
