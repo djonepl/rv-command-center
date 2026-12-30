@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -94,3 +94,12 @@ class LayoutIn(BaseModel):
 
 class LayoutOut(LayoutIn):
     pass
+
+
+class MobilePrefs(BaseModel):
+    """What one person picked on their phone. Separate from the dashboard layout, which all screens share."""
+
+    # Compass light keys in order. Empty = the first lights of the dashboard.
+    favorite_lights: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(default_factory=list, max_length=5)
+    # Floor plan layers that are switched off. New layers are therefore visible.
+    hidden_layers: list[Annotated[str, Field(min_length=1, max_length=40)]] = Field(default_factory=list, max_length=40)

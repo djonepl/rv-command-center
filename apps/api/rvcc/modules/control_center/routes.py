@@ -14,7 +14,7 @@ from rvcc.db import get_db
 from . import telemetry
 from .models import Equipment, Layout
 from .schemas import (
-    KIND_MODULE, EquipmentIn, EquipmentOut, EquipmentReadingOut, LayoutIn, LayoutOut, ReadingOut,
+    KIND_MODULE, EquipmentIn, EquipmentOut, EquipmentReadingOut, LayoutIn, LayoutOut, MobilePrefs, ReadingOut,
 )
 
 router = APIRouter(prefix="/api/control-center", tags=["control-center"])
@@ -183,3 +183,22 @@ async def put_layout(body: LayoutIn, user: User = Depends(current_user), db: Asy
     layout.order, layout.hidden, layout.wide, layout.half = body.order, body.hidden, body.wide, half
     await db.commit()
     return LayoutOut(order=layout.order, hidden=layout.hidden, wide=layout.wide, half=layout.half)
+
+
+@router.get("/mobile", response_model=MobilePrefs)
+async def get_mobile(user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
+    layout = await db.get(Layout, user.id)
+    return MobilePrefs(**((layout.mobile if layout else None) or {}))
+
+
+@router.patch("/mobile", response_model=MobilePrefs)
+async def patch_mobile(body: MobilePrefs, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
+    """Changes only the fields that were sent: favorites and floor plan layers are saved from different places."""
+    layout = await db.get(Layout, user.id)
+    if layout is None:
+        layout = Layout(user_id=user.id, order=[], hidden=[])
+        db.add(layout)
+    sent = {k: list(dict.fromkeys(v)) for k, v in body.model_dump(exclude_unset=True).items()}
+    layout.mobile = {**(layout.mobile or {}), **sent}
+    await db.commit()
+    return MobilePrefs(**layout.mobile)

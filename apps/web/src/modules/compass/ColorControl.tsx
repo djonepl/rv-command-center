@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, errorMessage, post } from "../../core/api";
+import { pointIn, useRotation } from "../../core/rotation";
 import { shownState, useCommand, type CommandVars } from "./data";
 import type { DeviceNow, LightPreset } from "./types";
 
@@ -50,6 +51,7 @@ function ColorWheel({ value, disabled, onPick, onCommit }: {
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const dragging = useRef<[number, number] | null>(null);
+  const turned = useRotation();
   useEffect(() => {
     const cv = ref.current;
     const ctx = cv?.getContext("2d");
@@ -74,10 +76,10 @@ function ColorWheel({ value, disabled, onPick, onCommit }: {
     ctx.putImageData(img, 0, 0);
   }, []);
   const at = (e: RPointerEvent): [number, number] | null => {
-    const rect = ref.current?.getBoundingClientRect();
-    if (!rect) return null;
-    const r = rect.width / 2;
-    const dx = e.clientX - rect.left - r, dy = e.clientY - rect.top - r;
+    if (!ref.current) return null;
+    const p = pointIn(e, ref.current, turned);
+    const r = p.width / 2;
+    const dx = p.x - r, dy = p.y - r;
     const s = Math.min(1, Math.sqrt(dx * dx + dy * dy) / r);
     const h = ((Math.atan2(dy, dx) * 180) / Math.PI + 360) % 360;
     return [Math.round(h), Math.round(s * 100)];

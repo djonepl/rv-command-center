@@ -251,3 +251,20 @@ async def test_tv_backgrounds_address(admin, make_client):
     for bad in ["http://me:secret@apps.home/", "http://apps.home/?key=1", "ftp://apps.home/", "//apps.home/", "javascript:alert(1)", "apps.home"]:
         assert (await put(bad)).status_code == 422, bad
     assert (await admin.get("/api/control-center/settings")).json()["tv_backgrounds_url"] == ""
+
+
+async def test_mobile_prefs_are_per_user_and_apart_from_the_layout(admin, make_client):
+    url = "/api/control-center/mobile"
+    assert (await admin.get(url)).json() == {"favorite_lights": [], "hidden_layers": []}
+    r = await admin.patch(url, json={"favorite_lights": ["kitchen_ceiling", "porch_light", "kitchen_ceiling"]})
+    assert r.status_code == 200 and r.json()["favorite_lights"] == ["kitchen_ceiling", "porch_light"]
+    # Each part is saved by itself, and saving the dashboard layout leaves both alone.
+    await admin.patch(url, json={"hidden_layers": ["cameras"]})
+    await admin.put("/api/control-center/layout", json={"order": ["power.card"], "hidden": []})
+    assert (await admin.get(url)).json() == {"favorite_lights": ["kitchen_ceiling", "porch_light"], "hidden_layers": ["cameras"]}
+    assert (await admin.get("/api/control-center/layout")).json()["order"] == ["power.card"]
+    assert (await admin.patch(url, json={"favorite_lights": list("abcdef")})).status_code == 422
+    await admin.post("/api/users", json={"username": "kid", "display_name": "Kid", "password": "kid-pass-12", "role": "viewer"})
+    kid = await make_client("kid", "kid-pass-12")
+    assert (await kid.get(url)).json()["favorite_lights"] == []
+    assert (await kid.patch(url, json={"hidden_layers": ["leaks"]})).status_code == 200

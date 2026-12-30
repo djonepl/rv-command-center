@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { pointIn, useRotation } from "../../core/rotation";
 
 export interface Series { key: string; name: string; color: string; points: [number, number][] }
 
@@ -44,6 +45,7 @@ export function LineChart({ series, start, end, yMin, yMax, format, gapMs = 3 * 
   const ref = useRef<SVGSVGElement>(null);
   const [box, W] = useWidth();
   const [hover, setHover] = useState<number | null>(null);
+  const turned = useRotation();
   const x = (t: number) => PAD.l + ((t - start) / Math.max(1, end - start)) * (W - PAD.l - PAD.r);
   const y = (v: number) => PAD.t + (1 - (v - yMin) / Math.max(1e-9, yMax - yMin)) * (H - PAD.t - PAD.b);
   const path = (pts: [number, number][]) => {
@@ -56,8 +58,8 @@ export function LineChart({ series, start, end, yMin, yMax, format, gapMs = 3 * 
   };
   const empty = series.every((s) => s.points.length === 0);
   const onMove = (e: PointerEvent<SVGSVGElement>) => {
-    const r = ref.current!.getBoundingClientRect();
-    const px = ((e.clientX - r.left) / r.width) * W;
+    const at = pointIn(e, ref.current!, turned);
+    const px = (at.x / at.width) * W;
     if (px < PAD.l || px > W - PAD.r) return setHover(null);
     setHover(start + ((px - PAD.l) / (W - PAD.l - PAD.r)) * (end - start));
   };
