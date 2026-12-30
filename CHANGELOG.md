@@ -4,6 +4,17 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.43.0] - 2026-12-29
+Water usage, Phase 2: patterns and export.
+
+### Added
+- **Patterns** on the Water usage page: a heatmap by weekday and hour, today, this week and this month against the same point before, rolling 7- and 30-day averages, use by category, the highest day, and the average session.
+- **Per person and day.** The number of people comes from Atlas's family list, or from a setting.
+- **CSV export** of all sessions and days.
+
+### Changed
+- Averages leave out days on which the meter was not read for more than a tenth of the day.
+
 ## [0.42.0] - 2026-12-29
 Water usage, Phase 2: alerts and Atlas.
 

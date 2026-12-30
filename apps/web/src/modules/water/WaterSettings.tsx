@@ -100,6 +100,10 @@ export function WaterSettings() {
           <select value={String(draft.volume_unit ?? "gal")} onChange={(e) => set("volume_unit", e.target.value)}><option value="gal">Gallons</option><option value="L">Liters</option></select></label>
         <label className="field"><span>Time zone for days (empty: the RV's own)</span><input value={String(draft.timezone ?? "")} placeholder="America/Chicago" onChange={(e) => set("timezone", e.target.value)} /></label>
       </div>
+      <h3>PER PERSON</h3>
+      <div className="pt-form-grid">
+        <label className="field"><span>People in the RV</span><input type="number" min={1} max={20} value={String(draft.occupants ?? "")} placeholder="From Atlas's family list" onChange={(e) => set("occupants", e.target.value === "" ? null : Number(e.target.value))} /></label>
+      </div>
       <h3>FRESHWATER FILLING</h3>
       <div className="pt-form-grid">
         {FILLING.map((n) => (

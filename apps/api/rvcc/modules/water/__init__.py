@@ -11,15 +11,17 @@ which reading is a setting.
 """
 
 import asyncio
+import csv
+import io
 import logging
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, field_validator, model_validator
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from rvcc.adapters import AdapterError
@@ -35,7 +37,7 @@ from rvcc.modules.homeassistant import MODULE as HA
 from rvcc.modules.homeassistant import NotSetUp, connection_info, history_points, refresh_watched
 from rvcc.modules.homeassistant import cache as ha_cache
 
-from . import alerts, engine, fills, report, stays, store, units
+from . import alerts, analytics, engine, fills, report, stays, store, units
 from .models import WaterEvent, WaterFill, WaterSession, WaterState
 
 log = logging.getLogger("rvcc.water")
@@ -100,6 +102,8 @@ class WaterSettings(BaseModel):
     announce_alerts: bool = Field(True, title="Speak water alerts on the announcement speakers")
     announce_fill: bool = Field(True, title="Speak the progress of a freshwater fill")
     fill_notice_pct: float = Field(75, ge=0, le=99, title="Announce the fill at (%), 0 = not")
+    occupants: int | None = Field(None, ge=1, le=20, title="People in the RV",
+                                  description="For the use per person. Empty: the adults and children in Atlas's family list.")
     address_name: str = Field("", max_length=40, title="Atlas may address (name, empty = nobody)")
     volume_unit: Literal["gal", "L"] = Field("gal", title="Show volumes in")
     volume_decimals: int = Field(2, ge=0, le=4, title="Decimals for sessions and days")
@@ -605,6 +609,51 @@ async def stay_stats(request: Request, _: User = Depends(current_user), db: Asyn
     return {"stays": await stays.stats(db, reg, ha_cache.now(), settings_from(reg)), "display": settings_from(reg).display()}
 
 
+async def _people(db: AsyncSession, reg, s: WaterSettings) -> tuple[int | None, str | None]:
+    """How many live here: the setting, else the people in Atlas's family list."""
+    if s.occupants:
+        return s.occupants, "setting"
+    if not reg.is_enabled("atlas"):
+        return None, None
+    from rvcc.modules.atlas.models import FamilyMember
+
+    n = await db.scalar(select(func.count()).select_from(FamilyMember).where(FamilyMember.role.in_(("adult", "child"))))
+    return (n, "family") if n else (None, None)
+
+
+@router.get("/analytics")
+async def get_analytics(request: Request, days: int = Query(30, ge=7, le=365), with_fills: bool = False,
+                        _: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict:
+    """When and for what water is used, comparisons and averages. Without tank fills unless asked for."""
+    reg = request.app.state.registry
+    s, row, now = settings_from(reg), await db.get(WaterState, 1), ha_cache.now()
+    if row is None:
+        return {"tracking_since": None}
+    people, source = await _people(db, reg, s)
+    out = await analytics.analytics(db, now, await local_zone(db, reg, s, row.timezone), row.tracking_since, days, with_fills, people,
+                                    engine.pending(engine.State.load(row.data), now))
+    return {**out, "tracking_since": row.tracking_since, "people_from": source, "display": s.display()}
+
+
+@router.get("/export/{what}.csv")
+async def export(what: Literal["sessions", "days"], request: Request, start: date | None = None, end: date | None = None,
+                 _: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> Response:
+    """Everything recorded, or the days from start to end (both included)."""
+    reg = request.app.state.registry
+    row = await db.get(WaterState, 1)
+    tz = await local_zone(db, reg, settings_from(reg), row.timezone if row else None)
+    today = ha_cache.now().astimezone(tz).date()
+    first, last = start or (row.tracking_since.astimezone(tz).date() if row else today), min(end or today, today)
+    if what == "sessions":
+        rows = await analytics.session_rows(db, analytics.midnight(first, tz), analytics.midnight(last + timedelta(days=1), tz), tz)
+    else:
+        rows = await analytics.day_rows(db, first, last, tz)
+    buf = io.StringIO()
+    csv.writer(buf).writerows(rows)
+    return Response(buf.getvalue(), media_type="text/csv",
+                    headers={"Content-Disposition": f'attachment; filename="water-{what}-{first}-to-{last}.csv"'})
+
+
 @router.post("/refresh")
 async def refresh(request: Request, _: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict:
     """Read the entities from Home Assistant now. The meter itself reports when it wants to: nothing is sent to it."""
@@ -635,7 +684,7 @@ async def diagnostics(request: Request, _: User = Depends(current_user), db: Asy
 
 
 manifest = ModuleManifest(
-    id=MODULE, name="Water meter", version="0.42.0",
+    id=MODULE, name="Water meter", version="0.43.0",
     description="Water entering the RV, from a flow meter in Home Assistant: live flow, sessions, daily totals and "
                 "history. Monitoring only.",
     depends_on=("control_center", HA), settings_model=WaterSettings,

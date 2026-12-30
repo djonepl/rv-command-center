@@ -530,9 +530,25 @@ async def test_health_indicators(archive, fixed_now):
 
 
 # ---- API ----------------------------------------------------------------------------------------
-async def _seed_usage(tmp_path):
+@pytest.fixture
+def midday(monkeypatch):
+    """Usage tracking's clock says 12:00 UTC today. The seed is a few minutes old, so with the real
+    clock it belonged to yesterday, and "today" was empty, whenever the tests ran just after midnight."""
+    from rvcc.modules.network.tracking import timeline
+    noon = datetime.now(UTC).replace(hour=12, minute=0, second=0, microsecond=0)
+
+    class Midday(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return noon.astimezone(tz) if tz else noon.replace(tzinfo=None)
+
+    for module in (importer, report, retention, timeline):
+        monkeypatch.setattr(module, "datetime", Midday)
+    return noon
+
+
+async def _seed_usage(tmp_path, now: datetime):
     """Recent usage: Starlink 3.2 GB, Cellular 0.55 GB, LAN lots (never counted), one device."""
-    now = datetime.now(UTC).replace(microsecond=0)
     t = int(now.timestamp())
     a = FakeArchive(tmp_path / "seed.sqlite")
     a.wan(t - 120, eth0=(10**9, 10**8), rmnet_mhi0=(10**9, 10**8), **{"br-lan": (10**9, 10**9)})
@@ -547,8 +563,8 @@ async def _seed_usage(tmp_path):
     return now
 
 
-async def test_api_overview_history_devices(admin, tmp_path):
-    await _seed_usage(tmp_path)
+async def test_api_overview_history_devices(admin, tmp_path, midday):
+    await _seed_usage(tmp_path, midday)
     o = (await admin.get("/api/network/tracking/overview")).json()
     assert o["providers"]["starlink"]["today_total"] == 3_200_000_000
     assert o["providers"]["cellular"]["today_total"] == 550_000_000
@@ -568,8 +584,8 @@ async def test_api_overview_history_devices(admin, tmp_path):
     assert "7c:01:3e:50:2b:26" in (await admin.get("/api/network/tracking/export/devices.csv?period=today")).text
 
 
-async def test_api_edit_device_and_plans(admin, tmp_path):
-    await _seed_usage(tmp_path)
+async def test_api_edit_device_and_plans(admin, tmp_path, midday):
+    await _seed_usage(tmp_path, midday)
     dev = (await admin.get("/api/network/tracking/devices?period=today")).json()["devices"]
     did = next(x["id"] for x in dev if x["id"])
     r = await admin.patch(f"/api/network/tracking/devices/{did}", json={"name": "Kitchen tablet", "category": "Tablets",
@@ -616,8 +632,8 @@ async def test_alias_group_notes_survive_imports_and_ip_changes(admin, archive, 
     assert row["group"] is None and row["name"] == "Living room TV"
 
 
-async def test_api_stay_usage(admin, tmp_path):
-    now = await _seed_usage(tmp_path)
+async def test_api_stay_usage(admin, tmp_path, midday):
+    now = await _seed_usage(tmp_path, midday)
     from zoneinfo import ZoneInfo
     local = now.astimezone(ZoneInfo("America/Chicago")).date()
     r = await admin.post("/api/reservations", json={"name": "Lakeside", "arrival_date": (local - timedelta(days=1)).isoformat(),
@@ -650,8 +666,8 @@ async def test_api_diagnostics_refresh_and_roles(admin, make_client, archive, mo
 
 
 # ---- alerts -------------------------------------------------------------------------------------
-async def test_alert_conditions(tmp_path):
-    now = await _seed_usage(tmp_path)
+async def test_alert_conditions(tmp_path, midday):
+    now = await _seed_usage(tmp_path, midday)
     async with db.session() as s:
         from rvcc.modules.network.tracking.models import DataPlan
         s.add(DataPlan(provider="starlink", display_name="Starlink", cycle_day=1, allowance_gb=4, unlimited=False,

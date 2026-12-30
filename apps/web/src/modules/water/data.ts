@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, patch, post } from "../../core/api";
-import type { ActiveFill, Basis, Display, Fill, StayWater as StayWaterStats, Unit, WaterDiagnostics, WaterHistory, WaterNow, WaterPoint, WaterSession, WaterStatus } from "./types";
+import type { ActiveFill, Basis, WaterAnalytics, Display, Fill, StayWater as StayWaterStats, Unit, WaterDiagnostics, WaterHistory, WaterNow, WaterPoint, WaterSession, WaterStatus } from "./types";
 
 // Under ["water"] so the live sync refreshes them when Home Assistant pushes new readings.
 export const useWater = (enabled = true) =>
@@ -51,6 +51,12 @@ export const useFills = () => useQuery<{ fills: Fill[] }>({ queryKey: ["water-hi
 
 export const useStayWater = (enabled: boolean) =>
   useQuery<{ stays: Record<string, StayWaterStats>; display: Display }>({ queryKey: ["water-history", "stays"], queryFn: () => api("/api/water/stays"), refetchInterval: 60_000, enabled });
+
+export const useWaterAnalytics = (days: number, withFills: boolean) =>
+  useQuery<WaterAnalytics>({
+    queryKey: ["water-history", "analytics", days, withFills], queryFn: () => api(`/api/water/analytics?days=${days}&with_fills=${withFills}`),
+    refetchInterval: 300_000, placeholderData: (prev) => prev,
+  });
 
 const LITERS = 3.785411784;
 export const DISPLAY: Display = { unit: "gal", decimals: 2, flow_decimals: 2 };
@@ -154,6 +160,15 @@ export function niceMax(v: number): number {
   const p = 10 ** Math.floor(Math.log10(v)), n = v / p;
   return ([1, 1.5, 2, 3, 4, 5, 6, 8, 10].find((x) => n <= x + 1e-9) ?? 10) * p;
 }
+
+/** "18% more", "about the same". Nothing when there is nothing to compare with. */
+export function change(now: number, before: number | null): string | null {
+  if (before === null || before < 0.05) return null;
+  const pct = Math.round((now / before - 1) * 100);
+  return Math.abs(pct) < 3 ? "about the same" : pct > 300 ? `${(now / before).toFixed(1)} times as much` : `${Math.abs(pct)}% ${pct > 0 ? "more" : "less"}`;
+}
+export const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+export const clockHour = (h: number) => `${h % 12 || 12} ${h < 12 ? "AM" : "PM"}`;
 
 export const EVENT: Record<string, string> = {
   started: "Tracking began", reset: "The meter's counter restarted", restored: "The counter's old value came back",

@@ -175,7 +175,8 @@ async def test_grey_tank_at_8_48(admin, app, argus, renderer, clock):
     assert d.original_message.startswith("Attention. Grey Tank 1 approaching full. About 2/3 full")
     assert d.message.startswith("Good morning, humans. Grey tank one"), d.message
     assert "The sensor reports" not in d.message and "%" not in d.message and "/" not in d.message and "sensor" not in d.message
-    assert any(w in d.message for w in ("two thirds", "sixty-six percent"))
+    # The variation is picked at random. One of them gives the space left instead of the level.
+    assert any(w in d.message for w in ("two thirds", "sixty-six percent", "one third of space"))
     await say_all(app)
     assert renderer.texts == [d.message]
     (d,) = await rows()

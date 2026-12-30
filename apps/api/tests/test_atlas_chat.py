@@ -242,7 +242,8 @@ async def test_doors_lights_and_alerts(admin, app, argus):  # noqa: F811
 
 async def test_weather_internet_location(admin):
     await plain(admin)
-    today = datetime.now(UTC).date()
+    async with db.session() as s:
+        today = datetime.now(await ann.local_tz(s)).date()  # the RV's date, which differs from UTC's in the evening
     days = [{"date": (today + timedelta(days=n)).isoformat(), "high_c": 10 + n, "low_c": n, "condition": "Light rain", "precip_pct": 60} for n in range(4)]
     await write("weather.current", {"temperature_c": 5, "condition": "Cloudy", "wind_kph": 10, "today": days[0], "forecast": days, "alerts": []})
     assert await said(admin, "What's the weather?") == \

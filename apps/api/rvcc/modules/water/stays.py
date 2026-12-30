@@ -77,9 +77,9 @@ async def stats(session: AsyncSession, registry, now: datetime, settings) -> dic
                 days[x.start_at.astimezone(zone).date()] += x.gallons
         since = max(start, row.tracking_since)
         length = (end - since).total_seconds() / 86400
-        top = max(days.items(), key=lambda d: d[1], default=None)
+        top = report.highest(days)
         done = [x for x in mine if x.ended_at is not None]
-        longest = max(done, key=lambda x: x.ended_at - x.started_at, default=None)
+        longest = max(done, key=lambda x: (x.ended_at - x.started_at, x.started_at), default=None)
         out[str(st.id)] = {
             "from": since, "to": end, "days": round(length, 2), "partial": row.tracking_since > start + timedelta(hours=1),
             "current": end >= now, "gallons": report.r1(total), "estimated": report.r1(est), **report.divided(total, fill),

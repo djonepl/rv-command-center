@@ -39,7 +39,7 @@ Units come from Home Assistant. Liters are converted once (1 gallon = 3.78541178
 - **Lost contact.** RVCC asks Home Assistant's recorder what happened meanwhile (up to 9 days back). When it cannot tell, the water is counted as *recovered*: it is in the totals, without an invented session or time. If the outage spans days, it is shown separately on the day the meter reported back.
 - **Resets and battery changes.** A counter that starts again must stay low for a minute before it is accepted, then counting continues from there. Totals never go down.
 - **Impossible jumps** are not counted. They are listed under the diagnostics on the water page.
-- **Averages** use complete days only, without today and the day tracking began.
+- **Averages** use complete days only: not today, not the day tracking began, and not days on which the meter was not read for more than a tenth of the day.
 - **This stay** starts when Trips saw you arrive, else at the reservation's check-in time.
 - **Days** follow the RV's own time zone (from its position), or the one in the module's settings. Days already recorded keep the zone they were recorded in.
 
@@ -84,6 +84,16 @@ They appear with all other alerts and on the Water usage page. **Modules › Wat
 
 **Atlas** words the warnings and all-clears on his speakers. Critical alerts keep their plain text. During a fill he speaks once at 75% (when the level is really known) and once when it is complete. Both can be turned off. If you enter a name under *Atlas may address*, he uses it now and then.
 
+## Patterns
+Below the graphs, for the last 30 days, 90 days or year. Tank fills are left out unless you tick **Include tank fills**.
+
+- **A usual day** and **per person** come from complete days. The number of people is the adults and children in Atlas's family list, or the one under **Modules › Water meter**.
+- **Compared with before** stops at the same moment: this week until Tuesday 14:00 is compared with last week until Tuesday 14:00.
+- **Hour of the week** shows the average gallons in that hour. A dashed field was never monitored. A tank fill is spread evenly over the time it ran.
+- **What it was used for** depends on the categories you choose. *Without a session* is water recovered after an outage.
+- **Show table** gives the same numbers as tables.
+- **CSV:** all sessions (with category and notes), or all days (direct use, tank fills, and how much of the day was monitored).
+
 ## Refresh
 The button reads the entities from Home Assistant again. It cannot make the meter report: nothing is sent to it. The page says when the meter itself last reported.
 
@@ -98,7 +108,7 @@ The meter may not notice very small leaks. This is not a leak detector.
 ## Going back
 **Just switch it off:** turn off **Water meter** under **Modules**. The page and the card disappear, everything else is unchanged and the recorded history stays. This is usually enough. Water that ran while it was off is picked up when it is turned on again, as described under *Lost contact*.
 
-**Return to an earlier version** (keeps the water history): the steps below with another number in step 3. 0.41.0: `alembic downgrade 0034`, loses nothing but a running pause. 0.40.0: `alembic downgrade 0033`, loses the fills. 0.39.0: `alembic downgrade 0032`, loses categories and notes too.
+**Return to an earlier version** (keeps the water history): the steps below with another number in step 3. 0.42.0: no downgrade needed, skip step 3. 0.41.0: `alembic downgrade 0034`, loses nothing but a running pause. 0.40.0: `alembic downgrade 0033`, loses the fills. 0.39.0: `alembic downgrade 0032`, loses categories and notes too.
 
 **Return to 0.38.1.** This deletes the recorded water history. The older version does not start while the database is still on migration 0032, so the order matters:
 

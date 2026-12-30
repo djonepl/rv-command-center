@@ -3,7 +3,7 @@ import { fmt, niceMax, tick, title } from "./data";
 import type { Fmt } from "./data";
 import type { Unit, WaterPoint } from "./types";
 
-function useWidth(): [(el: HTMLDivElement | null) => void, number] {
+export function useWidth(): [(el: HTMLDivElement | null) => void, number] {
   const [el, setEl] = useState<HTMLDivElement | null>(null);
   const [w, setW] = useState(640);
   useEffect(() => {
