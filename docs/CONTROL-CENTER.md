@@ -163,13 +163,22 @@ How places are logged, from the GPS position (module "Location"):
 
 - When the RV has been parked in one spot for **2 hours** (setting "Count as a stop after parked for"), that spot becomes a place. Its arrival time is when the RV stopped, and its name is the place name from the Location card.
 - When the RV moves more than **1 km** away (setting "Stop ends after moving away"), the place gets its departure time. Coming back within 6 hours (for example after a trip to the dump station) reopens the same place rather than adding a second one.
-- If the dates match a reservation under **Stays** (and the reservation is nearby, when it has coordinates), the place takes the reservation's name.
+- A place within **1 mile** of a reservation under **Stays** (setting "Use a stay's name within"), on matching dates, shares its name. See below.
 - While driving, a route point is saved every **0.5 km** (setting "Route: save a point every"). These points draw the route you actually drove. They are rough on purpose: they follow the road closely enough for a map, but are not turn-by-turn.
 - Only real GPS positions are logged. The demo location is never added to your history.
 
 Routes between places use the saved route points. Where there are none (places added by hand, or before this feature was installed), the map draws a dotted straight line. Set "Draw routes as" to *straight* for straight lines everywhere. Upcoming reservations with coordinates are drawn as a dashed yellow **planned** route from where the RV is now.
 
 Adults and admins can **add past places by hand** (find them by name, use the RV's current position, or type coordinates), and rename, add notes to, or delete any place. Admins can add a few **demo places** to try the map, and remove them again with one button.
+
+### One name for a place and its stay
+
+A place and a stay belong together when they are within a mile and the RV arrived during the stay (or the evening before), or slept there on one of its nights. The departure day does not count, so on moving day the new place never gets the name of the campground you just left.
+
+- The place takes the stay's name and shows **Synced with Stays**. The stay shows when the RV really arrived.
+- It does not matter which came first: adding, renaming or cancelling a stay updates the place at once. After cancelling, the place gets its earlier name back.
+- Renaming the place in Trips also renames the stay. Turn off **Same name as the stay** while editing the place to keep a separate name.
+- A stay **without a map location** can only be matched by its dates. It names one place at most (the one with the most nights) and never replaces a name you typed. Add its location with **Find on map**.
 
 ### The map
 

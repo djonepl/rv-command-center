@@ -1,0 +1,70 @@
+/* Trips and Stays pages: the current place, the timeline of places, and what the two share. */
+.trv-hero { display: flex; align-items: center; gap: 18px; border-color: color-mix(in srgb, var(--good) 45%, var(--border)); background: linear-gradient(120deg, color-mix(in srgb, var(--good) 16%, var(--panel)), var(--panel) 65%); }
+.trv-hero.driving { border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); background: linear-gradient(120deg, color-mix(in srgb, var(--warn) 14%, var(--panel)), var(--panel) 65%); }
+.trv-hero p { margin: 2px 0; }
+.trv-hero-icon { display: grid; place-items: center; width: 60px; height: 60px; flex-shrink: 0; border-radius: 50%; color: var(--good); background: color-mix(in srgb, var(--good) 18%, transparent); }
+.trv-hero.driving .trv-hero-icon, .trv-hero.driving .trv-eyebrow { color: var(--warn); }
+.trv-hero.driving .trv-hero-icon { background: color-mix(in srgb, var(--warn) 18%, transparent); }
+.trv-eyebrow { font-size: 13px; font-weight: 600; color: var(--good); }
+.trv-hero-name { font-size: 26px; font-weight: 650; line-height: 1.2; overflow-wrap: anywhere; }
+.trv-hero-count { display: flex; flex-direction: column; align-items: center; padding-left: 18px; border-left: 1px solid var(--border); }
+.trv-hero-count strong { font-size: 36px; line-height: 1.1; white-space: nowrap; }
+
+.trv-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 14px; }
+.trv-stat { margin: 0; padding: 14px 16px; display: grid; grid-template-columns: auto 1fr; column-gap: 12px; align-items: center; }
+.trv-stat svg { grid-row: span 2; color: var(--accent-2); }
+.trv-stat strong { font-size: 22px; line-height: 1.2; white-space: nowrap; }
+
+.trv-h2 { font-size: 18px; margin: 22px 0 12px; }
+/* The road: a line down the left with a dot at each place. */
+.trv-stop { position: relative; padding: 0 0 14px 32px; }
+.trv-stop::before { content: ""; position: absolute; left: 9px; top: 24px; bottom: -24px; width: 3px; border-radius: 2px; background: color-mix(in srgb, var(--accent-2) 45%, var(--border)); }
+.trv-stop:last-child::before { display: none; }
+.trv-stop::after { content: ""; position: absolute; left: 2px; top: 22px; width: 17px; height: 17px; border-radius: 50%; background: var(--accent); border: 3px solid var(--text); }
+.trv-stop.current::after { background: var(--good); box-shadow: 0 0 0 5px color-mix(in srgb, var(--good) 25%, transparent); }
+.trv-line.planned .trv-stop::before { width: 0; left: 9px; border-left: 3px dashed var(--warn); background: none; border-radius: 0; opacity: .6; }
+.trv-line.planned .trv-stop::after { background: var(--bg); border-color: var(--warn); }
+.trv-card { display: flex; align-items: center; gap: 14px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
+.trv-line:not(.planned) .trv-card { cursor: pointer; }
+.trv-line:not(.planned) .trv-card:hover { border-color: var(--accent-2); }
+.trv-stop.selected .trv-card { border-color: var(--accent-2); box-shadow: inset 0 0 0 1px var(--accent-2); }
+.trv-card p { margin: 3px 0 0; }
+.trv-name { font-size: 18px; overflow-wrap: anywhere; }
+.trv-card .good-badge { margin: 0 0 0 8px; }
+.trv-leg { display: flex; align-items: center; gap: 8px; margin: 14px 0 0 4px; }
+.trv-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 4px; }
+.trv-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; font-size: 14px; color: var(--muted); text-decoration: none; white-space: nowrap; }
+.trv-chip.synced { color: var(--accent-2); }
+.trv-chip:hover { text-decoration: underline; }
+.trv-sync-choice { margin: 12px 0; padding: 12px 14px; border-radius: 10px; background: var(--panel-2); }
+.trv-sync-choice p { margin: 8px 0 0; }
+
+/* Stays */
+.stay-grid > .stay.phase-current { grid-column: 1 / -1; background: linear-gradient(120deg, color-mix(in srgb, var(--good) 14%, var(--panel)), var(--panel) 60%); }
+@media (min-width: 1000px) { .stay.phase-current > .stay-facts { grid-template-columns: 74px 1fr 74px 1fr; } }
+.stay-head:has(.trv-date) { align-items: center; }
+.trv-date { flex-shrink: 0; width: 50px; border-radius: 10px; overflow: hidden; text-align: center; background: var(--panel-2); border: 1px solid var(--border); }
+.trv-date span { display: block; font-size: 12px; font-weight: 600; line-height: 18px; color: #fff; background: var(--accent); }
+.trv-date strong { display: block; font-size: 20px; line-height: 28px; }
+.trv-nights { margin-bottom: 12px; }
+.trv-nights p { margin: 8px 0 0; }
+.trv-nights-bar { display: flex; gap: 4px; }
+.trv-nights-bar i { flex: 1; height: 10px; border-radius: 5px; background: var(--panel-2); border: 1px solid var(--border); }
+.trv-nights-bar i.on { background: var(--accent-2); border-color: var(--accent-2); }
+.trv-visit { display: flex; align-items: center; gap: 12px; margin: 8px 0; padding: 10px 12px; border-radius: 10px; color: var(--text); text-decoration: none; background: var(--panel-2); border: 1px solid var(--border); }
+.trv-visit svg { flex-shrink: 0; color: var(--accent-2); }
+.trv-visit.current svg { color: var(--good); }
+.trv-visit:hover { border-color: var(--accent-2); }
+button.trv-hint { display: flex; align-items: center; gap: 10px; width: 100%; margin: 8px 0; text-align: left; font-size: 14px; color: var(--warn); background: none; border: 1px dashed color-mix(in srgb, var(--warn) 60%, transparent); }
+button.trv-hint svg { flex-shrink: 0; }
+
+@media (max-width: 760px) {
+  .trv-hero { flex-wrap: wrap; gap: 12px 14px; padding: 16px; }
+  .trv-hero > .grow { flex-basis: 60%; }
+  .trv-hero-icon { width: 48px; height: 48px; }
+  .trv-hero-name { font-size: 22px; }
+  .trv-hero-count { flex: 1 0 100%; flex-direction: row; align-items: baseline; justify-content: flex-start; gap: 8px; padding: 10px 0 0; border-left: 0; border-top: 1px solid var(--border); }
+  .trv-hero-count strong { font-size: 26px; }
+  .trv-card .good-badge { display: table; margin: 6px 0; }
+  .trv-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+}

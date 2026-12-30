@@ -1,7 +1,7 @@
 """Trips: a log of places stayed and the routes between them, drawn on a map.
 
 Places are found automatically from the GPS position (see tracker.py), linked to reservations
-when the dates match, and can be added or corrected by hand. Routes are rough on purpose:
+and share their name when both are within a mile (see names.py), and can be added or corrected by hand. Routes are rough on purpose:
 the thinned GPS track when there is one, otherwise a straight line between stops. Upcoming
 reservations with coordinates are drawn as a dashed planned route.
 
@@ -24,14 +24,14 @@ from rvcc.core import audit
 from rvcc.core.contract import CardSpec, JobContext, JobSpec, ModuleManifest, NavEntry
 from rvcc.core.deps import current_user, require_demo_mode, require_role
 from rvcc.core.events import emit
-from rvcc.core.models import Role, User
+from rvcc.core.models import ModuleState, Role, User
 from rvcc.db import db as database
 from rvcc.db import get_db
 from rvcc.modules.control_center import telemetry
 from rvcc.modules.reservations import out as stay_out
 from rvcc.modules.reservations.models import Stay
 
-from . import tracker
+from . import names, tracker
 from .models import TrackPoint, TripStop
 
 log = logging.getLogger("rvcc.trips")
@@ -45,6 +45,7 @@ class TripSettings(BaseModel):
     stop_after_minutes: int = Field(120, ge=10, le=24 * 60, title="Count as a stop after parked for (minutes)")
     stop_radius_km: float = Field(1.0, ge=0.1, le=20, title="Stop ends after moving away (km)")
     track_min_km: float = Field(0.5, ge=0.05, le=20, title="Route: save a point every (km)")
+    stay_match_miles: float = Field(names.MATCH_MILES, ge=0.1, le=10, title="Use a stay's name within (miles)")
     route_lines: str = Field("track", pattern="^(track|straight)$", title="Draw routes as (track or straight)")
     show_planned: bool = Field(True, title="Show upcoming reservations as a planned route")
     map_days: int = Field(0, ge=0, le=3650, title="Map shows the last (days, 0 = everything)")
@@ -81,7 +82,7 @@ async def check(db: AsyncSession, s: TripSettings) -> list[str]:
                       place=None if v.get("place_near") else v.get("place"), address=v.get("address"),
                       timezone=v.get("timezone"))
     changes = await tracker.record(db, fix, track_min_km=s.track_min_km, stop_radius_km=s.stop_radius_km,
-                                   stop_after_minutes=s.stop_after_minutes)
+                                   stop_after_minutes=s.stop_after_minutes, match_miles=s.stay_match_miles)
     if set(changes) - {"track"}:
         emit(db, "trips.updated", {"changes": changes})
     elif changes:
@@ -90,16 +91,29 @@ async def check(db: AsyncSession, s: TripSettings) -> list[str]:
     return changes
 
 
+async def sync_names(db: AsyncSession, miles: float) -> None:
+    changed = await names.sync(db, miles)
+    if changed:
+        emit(db, "trips.updated", {"changes": ["renamed"]})
+
+
 async def run_job(ctx: JobContext) -> None:
     s = TripSettings.model_validate(ctx.settings)
-    if not s.auto_log:
-        return
     async with database.session() as session:
         try:
-            await check(session, s)
+            if s.auto_log:
+                await check(session, s)
+            await sync_names(session, s.stay_match_miles)
+            await session.commit()
         except Exception:  # noqa: BLE001 - logged; the next run tries again
             await session.rollback()
             log.exception("trip log update failed")
+
+
+async def _on_stay_changed(event: Any, db: AsyncSession) -> None:
+    """A stay was added, edited or cancelled: its place in the trip log follows at once. The dispatcher commits."""
+    row = await db.get(ModuleState, "trips")  # event handlers are not given the registry
+    await sync_names(db, TripSettings.model_validate((row.settings if row else None) or {}).stay_match_miles)
 
 
 # ---- API models ----------------------------------------------------------------------------
@@ -110,6 +124,8 @@ class StopIn(BaseModel):
     arrived_at: datetime
     departed_at: datetime | None = None
     notes: str = Field("", max_length=4000)
+    # Share the name with the stay at this spot. False keeps a separate name; None leaves the choice as it was.
+    sync_stay: bool | None = None
 
     @model_validator(mode="after")
     def _times(self):
@@ -134,6 +150,7 @@ class StopOut(BaseModel):
     nights: int
     source: str
     stay_id: uuid.UUID | None
+    separate_name: bool
     address: dict[str, Any]
     notes: str
 
@@ -144,7 +161,7 @@ def stop_out(s: TripStop, now: datetime) -> StopOut:
     return StopOut(id=s.id, name=s.name, latitude=s.latitude, longitude=s.longitude, arrived_at=s.arrived_at,
                    departed_at=s.departed_at, current=s.departed_at is None,
                    hours=round((end - s.arrived_at).total_seconds() / 3600, 1), nights=nights, source=s.source,
-                   stay_id=s.stay_id, address=s.address or {}, notes=s.notes)
+                   stay_id=s.stay_id, separate_name=bool((s.extra or {}).get("separate")), address=s.address or {}, notes=s.notes)
 
 
 def _thin(points: list[list[float]]) -> list[list[float]]:
@@ -265,10 +282,34 @@ async def _get(db: AsyncSession, stop_id: uuid.UUID) -> TripStop:
     return s
 
 
+@router.get("/by-stay")
+async def by_stay(_: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict[str, dict]:
+    """For each stay the RV has been at: when it really arrived and left, as the GPS saw it."""
+    out: dict[str, dict] = {}
+    for p in (await db.execute(select(TripStop).where(TripStop.stay_id.is_not(None)).order_by(TripStop.arrived_at))).scalars():
+        seen = out.setdefault(str(p.stay_id), {"arrived_at": p.arrived_at})
+        seen.update(place_id=str(p.id), departed_at=p.departed_at, current=p.departed_at is None)
+    return out
+
+
+async def _save(db: AsyncSession, request: Request, s: TripStop, sync_stay: bool | None) -> None:
+    extra = {**(s.extra or {}), "unnamed": False}
+    if sync_stay is not None:
+        extra["separate"] = not sync_stay
+    if extra.get("separate"):
+        s.stay_id = None
+        extra.pop("stay_name", None)
+        extra.pop("own_name", None)
+    s.extra = extra
+    await db.flush()
+    await names.sync(db, settings_of(request).stay_match_miles)
+
+
 @router.post("/stops", response_model=StopOut, status_code=201)
-async def add_stop(body: StopIn, user: User = Adult, db: AsyncSession = Depends(get_db)):
-    s = TripStop(id=uuid.uuid4(), **body.model_dump(), source="manual", address={}, extra={})
+async def add_stop(body: StopIn, request: Request, user: User = Adult, db: AsyncSession = Depends(get_db)):
+    s = TripStop(id=uuid.uuid4(), **body.model_dump(exclude={"sync_stay"}), source="manual", address={}, extra={})
     db.add(s)
+    await _save(db, request, s, body.sync_stay)
     audit.record(db, "trips.stop_add", actor_id=user.id, target=str(s.id))
     emit(db, "trips.updated", {"id": str(s.id)})
     await db.commit()
@@ -276,11 +317,21 @@ async def add_stop(body: StopIn, user: User = Adult, db: AsyncSession = Depends(
 
 
 @router.put("/stops/{stop_id}", response_model=StopOut)
-async def update_stop(stop_id: uuid.UUID, body: StopIn, user: User = Adult, db: AsyncSession = Depends(get_db)):
+async def update_stop(stop_id: uuid.UUID, body: StopIn, request: Request, user: User = Adult, db: AsyncSession = Depends(get_db)):
     s = await _get(db, stop_id)
-    for k, v in body.model_dump().items():
+    linked = await db.get(Stay, s.stay_id) if s.stay_id else None
+    for k, v in body.model_dump(exclude={"sync_stay", "name"}).items():
         setattr(s, k, v)
-    s.extra = {**(s.extra or {}), "unnamed": False}
+    if body.name != s.name:
+        extra = {**(s.extra or {}), "typed": True}
+        # One name for both: the stay follows, unless this edit also moved the place away from it.
+        if (linked is not None and body.sync_stay is not False
+                and names.match([s], [linked], datetime.now(UTC), settings_of(request).stay_match_miles)):
+            linked.name = extra["stay_name"] = body.name
+            audit.record(db, "reservation.update", actor_id=user.id, target=str(linked.id), detail={"renamed_from": "trips"})
+            emit(db, "reservation.updated", {"id": str(linked.id)})
+        s.name, s.extra = body.name, extra
+    await _save(db, request, s, body.sync_stay)
     audit.record(db, "trips.stop_update", actor_id=user.id, target=str(s.id))
     emit(db, "trips.updated", {"id": str(s.id)})
     await db.commit()
@@ -329,10 +380,11 @@ async def remove_demo(user: User = Depends(require_role(Role.admin)), db: AsyncS
 
 
 manifest = ModuleManifest(
-    id="trips", name="Trips", version="0.6.0",
+    id="trips", name="Trips", version="0.7.0",
     description="Places stayed and the routes between them on a map, logged from the GPS automatically.",
     depends_on=("location",), settings_model=TripSettings,
     nav=[NavEntry(id="trips.map", label="Trips", path="/trips", icon="map")],
     cards=[CardSpec(id="trips.map", title="Trip map", default_order=45)],
     router=router, jobs=[JobSpec(name="track", interval_seconds=60, run=run_job, interval_setting="check_seconds")],
+    event_handlers={"reservation.updated": _on_stay_changed},
 )
