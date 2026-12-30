@@ -213,7 +213,7 @@ function ActivityTab() {
             <div className="grow">
               <div><strong>“{a.text}”</strong></div>
               <div className="small muted">Instead of “{a.original}”</div>
-              <div className="small muted">{when(a.at)} · {a.event} · {a.deliveries.length ? heardOn(a) : "not played"}</div>
+              <div className="small muted">{when(a.at)} · {a.event} · {a.deliveries.length ? heardOn(a) : "not spoken"}</div>
             </div>
           </div>
         ))}

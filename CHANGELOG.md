@@ -4,6 +4,21 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.45.0] - 2026-12-30
+Atlas notifications. See [docs/NOTIFICATIONS.md](docs/NOTIFICATIONS.md).
+
+### Added
+- **Notifications on phones** through the Home Assistant app, for every alert and for messages from modules. Several people and phones, with their own categories and quiet hours.
+- **Settings › Notifications**: people and phones, test buttons, categories, priorities, repeats, state of the connection, last accepted and last failed message.
+- **Notifications** page: the history with what happened on each phone, speaker and screen, and everybody's own preferences.
+- **Messages on the screen** in RVCC and on the wall display.
+- Retries, repeats and outdated messages survive a restart. Without internet, warnings are said in the RV and sent to phones later if they are still true.
+- Migration 0036: three new tables. No existing table changes.
+
+### Changed
+- Atlas uses the same words for an alert on phones and speakers, with digits on screens.
+- Home Assistant may be asked to call `notify.mobile_app_*`, only with a title, a message and display options.
+
 ## [0.44.0] - 2026-12-30
 
 ### Added

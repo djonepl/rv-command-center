@@ -21,6 +21,7 @@ from rvcc.modules.announcements.logic import MAX_TEXT
 from . import context as ctx
 from . import library
 from . import templates as tpl
+from . import words
 from .events import Found
 from .models import Activity, EventType, FamilyMember, Template
 
@@ -37,6 +38,7 @@ class Spoken:
     text: str
     speech: str | None  # what the voice gets, when names need another spelling
     activity_id: uuid.UUID
+    written: str = ""  # the same sentence for reading: numbers as digits
 
 
 # ---- the library in the database -------------------------------------------------------------------------------
@@ -157,8 +159,9 @@ async def _greeting(session: AsyncSession, c: ctx.Context, style: tpl.Style) -> 
 
 async def compose(session: AsyncSession, registry, style: tpl.Style, found: Found, values: dict[str, str], *, kind: str,
                   severity: str, original: str, now: datetime, tz: ZoneInfo, greet: bool = False,
-                  alert_key: str | None = None) -> Spoken | None:
-    """Atlas's words for one event, or None when there are none that fit. Commits what was chosen."""
+                  alert_key: str | None = None, written: dict[str, str] | None = None) -> Spoken | None:
+    """Atlas's words for one event, or None when there are none that fit. Commits what was chosen.
+    written: values for the readable version, where the owner knows better than words.digits()."""
     await ensure_library(session)
     tone = "recovery" if kind == "recovery" else severity
     c = await ctx.gather(session, registry, now, tz)
@@ -186,6 +189,7 @@ async def compose(session: AsyncSession, registry, style: tpl.Style, found: Foun
     if t is None:
         return None
     text = tpl.fill(t.text, everything)
+    shown = tpl.fill(t.text, {**{k: words.written_value(k, v) for k, v in everything.items()}, **(written or {})})
     greeting = None
     if greet and not soon and repeats == 0 and kind == "alert" and not re.match(r"good (morning|afternoon|evening)", text, re.I):
         greeting = await _greeting(session, c, style)
@@ -193,6 +197,7 @@ async def compose(session: AsyncSession, registry, style: tpl.Style, found: Foun
         with_it = tpl.fill(f"{greeting} " + re.sub(r"^(attention\.|(attention, )?humans\.)\s+", "", text, flags=re.I), {})
         if len(with_it) <= MAX_TEXT and not with_it.endswith("…"):
             text = with_it
+            shown = tpl.fill(f"{greeting} " + re.sub(r"^(attention\.|(attention, )?humans\.)\s+", "", shown, flags=re.I), {})
         else:
             greeting = None
     if not text or text.endswith("…") or not text.isprintable():
@@ -201,7 +206,7 @@ async def compose(session: AsyncSession, registry, style: tpl.Style, found: Foun
                  template_id=t.id, text=text, original=original, greeting=greeting is not None)
     session.add(a)
     await session.commit()
-    return Spoken(text, await pronounce(session, text), a.id)
+    return Spoken(text, await pronounce(session, text), a.id, shown)
 
 
 async def mark_spoken(session: AsyncSession, activity_id: uuid.UUID, now: datetime) -> None:

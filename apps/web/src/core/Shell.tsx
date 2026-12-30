@@ -11,6 +11,8 @@ import { AlertBell } from "../modules/control_center/AlertBell";
 import { LightingRegistryPage } from "../modules/compass/LightingRegistry";
 import { SmartDevicesSettings } from "../modules/smart_devices/SensorsPage";
 import { AtlasPage } from "../modules/atlas/AtlasPage";
+import { NotificationSettings } from "../modules/notifications/NotificationSettings";
+import { Notices } from "../modules/notifications/Notices";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { AtlasChat } from "../modules/atlas/chat/AtlasChat";
 import { ModulesPage } from "../pages/ModulesPage";
@@ -34,6 +36,8 @@ function navFor(user: User, modules: ModuleInfo[]): NavItem[] {
           ? [{ id: "devices-settings", label: "Devices", path: "/settings/devices", icon: "sensor", section: "settings" as const }] : []),
         ...(modules.some((m) => m.id === "atlas" && m.enabled)
           ? [{ id: "atlas-settings", label: "Atlas", path: "/settings/atlas", icon: "speaker", section: "settings" as const }] : []),
+        ...(modules.some((m) => m.id === "notifications" && m.enabled)
+          ? [{ id: "notifications-settings", label: "Notifications", path: "/settings/notifications", icon: "bell", section: "settings" as const }] : []),
         { id: "users", label: "Users", path: "/settings/users", icon: "users", section: "settings" },
         { id: "audit", label: "Audit", path: "/settings/audit", icon: "audit", section: "settings" },
       ]
@@ -138,7 +142,7 @@ export function Shell({ user, theme, setTheme }: { user: User; theme: Theme; set
 
   const ccEnabled = list.find((m) => m.id === "control_center")?.enabled;
   const atlas = list.find((m) => m.id === "atlas")?.enabled;
-  if (location.pathname.startsWith("/kiosk") && ccEnabled) return <><Kiosk />{atlas && <ErrorBoundary fallback={null}><AtlasChat wall /></ErrorBoundary>}</>;
+  if (location.pathname.startsWith("/kiosk") && ccEnabled) return <><Kiosk /><ErrorBoundary fallback={null}><Notices /></ErrorBoundary>{atlas && <ErrorBoundary fallback={null}><AtlasChat wall /></ErrorBoundary>}</>;
 
   return (
     <div className="shell">
@@ -186,6 +190,7 @@ export function Shell({ user, theme, setTheme }: { user: User; theme: Theme; set
                   <Route path="/settings/lighting" element={list.find((m) => m.id === "compass")?.enabled ? <LightingRegistryPage /> : <DisabledNotice module={list.find((m) => m.id === "compass")} />} />
                   <Route path="/settings/devices" element={list.find((m) => m.id === "smart_devices")?.enabled ? <SmartDevicesSettings /> : <DisabledNotice module={list.find((m) => m.id === "smart_devices")} />} />
                   <Route path="/settings/atlas" element={list.find((m) => m.id === "atlas")?.enabled ? <AtlasPage /> : <DisabledNotice module={list.find((m) => m.id === "atlas")} />} />
+                  <Route path="/settings/notifications" element={list.find((m) => m.id === "notifications")?.enabled ? <NotificationSettings /> : <DisabledNotice module={list.find((m) => m.id === "notifications")} />} />
                   <Route path="/settings/users" element={<UsersPage />} />
                   <Route path="/settings/audit" element={<AuditPage />} />
                 </>
@@ -197,6 +202,7 @@ export function Shell({ user, theme, setTheme }: { user: User; theme: Theme; set
         </main>
       </div>
       <BottomBar nav={nav} user={user} onLogout={logout} />
+      <ErrorBoundary fallback={null}><Notices /></ErrorBoundary>
       {atlas && <ErrorBoundary fallback={null}><AtlasChat /></ErrorBoundary>}
     </div>
   );

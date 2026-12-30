@@ -88,6 +88,45 @@ def digits_to_words(text: str) -> str:
     return re.sub(r"(?<![\w.,-])(\d{1,4})(?![\w-]|[.,]\d)", lambda m: number_words(int(m[1])), text)
 
 
+_VALUE = {w: i for i, w in enumerate(_ONES)} | {w: i * 10 for i, w in enumerate(_TENS) if i > 1}
+_NUMBER = re.compile(r"\b(?:minus )?(?:(?:%s|hundred|thousand|point)(?:[ -]|\b))+" % "|".join(sorted(_VALUE, key=len, reverse=True)), re.I)
+
+
+def digits(text: str) -> str:
+    """number_words() backwards, for reading: "sixty-six percent" -> "66%", "forty-one degrees" -> "41°"."""
+    def one(m: re.Match) -> str:
+        total = part = 0
+        after = ""
+        parts = re.split(r"[ -]", m[0].strip(" -").lower())
+        if not any(p in _VALUE for p in parts):
+            return m[0]
+        for p in parts:
+            if after:
+                after += str(_VALUE.get(p, ""))
+            elif p == "point":
+                after = "."
+            elif p == "hundred":
+                part = (part or 1) * 100
+            elif p == "thousand":
+                total, part = (total + (part or 1)) * 1000, 0
+            elif p in _VALUE:
+                part += _VALUE[p]
+        n = f"{total + part}{after.rstrip('.')}"
+        return ("-" if parts[0] == "minus" else "") + n + (" " if m[0].endswith(" ") else "")
+    if re.search(r"\b(one|two) thirds?\b", text, re.I):
+        return text
+    out = _NUMBER.sub(one, text)
+    return re.sub(r"(\d) degrees?\b", r"\1°", re.sub(r"(\d) percent\b", r"\1%", out))
+
+
+_FREE = ("message", "job", "warning", "problem", "names", "person", "provider")  # somebody's own words: left alone
+
+
+def written_value(name: str, value: str) -> str:
+    """A placeholder's value as it is shown on a screen."""
+    return value if name in _FREE else digits(value)
+
+
 def degrees_words(value: float) -> str:
     n = round(value)
     return f"{number_words(n)} degree{'' if abs(n) == 1 else 's'}"

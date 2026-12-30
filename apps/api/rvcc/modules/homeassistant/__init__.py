@@ -8,7 +8,7 @@ take over again whenever the WebSocket is down.
 Commands: call_service() / call_service_response() are the only way anything is sent to Home
 Assistant. They only pass services listed in SERVICES (lights, switches, starting a Home Assistant
 script, shopping-list todo items, asking a Blink camera for a snapshot, playing a spoken
-announcement on a media player, and the Sonos card's playback controls), and only after the
+announcement on a media player, the Sonos card's playback controls, and notifications to phones), and only after the
 calling module has validated the request against its own settings (compass for lights, alerts for
 admin-made alert actions, shopping for its lists, cameras for its cameras). Everything else stays
 read-only. camera_image() reads a camera's image through Home Assistant's camera proxy.
@@ -443,7 +443,33 @@ VALUE_CHECKS = {("media_player", "play_media"): _check_play_media, ("light", "tu
                     "media_play_pause", "media_next_track", "media_previous_track", *_CONTROL_VALUE)}}
 
 
+# Notifications to phones with the companion app. Which phones exist is only known in Home Assistant, so the service
+# name is matched instead of listed.
+PHONE = re.compile(r"mobile_app_[a-z0-9_]{1,200}")
+_PHONE_DATA = frozenset({"tag", "group", "url", "clickAction", "push", "ttl", "priority", "channel"})
+# The companion app carries out messages like these instead of showing them. Only clearing a notification is allowed.
+_PHONE_COMMAND = re.compile(r"\s*(command|request|clear|delete|remove|update)_\w+\s*", re.I)
+
+
+def _check_phone(data: dict) -> None:
+    extra = set(data) - {"title", "message", "data"}
+    if extra:
+        raise NotAllowed(f"Not allowed in a notification: {', '.join(sorted(extra))}.")
+    if not isinstance(data.get("message"), str) or not data["message"] or not isinstance(data.get("title", ""), str):
+        raise NotAllowed("A notification needs a message.")
+    more = data.get("data", {})
+    if not isinstance(more, dict) or set(more) - _PHONE_DATA:
+        raise NotAllowed("A notification may only carry a tag, a group, a link and how it sounds.")
+    if data["message"] != "clear_notification" and _PHONE_COMMAND.fullmatch(data["message"]):
+        raise NotAllowed("Commands to a phone are not allowed.")
+    for k in ("url", "clickAction"):
+        if k in more and not (isinstance(more[k], str) and more[k].startswith(("https://", "http://"))):
+            raise NotAllowed("A notification may only open a web address.")
+
+
 def _check_service(domain: str, service: str, data: dict) -> None:
+    if domain == "notify" and PHONE.fullmatch(service):
+        return _check_phone(data)
     spec = SERVICES.get((domain, service))
     if spec is None:
         raise NotAllowed(f"{domain}.{service} is not a service RV Central may call.")
@@ -503,6 +529,12 @@ async def call_service_response(session: AsyncSession, registry, domain: str, se
         states, response = await client.call_service_response(domain, service, data)
     await _apply_changed(session, registry, states)
     return response
+
+
+async def phone_services(session: AsyncSession, registry) -> list[str]:
+    """The phones Home Assistant can notify: its notify.mobile_app_* services. Raises NotSetUp or AdapterError."""
+    async with await _client(session, registry) as client:
+        return sorted(s for s in await client.services("notify") if PHONE.fullmatch(s))
 
 
 async def read_state(session: AsyncSession, registry, entity_id: str) -> dict | None:
@@ -731,7 +763,7 @@ async def alert_conditions(session: AsyncSession, registry) -> list[AlertConditi
 manifest = ModuleManifest(
     id=MODULE, name="Home Assistant", version="0.14.0",
     description="Reads sensors from Home Assistant (Argus) for other modules, with live updates over WebSocket. "
-                "Sends only allow-listed light, switch, script, shopping-list, camera-snapshot, energy-reset and announcement calls that another module has validated.",
+                "Sends only allow-listed light, switch, script, shopping-list, camera-snapshot, energy-reset, announcement and phone notification calls that another module has validated.",
     settings_model=HASettings, router=router, test_connection=test_connection,
     alert_conditions=alert_conditions,
     jobs=[JobSpec(name="poll", interval_seconds=30, run=poll_job, interval_setting="poll_seconds"),

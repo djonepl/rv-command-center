@@ -43,6 +43,7 @@ Open `http://<server-ip>:8088`. The first visit asks you to create the admin acc
 - [docs/HOME-ASSISTANT.md](docs/HOME-ASSISTANT.md): connecting Home Assistant (Argus) and the propane module
 - [docs/TBB-POWER.md](docs/TBB-POWER.md): the TBB solar charger and inverter through Home Assistant
 - [docs/COMPASS.md](docs/COMPASS.md): Grand Design Compass Connect lights, holding tanks and gateway health through Home Assistant
+- [docs/NOTIFICATIONS.md](docs/NOTIFICATIONS.md): Atlas notifications on phones, screens and speakers: set-up, rules, limits, going back
 - [docs/WATER.md](docs/WATER.md): the water flow meter through Home Assistant: how gallons are counted, history, deploying and going back
 - [docs/SHOPPING-AND-CAMERAS.md](docs/SHOPPING-AND-CAMERAS.md): Buy Me a Pie shopping lists and Blink security cameras through Home Assistant
 - [docs/SMART-OUTLETS.md](docs/SMART-OUTLETS.md): smart plugs of any make (Wyze Outdoor Plug first) through Home Assistant: control, energy, Wi-Fi, schedules, checklist
