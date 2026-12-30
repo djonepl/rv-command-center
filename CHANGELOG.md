@@ -4,6 +4,19 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.51.0] - 2026-12-30
+Awning calibration out of all sessions. Still monitoring only.
+
+### Added
+- **Awnings › Compare measurements:** every calibration measurement of an awning, side by side over all sessions, with the travel times used so far. Tick which ones count, or leave out a whole session. Nothing is deleted.
+- **Outliers are flagged** for review, and so are runs that took more than one movement.
+- **Calibration confidence and consistency** are shown apart from the confidence of the position.
+- Migration 0040: one column each for the measurements and the travel times.
+
+### Changed
+- Travel times come from the measurements of **all sessions**: the median of three or more, the average of two. Uninterrupted runs count first, interrupted ones only when there are no others. A new calibration adds to the earlier ones.
+- Travel times already in use stay until somebody presses **Use** on the new page.
+
 ## [0.50.0] - 2026-12-30
 Awnings: where they are, wind warnings, and a look before travel. Monitoring only, RVCC cannot move them. Set-up: [docs/AWNINGS.md](docs/AWNINGS.md).
 

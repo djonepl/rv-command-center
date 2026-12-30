@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { errorMessage } from "../../core/api";
 import { useMe } from "../../core/hooks";
 import { PageHeader, SettingsButton } from "../../core/PageHeader";
@@ -6,8 +7,8 @@ import { atLeast } from "../../core/types";
 import { useControlCenterLiveSync } from "../control_center/data";
 import { CalibrationWizard } from "./CalibrationWizard";
 import { atRisk, AwningPicture, ConfirmDialog, Contact, Facts, Position, rowsOf, useAdult, useAwningClock, WeatherPanel } from "./Views";
-import { eventText, QUALITY, useAwningHistory, useAwnings, useTimes, when } from "./data";
-import type { Awning, AwningsNow, Key } from "./types";
+import { CONFIDENCE, consistencyText, eventText, QUALITY, useAwningHistory, useAwnings, useTimes, when } from "./data";
+import type { Awning, AwningsNow, Key, Profile } from "./types";
 
 function TimesForm({ a, onDone }: { a: Awning; onDone: () => void }) {
   const act = useTimes(a.key);
@@ -27,20 +28,29 @@ function AwningTile({ a, d, now }: { a: Awning; d: AwningsNow; now: number }) {
   const adult = useAdult();
   const [open, setOpen] = useState<"confirm" | "calibrate" | "times" | null>(null);
   const cal = a.calibration, close = () => setOpen(null);
-  const quality = [cal.extend, cal.retract].filter((p) => p !== null).map((p) => QUALITY[p.quality]);
+  const both = (f: (p: Profile) => string) => {
+    const [x, y] = [cal.extend, cal.retract].map((p) => (p ? f(p) : "Not calibrated"));
+    return x === y ? x : <>{x} <span className="muted">extending</span><br />{y} <span className="muted">retracting</span></>;
+  };
   return (
     <section className={`tile aw-tile aw-t-${a.status} ${atRisk(a, d.weather) ? "aw-at-risk" : ""}`}>
       <header className="cc-card-head"><h3>{a.name.toUpperCase()}</h3>{a.size && <span className="muted small">{a.size}</span>}</header>
       <AwningPicture a={a} now={now} />
       <Position a={a} w={d.weather} now={now} />
-      <Facts rows={[...rowsOf(a, d.timezone, now), ["Calibration", cal.status === "none" ? "Not calibrated" : cal.status === "partial" ? "One direction only" : [...new Set(quality)].join(", ")],
+      <Facts rows={[...rowsOf(a, d.timezone, now), ["Position confidence", CONFIDENCE[a.confidence].label], ["Calibration confidence", both((p) => QUALITY[p.quality].label)], ["Calibration consistency", both((p) => (p.quality === "manual" ? "Entered by hand" : consistencyText(p)))],
         ...(a.hardware_position === null ? [] : [["Reported by the hardware", `${Math.round(a.hardware_position)}%`] as [string, string]])]} />
       {a.motor === "unverified" && <p className="small notice">The motor reports the code {a.raw_status ?? "?"}, which RVCC does not know.</p>}
+      {adult && (cal.update || cal.review > 0) && (
+        <p className="small notice">
+          {cal.update && "Your measurements together give a better travel time than the one in use. "}{cal.review > 0 && `${cal.review === 1 ? "One measurement needs" : `${cal.review} measurements need`} a review.`}
+        </p>
+      )}
       {adult && (
         <div className="row aw-actions">
           <button type="button" className="primary" disabled={!!a.wizard} onClick={() => setOpen("confirm")}>Confirm position</button>
           <button type="button" onClick={() => setOpen("calibrate")}>{a.wizard ? "Continue calibration" : cal.status === "none" ? "Calibrate" : "Recalibrate"}</button>
           <button type="button" onClick={() => setOpen(open === "times" ? null : "times")}>Enter times</button>
+          {cal.measured > 0 && <Link className="button-link" to={`/awnings/calibration?awning=${a.key}`}>Compare measurements</Link>}
         </div>
       )}
       {open === "times" && <TimesForm a={a} onDone={close} />}

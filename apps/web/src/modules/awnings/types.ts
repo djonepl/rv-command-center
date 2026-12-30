@@ -4,13 +4,31 @@ export type Status = "confirmed_retracted" | "estimated_retracted" | "partial" |
 export type Confidence = "visual" | "estimated" | "uncertain" | "unknown";
 export type Direction = "extend" | "retract";
 export interface Place { x: number; y: number; width: number; reach: number; side: "down" | "up" }
-export interface Profile { seconds: number; samples: number; spread_pct: number; quality: "low" | "medium" | "high" | "inconsistent" | "manual"; at: string }
-export interface WizardResult { seconds: number; samples: number; spread: number; quality: Profile["quality"] }
+export type Quality = "none" | "low" | "medium" | "high" | "inconsistent" | "manual";
+export type Consistency = "unknown" | "good" | "fair" | "poor";
+export type Method = "single" | "average" | "median";
+/** A travel time that is or was in use. Sessions and method are missing on those saved before 0.51.0. */
+export interface Profile {
+  seconds: number; samples: number; spread_pct: number; quality: Quality; consistency: Consistency; method?: Method | null; sessions?: number | null; at: string;
+}
+/** What the measurements of all sessions say together. */
+export interface Combined {
+  seconds: number | null; samples: number; spread_pct: number; quality: Quality; consistency: Consistency; method: Method | null; sessions: number; review: number;
+}
+export type Flag = "excluded" | "interrupted" | "outlier" | "disagree";
+export interface Cycle {
+  id: string; session: string; direction: Direction; seconds: number; parts: number; continuous: boolean; choice: "auto" | "use" | "exclude";
+  used: boolean; in_use: boolean; flags: Flag[]; diff_pct: number | null; at: string; by: string | null;
+}
+export interface Calibrations {
+  cycles: Cycle[]; combined: Record<Direction, Combined & { in_use: Profile | null; differs: boolean }>;
+  profiles: (Profile & { id: string; direction: Direction; active: boolean; by: string | null })[];
+}
 export interface Wizard {
   id: string; step: "confirm_retracted" | "extend" | "confirm_extended" | "retract" | "review"; by: string; started_at: string;
   /** Measured so far in this step, without the run that is going on. */
   seconds: number; parts: number; running_since: string | null; problem: "wrong_direction" | "interrupted" | "not_seen" | null;
-  cycles: Record<Direction, number[]>; result: Record<Direction, WizardResult | null>;
+  cycles: Record<Direction, number[]>; result: Record<Direction, Combined | null>;
 }
 export interface Awning {
   key: Key; name: string; size: string; status: Status; position: number | null; confidence: Confidence; reason: string; reason_text: string;
@@ -18,7 +36,7 @@ export interface Awning {
   start_position: number | null; full_seconds: number | null; connection: "connected" | "unavailable" | "ha_down" | "not_found" | "not_set"; connected: boolean;
   silent_since: string | null; last_moved_at: string | null; last_direction: string | null; last_retracted_at: string | null;
   confirmed: { position: number | null; kind: string; at: string; by: string | null; holds: boolean } | null;
-  calibration: { status: "none" | "partial" | "calibrated" | "inconsistent"; extend: Profile | null; retract: Profile | null };
+  calibration: { status: "none" | "partial" | "calibrated" | "inconsistent"; extend: Profile | null; retract: Profile | null; measured: number; review: number; update: boolean };
   hardware_position: number | null; raw_status: string | null; control_disabled: boolean | null; entity_id: string; place: Place; wizard: Wizard | null;
 }
 export interface AwningWeather {

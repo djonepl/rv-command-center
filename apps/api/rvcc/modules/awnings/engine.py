@@ -314,7 +314,83 @@ def summarize(seconds: list[float]) -> Measured | None:
     spread = (max(seconds) - min(seconds)) / mid if mid else 0.0
     n = len(seconds)
     quality = "inconsistent" if spread > SPREAD_BAD else "low" if n == 1 else "high" if n >= 3 and spread <= SPREAD_OK else "medium"
-    return Measured(round(mid, 1), n, round(spread, 3), quality)
+    return Measured(round(mid, 2), n, round(spread, 3), quality)
+
+
+OUTLIER = 0.10  # a run closer than this to the middle one is never an outlier
+OUTLIER_MADS = 3.5 * 1.4826  # the usual limit for the modified z-score, times what turns a MAD into a standard deviation
+
+
+@dataclass
+class Sample:
+    """One measured travel. choice: what a person decided about it (auto, use, exclude)."""
+
+    id: str
+    seconds: float
+    parts: int = 1
+    choice: str = "auto"
+
+    @property
+    def continuous(self) -> bool:
+        return self.parts <= 1
+
+
+@dataclass
+class Combined:
+    """One direction's travel time out of all its measurements. It is only used to estimate a position: it says nothing about
+    where the awning physically is, and nothing stops a motor because of it."""
+
+    seconds: float | None = None
+    samples: int = 0
+    spread: float = 0.0
+    quality: str = "none"  # how far to trust the travel time: none, low, medium, high, inconsistent
+    consistency: str = "unknown"  # how alike the runs are: unknown (fewer than two), good, fair, poor
+    method: str | None = None  # single, average (two runs), median (three and more)
+    used: list[str] = field(default_factory=list)
+    flags: dict[str, list[str]] = field(default_factory=dict)  # by sample: excluded, interrupted, outlier, disagree
+
+
+def consistency(samples: int, spread: float) -> str:
+    return "unknown" if samples < 2 else "good" if spread <= SPREAD_OK else "fair" if spread <= SPREAD_BAD else "poor"
+
+
+def combine(samples: list[Sample]) -> Combined:
+    """The representative travel time. Runs without a pause count first, interrupted ones only when there are no others. A run far
+    from the rest is flagged and left out unless a person chose to use it. With two runs that disagree nobody can say which one is
+    wrong, so both stay and are flagged."""
+    out = Combined(flags={s.id: [] for s in samples})
+    left = [s for s in samples if s.choice != "exclude"]
+    whole = [s for s in left if s.continuous]
+    base = whole or left
+    for s in samples:
+        if s.choice == "exclude":
+            out.flags[s.id].append("excluded")
+        if not s.continuous:
+            out.flags[s.id].append("interrupted")
+    if not left:
+        return out
+    mid = statistics.median(s.seconds for s in base)
+    limit = max(OUTLIER * mid, OUTLIER_MADS * statistics.median(abs(s.seconds - mid) for s in base))
+    odd = {s.id for s in samples if abs(s.seconds - mid) > limit and (s not in base or len(base) >= 3)}
+    if len(base) == 2 and abs(base[0].seconds - base[1].seconds) > SPREAD_BAD * mid:
+        for s in base:
+            out.flags[s.id].append("disagree")
+    for i in odd:
+        out.flags[i].append("outlier")
+    used = [s for s in left if s.choice == "use" or (s in base and s.id not in odd)]
+    m = summarize([s.seconds for s in used])
+    if m is None:
+        return out
+    out.seconds, out.samples, out.spread, out.quality, out.used = m.seconds, m.samples, m.spread, m.quality, [s.id for s in used]
+    out.method = "single" if m.samples == 1 else "average" if m.samples == 2 else "median"
+    out.consistency = consistency(m.samples, m.spread)
+    if out.quality != "inconsistent":
+        dropped = sum(1 for s in base if s.id in odd and s not in used)
+        if not any(s.continuous for s in used):
+            out.quality = "low"  # pauses only: starting and stopping takes time of its own
+        elif out.quality == "high" and (not all(s.continuous for s in used) or dropped * 4 >= len(base)):
+            out.quality = "medium"
+    return out
 
 
 WIZARD_LIFE = timedelta(hours=2)

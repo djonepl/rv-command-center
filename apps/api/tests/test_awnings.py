@@ -14,7 +14,7 @@ from rvcc.db import db
 from rvcc.modules import awnings, notifications
 from rvcc.modules import homeassistant as ha
 from rvcc.modules.atlas import library
-from rvcc.modules.awnings.models import AwningCommand, AwningEvent, AwningMovement, AwningProfile, AwningState
+from rvcc.modules.awnings.models import AwningCommand, AwningCycle, AwningEvent, AwningMovement, AwningProfile, AwningState
 from rvcc.modules.checklist.models import Cycle
 from rvcc.modules.control_center import telemetry
 from rvcc.modules.control_center.models import Alert
@@ -335,6 +335,92 @@ async def test_the_guided_calibration(rig):
     assert (await rig.current())["calibration"]["extend"]["quality"] == "manual"
 
 
+async def two_sessions(key="rear"):
+    """What 0.50.0 left behind after two sessions: the rear extension of the first one took two pushes. Each has its own profile."""
+    async with db.session() as s:
+        for n, (session, out, parts, back) in enumerate([("first", 29.04, 2, 30.2), ("second", 23.91, 1, 30.49)]):
+            at = START - timedelta(hours=3 - n)
+            s.add(AwningCycle(awning=key, session_id=session, direction="opening", seconds=out, parts=parts, at=at))
+            s.add(AwningCycle(awning=key, session_id=session, direction="closing", seconds=back, parts=1, at=at))
+        s.add(AwningProfile(awning=key, direction="opening", seconds=23.9, samples=1, spread=0, quality="low", active=True, created_at=at))
+        s.add(AwningProfile(awning=key, direction="closing", seconds=30.5, samples=1, spread=0, quality="low", active=True, created_at=at))
+        await s.commit()
+
+
+async def test_measurements_of_all_sessions_together(rig):
+    url = "/api/awnings/rear/calibrations"
+    await two_sessions()
+    a = await rig.current("rear")
+    assert a["calibration"]["update"] and a["calibration"]["review"] == 1 and a["calibration"]["measured"] == 4
+    assert a["calibration"]["retract"]["samples"] == 1  # nothing changes by itself
+    h = (await rig.admin.get(url)).json()
+    out, back = h["combined"]["extend"], h["combined"]["retract"]
+    assert (out["seconds"], out["samples"], out["quality"], out["differs"]) == (23.91, 1, "low", False)
+    assert (back["seconds"], back["samples"], back["sessions"], back["quality"], back["consistency"], back["differs"]) == (30.34, 2, 2, "medium", "good", True)
+    odd = next(c for c in h["cycles"] if c["seconds"] == 29.04)
+    assert odd["flags"] == ["interrupted", "outlier"] and not odd["used"] and odd["diff_pct"] == 21.5 and odd["parts"] == 2
+
+    r = await rig.admin.post(f"{url}/apply", json={"retract_seconds": 30.0})
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "changed"
+    assert (await rig.admin.post(f"{url}/apply", json={})).status_code == 422
+    r = await rig.admin.post(f"{url}/apply", json={"retract_seconds": 30.34})
+    assert r.status_code == 200, r.text
+    c = (await rig.current("rear"))["calibration"]
+    assert c["retract"] == c["retract"] | {"seconds": 30.34, "samples": 2, "quality": "medium", "consistency": "good", "method": "average", "sessions": 2}
+    assert c["extend"]["seconds"] == 23.9 and not c["update"]
+    h = (await rig.admin.get(url)).json()
+    assert len(h["profiles"]) == 3 and sum(x["in_use"] for x in h["cycles"]) == 2
+
+
+async def test_choosing_measurements_by_hand(rig, make_client):
+    url = "/api/awnings/rear/calibrations"
+    await two_sessions()
+    ids = {c["seconds"]: c["id"] for c in (await rig.admin.get(url)).json()["cycles"]}
+
+    async def choose(choice, *seconds):
+        r = await rig.admin.put(f"{url}/choice", json={"ids": [ids[s] for s in seconds], "choice": choice})
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    h = await choose("exclude", 30.2, 29.04)
+    assert h["combined"]["retract"]["seconds"] == 30.49 and h["combined"]["extend"]["review"] == 0 and len(h["cycles"]) == 4
+    assert len(await rows(AwningCycle)) == 4  # left out, not deleted
+    h = await choose("use", 29.04)
+    assert h["combined"]["extend"]["samples"] == 2 and h["combined"]["extend"]["quality"] == "inconsistent"
+    h = await choose("auto", 29.04, 30.2)
+    assert h["combined"]["extend"]["seconds"] == 23.91 and h["combined"]["retract"]["samples"] == 2
+    # Not through the other awning, and not by a child.
+    assert (await rig.admin.put("/api/awnings/front/calibrations/choice", json={"ids": [ids[30.2]], "choice": "exclude"})).status_code == 404
+    kid = await make_user(rig.admin, make_client, "kid", "member")
+    assert (await kid.put(f"{url}/choice", json={"ids": [ids[30.2]], "choice": "exclude"})).status_code == 403
+    assert (await kid.post(f"{url}/apply", json={"retract_seconds": 30.34})).status_code == 403
+    # Not while it moves: the estimate would jump.
+    await rig.go(5, R, "Opening")
+    assert (await rig.admin.post(f"{url}/apply", json={"retract_seconds": 30.34})).json()["detail"]["code"] == "moving"
+    assert not [q for q in rig.fake.requests if q.method != "GET"]
+
+
+async def test_a_new_calibration_counts_with_the_earlier_ones(rig):
+    await two_sessions("front")
+
+    async def step(action):
+        r = await rig.admin.post("/api/awnings/front/calibration", json={"action": action})
+        assert r.status_code == 200, r.text
+        return r.json()["awnings"][0]
+
+    await step("start")
+    await step("reached")
+    await rig.run(F, "Opening", 23.95)
+    await step("reached")
+    await rig.run(F, "Closing", 30.3)
+    w = (await step("reached"))["wizard"]
+    assert w["cycles"] == {"extend": [23.95], "retract": [30.3]}
+    assert (w["result"]["retract"]["seconds"], w["result"]["retract"]["samples"], w["result"]["retract"]["sessions"]) == (30.3, 3, 3)
+    c = (await step("finish"))["calibration"]
+    assert (c["extend"]["seconds"], c["extend"]["samples"], c["extend"]["quality"]) == (23.93, 2, "medium")
+    assert (c["retract"]["seconds"], c["retract"]["quality"], c["retract"]["method"]) == (30.3, "high", "median")
+
+
 async def test_a_calibration_step_that_went_wrong(rig):
     async def step(action):
         r = await rig.admin.post("/api/awnings/front/calibration", json={"action": action})
@@ -564,7 +650,8 @@ async def test_there_is_no_way_to_move_an_awning(rig):
     paths = rig.app.openapi()["paths"]
     mine = {p: set(m) for p, m in paths.items() if p.startswith("/api/awnings")}
     assert set(mine) == {"/api/awnings/current", "/api/awnings/readiness", "/api/awnings/history", "/api/awnings/places", "/api/awnings/{key}/confirm",
-                         "/api/awnings/{key}/calibration", "/api/awnings/{key}/times", "/api/awnings/{key}/calibrations"}
+                         "/api/awnings/{key}/calibration", "/api/awnings/{key}/times", "/api/awnings/{key}/calibrations",
+                         "/api/awnings/{key}/calibrations/choice", "/api/awnings/{key}/calibrations/apply"}
     assert not any(d in ("cover", "ha_onecontrol", "valve") for d, _ in ha.ALLOWED_SERVICES)
     for action in ("extend", "retract", "open", "close", "stop", "hold"):
         assert (await rig.admin.post(f"/api/awnings/front/{action}")).status_code in (404, 405)

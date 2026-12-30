@@ -261,6 +261,35 @@ async def profiles(session: AsyncSession) -> dict[tuple[str, str], AwningProfile
     return {(p.awning, p.direction): p for p in rows}
 
 
+Cycles = dict[tuple[str, str], list[AwningCycle]]
+
+
+async def cycles_of(session: AsyncSession, key: str | None = None) -> Cycles:
+    """Every measured travel by awning and direction, newest first, from all sessions."""
+    q = select(AwningCycle).order_by(AwningCycle.at.desc(), AwningCycle.id)
+    out: Cycles = {}
+    for c in (await session.execute(q.where(AwningCycle.awning == key) if key else q)).scalars():
+        out.setdefault((c.awning, c.direction), []).append(c)
+    return out
+
+
+def combined(cycles: list[AwningCycle]) -> engine.Combined:
+    return engine.combine([engine.Sample(str(c.id), c.seconds, c.parts, c.choice) for c in cycles])
+
+
+def differs(c: engine.Combined, p: AwningProfile | None) -> bool:
+    """Whether the measurements say something else than the travel time in use."""
+    if c.seconds is None:
+        return False
+    return p is None or abs(c.seconds - p.seconds) >= 0.05 or (p.quality != "manual" and (c.samples, c.quality) != (p.samples, p.quality))
+
+
+def _combined_out(c: engine.Combined, cycles: list[AwningCycle]) -> dict:
+    return {"seconds": c.seconds, "samples": c.samples, "spread_pct": round(c.spread * 100, 1), "quality": c.quality, "consistency": c.consistency,
+            "method": c.method, "sessions": len({x.session_id for x in cycles if str(x.id) in c.used}),
+            "review": sum(1 for x in cycles if x.choice == "auto" and {"outlier", "disagree"} & set(c.flags[str(x.id)]))}
+
+
 def config_for(s: AwningSettings, key: str, prof: dict) -> engine.Config:
     a, b = prof.get((key, engine.OPENING)), prof.get((key, engine.CLOSING))
     return engine.Config(a.seconds if a else None, b.seconds if b else None, not any(p and p.quality == "inconsistent" for p in (a, b)),
@@ -418,8 +447,8 @@ REASONS = {
 class Picture:
     """Both awnings at one moment, for the screen, the weather, Atlas and the checklist."""
 
-    def __init__(self, s, prof, rows, cached, conn: str, now: datetime):
-        self.s, self.prof, self.now, self.conn = s, prof, now, conn
+    def __init__(self, s, prof, cycles: Cycles, rows, cached, conn: str, now: datetime):
+        self.s, self.prof, self.cycles, self.now, self.conn = s, prof, cycles, now, conn
         self.states, self.views, self.cfgs, self.wizards, self.rows = {}, {}, {}, {}, cached
         for key in KEYS:
             row, c = rows.get(key), s.awning(key)
@@ -452,7 +481,7 @@ async def picture(session: AsyncSession, registry, now: datetime | None = None) 
     s = settings_from(registry)
     rows = {r.key: r for r in (await session.execute(select(AwningState).where(AwningState.key.in_(KEYS)))).scalars()}
     conn = (await connection_info(session, registry))["state"]
-    return Picture(s, await profiles(session), rows, await ha_cache.get_states(session, list(s.entities())), conn, now or ha_cache.now())
+    return Picture(s, await profiles(session), await cycles_of(session), rows, await ha_cache.get_states(session, list(s.entities())), conn, now or ha_cache.now())
 
 
 async def weather_check(session: AsyncSession, registry, now: datetime | None = None) -> protect.Decision | None:
@@ -466,7 +495,8 @@ async def weather_check(session: AsyncSession, registry, now: datetime | None = 
 
 def _profile_out(p: AwningProfile | None) -> dict | None:
     return None if p is None else {"seconds": p.seconds, "samples": p.samples, "spread_pct": round(p.spread * 100, 1), "quality": p.quality,
-                                   "at": p.created_at}
+                                   "consistency": engine.consistency(p.samples, p.spread), "at": p.created_at, "method": p.detail.get("method"),
+                                   "sessions": p.detail.get("sessions")}
 
 
 def awning_out(p: Picture, key: str) -> dict:
@@ -476,6 +506,8 @@ def awning_out(p: Picture, key: str) -> dict:
     connection = ("not_set" if s.entity_id is None else "ha_down" if p.conn != "connected" else "not_found" if e is None or not e.present
                   else "unavailable" if not v.contact else "connected")
     a, b = p.prof.get((key, engine.OPENING)), p.prof.get((key, engine.CLOSING))
+    all_runs = {d: p.cycles.get((key, d), []) for d in DIRECTIONS}
+    found = {d: combined(x) for d, x in all_runs.items()}
     calibration = "none" if not (a or b) else "partial" if not (a and b) else (
         "inconsistent" if "inconsistent" in (a.quality, b.quality) else "calibrated")
     moving = v.motor in engine.MOVING
@@ -492,16 +524,21 @@ def awning_out(p: Picture, key: str) -> dict:
         "last_moved_at": st.last_move_at, "last_direction": st.last_direction, "last_retracted_at": st.last_retracted_at,
         "confirmed": {"position": st.confirmed_position, "kind": st.confirmed_kind, "at": st.confirmed_at, "by": st.confirmed_by,
                       "holds": st.intact and v.confidence == engine.VISUAL} if st.confirmed_at else None,
-        "calibration": {"status": calibration, "extend": _profile_out(a), "retract": _profile_out(b)},
+        "calibration": {"status": calibration, "extend": _profile_out(a), "retract": _profile_out(b),
+                        "measured": sum(len(x) for x in all_runs.values()),
+                        "review": sum(_combined_out(found[d], x)["review"] for d, x in all_runs.items()),
+                        # Times entered by hand stay until somebody replaces them.
+                        "update": any(differs(found[d], q) and not (q and q.quality == "manual") for d, q in ((engine.OPENING, a), (engine.CLOSING, b)))},
         "hardware_position": hardware_position(attrs), "raw_status": attrs.get("raw_status"), "control_disabled": attrs.get("control_disabled"),
-        "entity_id": s.entity_id, "place": s.place.model_dump(), "wizard": _wizard_out(w, p.now),
+        "entity_id": s.entity_id, "place": s.place.model_dump(), "wizard": _wizard_out(w, {DIRECTIONS[d]: _combined_out(found[d], x) for d, x in all_runs.items()}),
     }
 
 
-def _wizard_out(w: engine.Wizard | None, now: datetime) -> dict | None:
+def _wizard_out(w: engine.Wizard | None, found: dict[str, dict]) -> dict | None:
+    """result: what will be saved, from this calibration together with the earlier ones."""
     if w is None:
         return None
-    runs = {k: (engine.summarize(v).__dict__ if v else None) for k, v in (("extend", w.extend), ("retract", w.retract))}
+    runs = {k: found[k] if v else None for k, v in (("extend", w.extend), ("retract", w.retract))}
     return {"id": w.id, "step": w.step, "by": w.by, "started_at": w.started_at, "seconds": w.seconds, "parts": w.parts,
             "running_since": w.running_since, "problem": w.problem, "cycles": {"extend": w.extend, "retract": w.retract}, "result": runs}
 
@@ -779,24 +816,34 @@ async def _reached(db: AsyncSession, key: str, row: AwningState, st: engine.Stat
     w.reset("retract" if w.step == "extend" else "review", now)
 
 
-async def _use(db: AsyncSession, key: str, direction: str, seconds: float, samples: int, spread: float, quality: str, user: User, now: datetime) -> None:
+async def _use(db: AsyncSession, key: str, direction: str, seconds: float, samples: int, spread: float, quality: str, user: User, now: datetime,
+               detail: dict | None = None) -> None:
     await db.execute(update(AwningProfile).where(AwningProfile.awning == key, AwningProfile.direction == direction, AwningProfile.active.is_(True))
                      .values(active=False))
     db.add(AwningProfile(id=uuid.uuid4(), awning=key, direction=direction, seconds=seconds, samples=samples, spread=spread, quality=quality,
-                         active=True, created_at=now, user_id=user.id))
+                         active=True, detail=detail or {}, created_at=now, user_id=user.id))
+
+
+async def _use_combined(db: AsyncSession, key: str, found: dict[str, tuple[engine.Combined, list[AwningCycle]]], user: User, now: datetime) -> None:
+    done = {}
+    for direction, (c, cycles) in found.items():
+        o = _combined_out(c, cycles)
+        await _use(db, key, direction, c.seconds, c.samples, c.spread, c.quality, user, now,
+                   {"cycles": c.used, "method": c.method, "sessions": o["sessions"]})
+        done[DIRECTIONS[direction]] = {k: o[k] for k in ("seconds", "samples", "sessions", "quality", "method")}
+    db.add(AwningEvent(id=uuid.uuid4(), at=now, awning=key, kind="calibrated", data=done, user_id=user.id))
+    audit.record(db, "awnings.calibrated", actor_id=user.id, target=f"awning:{key}", detail=done)
 
 
 async def _finish(db: AsyncSession, key: str, w: engine.Wizard, user: User, now: datetime) -> None:
-    done = {}
-    for direction, runs in ((engine.OPENING, w.extend), (engine.CLOSING, w.retract)):
-        m = engine.summarize(runs)
-        if m is not None:
-            await _use(db, key, direction, m.seconds, m.samples, m.spread, m.quality, user, now)
-            done[DIRECTIONS[direction]] = {"seconds": m.seconds, "samples": m.samples, "quality": m.quality}
-    if not done:
+    """The directions measured now, together with every earlier session."""
+    all_runs = await cycles_of(db, key)
+    found = {d: (combined(all_runs.get((key, d), [])), all_runs.get((key, d), []))
+             for d, runs in ((engine.OPENING, w.extend), (engine.CLOSING, w.retract)) if runs}
+    found = {d: x for d, x in found.items() if x[0].seconds is not None}
+    if not found:
         raise _refuse("nothing_measured", "Nothing has been measured yet.")
-    db.add(AwningEvent(id=uuid.uuid4(), at=now, awning=key, kind="calibrated", data=done, user_id=user.id))
-    audit.record(db, "awnings.calibrated", actor_id=user.id, target=f"awning:{key}", detail=done)
+    await _use_combined(db, key, found, user, now)
 
 
 class Times(BaseModel):
@@ -821,16 +868,80 @@ async def set_times(key: Key, body: Times, request: Request, user: User = Adult,
     return await _changed(db, reg)
 
 
+async def _calibrations(db: AsyncSession, key: str) -> dict:
+    who = {i: name for i, name in await db.execute(select(User.id, User.display_name))}
+    prof, runs = await profiles(db), await cycles_of(db, key)
+    p = (await db.execute(select(AwningProfile).where(AwningProfile.awning == key).order_by(AwningProfile.created_at.desc()).limit(50))).scalars()
+    result, cycles = {}, []
+    for d, name in DIRECTIONS.items():
+        mine, active = runs.get((key, d), []), prof.get((key, d))
+        c = combined(mine)
+        result[name] = {**_combined_out(c, mine), "in_use": _profile_out(active), "differs": differs(c, active)}
+        in_profile = (active.detail.get("cycles") if active else None) or []
+        cycles += [{"id": str(x.id), "session": x.session_id, "direction": name, "seconds": x.seconds, "parts": x.parts, "continuous": x.parts <= 1,
+                    "choice": x.choice, "used": str(x.id) in c.used, "in_use": str(x.id) in in_profile, "flags": c.flags[str(x.id)],
+                    "diff_pct": round((x.seconds / c.seconds - 1) * 100, 1) if c.seconds else None, "at": x.at, "by": who.get(x.user_id)} for x in mine]
+    cycles.sort(key=lambda x: x["at"], reverse=True)
+    return {"cycles": cycles, "combined": result,
+            "profiles": [{"id": str(x.id), "direction": DIRECTIONS[x.direction], "active": x.active, "by": who.get(x.user_id), **_profile_out(x)} for x in p]}
+
+
 @router.get("/{key}/calibrations")
 async def calibrations(key: Key, _: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict:
-    """Every measured cycle and every travel time that was ever in use."""
-    c = (await db.execute(select(AwningCycle, User.display_name).outerjoin(User, User.id == AwningCycle.user_id)
-                          .where(AwningCycle.awning == key).order_by(AwningCycle.at.desc()).limit(100))).all()
-    p = (await db.execute(select(AwningProfile, User.display_name).outerjoin(User, User.id == AwningProfile.user_id)
-                          .where(AwningProfile.awning == key).order_by(AwningProfile.created_at.desc()).limit(50))).all()
-    return {"cycles": [{"id": str(x.id), "session": x.session_id, "direction": DIRECTIONS[x.direction], "seconds": x.seconds, "parts": x.parts, "at": x.at, "by": who}
-                       for x, who in c],
-            "profiles": [{"id": str(x.id), "direction": DIRECTIONS[x.direction], "active": x.active, "by": who, **_profile_out(x)} for x, who in p]}
+    """Every measured cycle, what they say together, and every travel time that was ever in use."""
+    return await _calibrations(db, key)
+
+
+class Choice(BaseModel):
+    """exclude: never count it. use: count it even though it was interrupted or is an outlier. auto: let RVCC decide."""
+
+    ids: list[uuid.UUID] = Field(min_length=1, max_length=200)
+    choice: Literal["auto", "use", "exclude"]
+
+
+@router.put("/{key}/calibrations/choice")
+async def choose_cycles(key: Key, body: Choice, user: User = Adult, db: AsyncSession = Depends(get_db)) -> dict:
+    """Which measurements count. The measurements stay, and so does the travel time in use until somebody applies the new one."""
+    ids = set(body.ids)
+    async with _lock:
+        found = (await db.execute(select(AwningCycle).where(AwningCycle.awning == key, AwningCycle.id.in_(ids)))).scalars().all()
+        if len(found) != len(ids):
+            raise _refuse("not_found", "This measurement does not belong to this awning.", 404)
+        for c in found:
+            c.choice = body.choice
+        audit.record(db, "awnings.cycles_chosen", actor_id=user.id, target=f"awning:{key}", detail={"choice": body.choice, "cycles": sorted(map(str, ids))})
+        await db.commit()
+    await _broadcast()
+    return await _calibrations(db, key)
+
+
+class Apply(BaseModel):
+    """The times the person saw. When the measurements changed meanwhile, nothing is saved."""
+
+    extend_seconds: float | None = None
+    retract_seconds: float | None = None
+
+
+@router.post("/{key}/calibrations/apply")
+async def apply_cycles(key: Key, body: Apply, request: Request, user: User = Adult, db: AsyncSession = Depends(get_db)) -> dict:
+    """Use what the measurements of all sessions say together. For estimating the position only."""
+    reg = request.app.state.registry
+    _, _, now = await _still(db, reg, key)
+    async with _lock:
+        runs, found = await cycles_of(db, key), {}
+        for d, seen in ((engine.OPENING, body.extend_seconds), (engine.CLOSING, body.retract_seconds)):
+            if seen is None:
+                continue
+            mine = runs.get((key, d), [])
+            c = combined(mine)
+            if c.seconds is None or abs(c.seconds - seen) > 0.005:
+                raise _refuse("changed", "The measurements have changed. Look at them again.")
+            found[d] = (c, mine)
+        if not found:
+            raise _refuse("nothing", "Choose at least one direction.", 422)
+        await _use_combined(db, key, found, user, now)
+        await db.commit()
+    return await _changed(db, reg)
 
 
 class Places(BaseModel):

@@ -51,7 +51,7 @@ export function Position({ a, w, now }: { a: Awning; w: AwningWeather; now: numb
         <strong className="aw-big">{percent(a, now)}</strong>
         <span className="aw-words">
           <strong>{certain(a) && a.status !== "moving" && a.status !== "unknown" && <span className="good" aria-hidden="true">✓ </span>}{headline(a)}</strong>
-          <span className={`badge aw-c-${c.tone}`}>{c.label}</span>
+          <span className={`badge aw-c-${c.tone}`} title="Position confidence">{c.label}</span>
         </span>
       </div>
       <div className={`aw-bar aw-${a.status}`} style={{ "--p": `${p ?? 0}%` } as CSSProperties} aria-hidden="true"><i /></div>

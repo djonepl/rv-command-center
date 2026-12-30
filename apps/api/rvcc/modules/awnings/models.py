@@ -71,7 +71,8 @@ class AwningCycle(Base):
     session_id: Mapped[str] = mapped_column(String(36))
     direction: Mapped[str] = mapped_column(String(8))
     seconds: Mapped[float] = mapped_column(Float)
-    parts: Mapped[int] = mapped_column(Integer, default=1)  # pushes of the switch
+    parts: Mapped[int] = mapped_column(Integer, default=1)  # pushes of the switch. 1: one continuous movement
+    choice: Mapped[str] = mapped_column(String(8), default="auto")  # auto, use, exclude: what a person decided. Never deleted
     at: Mapped[datetime] = _at()
     user_id: Mapped[uuid.UUID | None] = _user()
 
@@ -89,6 +90,7 @@ class AwningProfile(Base):
     spread: Mapped[float] = mapped_column(Float, default=0)
     quality: Mapped[str] = mapped_column(String(16))  # low, medium, high, inconsistent, manual
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+    detail: Mapped[dict[str, Any]] = mapped_column(JsonType, default=dict)  # cycles it was made from, sessions, method
     created_at: Mapped[datetime] = _at()
     user_id: Mapped[uuid.UUID | None] = _user()
 
