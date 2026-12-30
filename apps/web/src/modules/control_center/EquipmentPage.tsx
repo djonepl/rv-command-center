@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, errorMessage, post, put } from "../../core/api";
 import { useSystemInfo } from "../../core/hooks";
+import { AwningsStrip } from "../awnings/AwningsCard";
 import { DataBadge } from "./DataBadge";
 import { useCCSettings, useEquipment } from "./data";
 import { tempIn, tempOut, type Units } from "./format";
@@ -78,6 +79,7 @@ export function EquipmentPage() {
         <button className="primary" onClick={() => setEditing({ ...blank })}>Add equipment</button>
       </div>
       {error && <p className="error">{error}</p>}
+      <AwningsStrip />
       <section className="tile list">
         {all.isLoading && <p className="muted">Loading…</p>}
         {!all.isLoading && items.length === 0 && <p className="muted">No equipment yet.</p>}

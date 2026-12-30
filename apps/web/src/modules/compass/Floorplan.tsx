@@ -2,6 +2,9 @@ import { useEffect, useRef, useState, type SyntheticEvent, type PointerEvent as 
 import { useQueryClient } from "@tanstack/react-query";
 import { errorMessage, put } from "../../core/api";
 import { useModules } from "../../core/hooks";
+import { AwningLayer, PlanFabric } from "../awnings/PlanLayer";
+import { apron, savePlaces, useAwnings } from "../awnings/data";
+import type { Awning, Place } from "../awnings/types";
 import { CameraIcon, CameraPopover } from "../cameras/CameraMap";
 import { useCameras } from "../cameras/data";
 import { useOutlets } from "../outlets/data";
@@ -43,6 +46,8 @@ function PropaneChip({ t }: { t: TankNow }) {
 const LP = "lp:"; // edit-mode keys of propane tanks, so they never clash with Compass device keys
 const SN = "sn:"; // edit-mode keys of Sonos speakers
 const SD = "sd:"; // edit-mode keys of smart devices (sensors, doors, leaks)
+
+const AW = "aw:"; // edit-mode keys of awnings: the middle of their line at the wall
 
 /** Tap switches the light; hold (or right-click) opens the controls of a dimmable one. */
 export function useLightPress(d: DeviceNow, onOpen: () => void, onError: (m: string) => void) {
@@ -176,6 +181,10 @@ export function Floorplan({ data, admin = false, compact = false, onError }: {
   const [sdFull, setSdFull] = useState<string | null>(null);
   const [sdEdit, setSdEdit] = useState<SmartDevice | null>(null);
   const [adding, setAdding] = useState(false);
+  // Awnings (Awnings module): fabric as far out as they are, drawn under everything else.
+  const awningsOn = !!useModules().data?.find((m) => m.id === "awnings")?.enabled;
+  const awningData = useAwnings(awningsOn).data;
+  const awnings = awningsOn && awningData?.show_on_plan ? awningData.awnings : [];
   if (!plan) {
     return <p className="muted small">No floorplan yet. {admin ? "Upload one under Modules › Compass Connect › Floorplan." : "An admin can upload one."}</p>;
   }
@@ -191,6 +200,8 @@ export function Floorplan({ data, admin = false, compact = false, onError }: {
   const sdPos = (d: SmartDevice): Pos | null => (SD + d.key in draft ? draft[SD + d.key] : d.floorplan ?? null);
   const sdPlaced = sensors.filter((d) => sdPos(d));
   const sdUnplaced = sensors.filter((d) => !sdPos(d));
+  const awPlace = (a: Awning): Place => { const p = draft[AW + a.key]; return p ? { ...a.place, x: Math.round((p.x - a.place.width / 2) * 10) / 10, y: p.y } : a.place; };
+  const room = apron(edit ? awnings.map((a) => ({ ...a, place: awPlace(a), status: "extended" as const })) : awnings); // free space for the fabric beside the picture, only while one is out
   const closeAll = () => { setOpen(null); setCamOpen(null); setSpkOpen(null); setSdOpen(null); };
   const at = (e: { clientX: number; clientY: number }): Pos | null => {
     const r = box.current?.getBoundingClientRect();
@@ -203,16 +214,18 @@ export function Floorplan({ data, admin = false, compact = false, onError }: {
   const save = async () => {
     setSaving(true);
     try {
-      const own = Object.fromEntries(Object.entries(draft).filter(([k]) => !k.startsWith(LP) && !k.startsWith(SN) && !k.startsWith(SD)));
+      const own = Object.fromEntries(Object.entries(draft).filter(([k]) => !k.startsWith(LP) && !k.startsWith(SN) && !k.startsWith(SD) && !k.startsWith(AW)));
       const pick = (prefix: string) => Object.fromEntries(Object.entries(draft).filter(([k]) => k.startsWith(prefix)).map(([k, v]) => [k.slice(prefix.length), v]));
       const lp = pick(LP);
       const sn = pick(SN);
       const sd = pick(SD);
+      const moved = awnings.filter((a) => draft[AW + a.key]);
+      if (moved.length) await savePlaces(Object.fromEntries(moved.map((a) => [a.key, awPlace(a)])));
       if (Object.keys(sd).length) await put("/api/smart-devices/positions", { positions: sd });
       if (Object.keys(own).length) await put("/api/compass/positions", { positions: own });
       if (Object.keys(lp).length) await put("/api/propane/positions", { positions: lp });
       if (Object.keys(sn).length) await put("/api/sonos/positions", { positions: sn });
-      await Promise.all(["compass", "propane", "sonos", "smart"].map((k) => qc.invalidateQueries({ queryKey: [k] })));
+      await Promise.all(["compass", "propane", "sonos", "smart", "awnings"].map((k) => qc.invalidateQueries({ queryKey: [k] })));
       setDraft({});
       setEdit(false);
     } catch (err) {
@@ -225,7 +238,7 @@ export function Floorplan({ data, admin = false, compact = false, onError }: {
 
   return (
     <div className={`fp ${compact ? "fp-compact" : ""}`}>
-      <div ref={box} className={`fp-box ${edit ? "fp-edit" : ""} ${placing ? "fp-placing" : ""}`} style={{ aspectRatio: `${plan.width} / ${plan.height}` }}
+      <div ref={box} className={`fp-box ${edit ? "fp-edit" : ""} ${placing ? "fp-placing" : ""}`} style={{ aspectRatio: `${plan.width} / ${plan.height}`, ...(room.top || room.bottom ? { marginTop: `${(room.top * plan.height) / plan.width}%`, marginBottom: `${(room.bottom * plan.height) / plan.width}%` } : {}) }}
         onClick={(e) => {
           if (!edit || !placing) return;
           const p = at(e);
@@ -234,6 +247,19 @@ export function Floorplan({ data, admin = false, compact = false, onError }: {
         onPointerMove={(e: RPointerEvent) => { if (drag) { const p = at(e); if (p) setDraft({ ...draft, [drag]: p }); } }}
         onPointerUp={() => setDrag(null)}>
         <img src={`/api/compass/floorplan?v=${plan.version}`} alt="RV floorplan" draggable={false} />
+        {!edit && awningData && awnings.length > 0 && <AwningLayer data={awningData} />}
+        {edit && awnings.map((a) => {
+          const p = awPlace(a), k = AW + a.key;
+          return (
+            <div key={k}>
+              <PlanFabric a={{ ...a, position: 100, status: "extended", motor: "stopped" }} risk={false} now={0} place={p} />
+              <div className="fp-item" style={{ left: `${p.x + p.width / 2}%`, top: `${p.y}%` }}
+                onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); setDrag(k); (e.target as Element).setPointerCapture?.(e.pointerId); }}>
+                <span className="fp-edit-icon" title={`${a.name}: drag to move`}><span className="fp-label">{a.name}</span></span>
+              </div>
+            </div>
+          );
+        })}
         {placed.map((d) => {
           const p = posOf(d)!;
           return (

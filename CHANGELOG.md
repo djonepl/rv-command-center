@@ -4,6 +4,21 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.50.0] - 2026-12-30
+Awnings: where they are, wind warnings, and a look before travel. Monitoring only, RVCC cannot move them. Set-up: [docs/AWNINGS.md](docs/AWNINGS.md).
+
+### Added
+- **Awnings** page, dashboard card and Equipment entry for the front and rear awning: estimated extension, how sure that is, last movement, last look and history. Movements arrive live from Home Assistant, also very short ones and with no browser open.
+- **Guided calibration** with a stopwatch, for each awning and direction. RVCC only watches the motor.
+- **On the floor plan** the fabric extends from the RV as far as the awning is out, with its own layer on phones. An unknown position is a dashed outline.
+- **Wind and storm warnings** while an awning may be out, from current wind, the forecast and official alerts, with your own limits. New notification category *Awnings and wind protection*, with Atlas's words, reminders and an all-clear. RVCC says so when it has no current weather.
+- **Before travel** somebody has to confirm that both awnings are retracted. An estimate never counts.
+- **Atlas** answers questions about the awnings, the wind, and whether you are ready to leave.
+- Migration 0039: new tables only.
+
+### Changed
+- **The server refuses every command** to slide-outs, leveling, landing gear, stabilizers and awning motors, whoever asks: lights, outlets, scenes, automations, alert rules or scripts named after them. Alert rules and automations with them cannot be saved.
+
 ## [0.49.0] - 2026-12-30
 Trips and Stays share one name.
 

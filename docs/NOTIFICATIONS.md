@@ -3,7 +3,7 @@
 Atlas tells people things on their phones, in RVCC and on the speakers. One service on the RV server (`rvcc/modules/notifications`) does this for every module, without a browser being open. Since 0.45.0.
 
 ## What it sends
-- **Every RVCC alert** (tanks, propane, leaks, power, internet, weather, maintenance, water) at its own priority. Alerts are still shown and spoken as before; this adds phones.
+- **Every RVCC alert** (tanks, propane, leaks, power, internet, weather, maintenance, water, awnings) at its own priority. Alerts are still shown and spoken as before; this adds phones.
 - **Messages from modules**, such as progress while a tank fills. These also use the speakers from Modules › Announcements.
 
 Modules decide what is true and how urgent it is. Atlas only words it. Info and warnings use his library and personality settings (Settings › Atlas). **Urgent and critical messages always keep plain words**, and never wait for Atlas or for AI. If Atlas has no fitting words, the plain ones are sent.

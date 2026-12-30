@@ -1,5 +1,6 @@
 """Checklist rules. Every mutation locks the cycle row, so changes to one cycle are serialized."""
 
+import re
 import uuid
 from datetime import UTC, datetime
 
@@ -17,6 +18,20 @@ from .schemas import (
 )
 
 SATISFIED = {"complete", "skipped"}
+
+# What must be true before the RV drives off. Other modules add a check: fn(db, cycle, stage, next stage) -> why not, or None.
+# Asked when the stage before the travel stage is completed. Such a check never completes anything by itself.
+TRAVEL = re.compile(r"\b(travel(l?ing)?|driv(e|ing)|on the road|en route|transit)\b", re.I)
+_before_travel: list = []
+
+
+def before_travel(fn) -> None:
+    if fn not in _before_travel:
+        _before_travel.append(fn)
+
+
+def is_travel(stage: StageInstance) -> bool:
+    return bool(TRAVEL.search(stage.name) or TRAVEL.fullmatch(stage.stage_def_id))
 
 
 def conflict(code: str, message: str, **extra) -> HTTPException:
@@ -249,6 +264,10 @@ async def complete_stage(db: AsyncSession, cycle_id: uuid.UUID, stage_id: uuid.U
     if open_required:
         raise conflict("stage_incomplete", "These required tasks are still open: " + ", ".join(open_required),
                        open_tasks=open_required)
+    if stage.position + 1 < len(stages) and is_travel(stages[stage.position + 1]) and not is_travel(stage):
+        reasons = [r for fn in _before_travel if (r := await fn(db, cycle, stage, stages[stage.position + 1]))]
+        if reasons:
+            raise conflict("not_ready_to_travel", " ".join(reasons), reasons=reasons)
     stage.status, stage.completed_by, stage.completed_at = "complete", user.id, now()
     db.add(TaskEvent(cycle_id=cycle.id, stage_id=stage.id, kind="stage.completed", actor_id=user.id, note=stage.name))
     if stage.position + 1 < len(stages):

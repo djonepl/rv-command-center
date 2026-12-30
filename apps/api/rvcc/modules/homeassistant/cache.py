@@ -46,6 +46,23 @@ def watch(module_id: str, fn: Watcher) -> None:
         _watchers.append((module_id, fn))
 
 
+# Transitions: (module id, fn(registry, entity id, old state, new state)). Called for every single change the WebSocket
+# delivers, in order and before it reaches the cache, which only keeps the newest. For motors that run a fraction of a second.
+Transition = Callable[[Any, str, dict | None, dict | None], None]
+_transitions: list[tuple[str, Transition]] = []
+
+
+def on_transition(module_id: str, fn: Transition) -> None:
+    if (module_id, fn) not in _transitions:
+        _transitions.append((module_id, fn))
+
+
+def transition(registry: Any, entity_id: str, old: dict | None, new: dict | None) -> None:
+    for module_id, fn in _transitions:
+        if registry is None or registry.is_enabled(module_id):
+            fn(registry, entity_id, old, new)
+
+
 def watched(registry: Any) -> dict[str, set[str]]:
     """Entity id -> the enabled modules that watch it."""
     out: dict[str, set[str]] = {}

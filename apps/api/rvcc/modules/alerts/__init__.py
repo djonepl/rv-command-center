@@ -319,9 +319,20 @@ async def list_rules(_: User = Depends(require_role(Role.admin)), db: AsyncSessi
     return [alert_rules.to_out(r) for r in await alert_rules.all_rules(db)]
 
 
+async def _check_targets(db: AsyncSession, body: alert_rules.RuleIn) -> None:
+    """Slide-outs, leveling and the like are refused when saving already, not only when the rule fires."""
+    from rvcc.modules import homeassistant as ha
+
+    try:
+        await ha.refuse_heavy(db, [a.entity_id for a in body.actions if a.entity_id])
+    except ha.NotAllowed as exc:
+        raise HTTPException(422, detail={"code": "not_allowed", "message": str(exc)}) from exc
+
+
 @router.post("/rules", response_model=alert_rules.RuleOut, status_code=201)
 async def create_rule(body: alert_rules.RuleIn, user: User = Depends(require_role(Role.admin)),
                       db: AsyncSession = Depends(get_db)):
+    await _check_targets(db, body)
     count = len(await alert_rules.all_rules(db))
     r = AlertRule(id=uuid.uuid4(), created_by=user.id, position=count)
     alert_rules.apply(r, body)
@@ -342,6 +353,7 @@ async def _rule(db: AsyncSession, rule_id: uuid.UUID) -> AlertRule:
 @router.put("/rules/{rule_id}", response_model=alert_rules.RuleOut)
 async def update_rule(rule_id: uuid.UUID, body: alert_rules.RuleIn, user: User = Depends(require_role(Role.admin)),
                       db: AsyncSession = Depends(get_db)):
+    await _check_targets(db, body)
     r = await _rule(db, rule_id)
     alert_rules.apply(r, body)
     audit.record(db, "alert_rule.updated", actor_id=user.id, target=f"alert_rule:{r.id}", detail={"name": r.name})

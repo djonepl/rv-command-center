@@ -89,6 +89,7 @@ const TELEMETRY_KEYS: Record<string, string[][]> = {
   compass: [["compass", "current"], ["compass", "history"]],
   tbb_power: [["tbb"]],
   water: [["water"]],
+  awnings: [["awnings"]],
   shopping: [["shopping"]],
   cameras: [["cameras"]],
   outlets: [["outlets"]],
@@ -111,7 +112,7 @@ export function useControlCenterLiveSync() {
         timers.set(module, setTimeout(() => {
           timers.delete(module);
           (TELEMETRY_KEYS[module] ?? [["cc"]]).forEach((queryKey) => qc.invalidateQueries({ queryKey }));
-        }, module === "compass" || module === "smart_devices" || module === "shopping" || module === "outlets" || module === "sonos" ? 250 : 1000)); // lights should follow wall switches quickly
+        }, module === "compass" || module === "awnings" || module === "smart_devices" || module === "shopping" || module === "outlets" || module === "sonos" ? 250 : 1000)); // lights should follow wall switches quickly
       } else if (e.type.startsWith("alert.")) {
         qc.invalidateQueries({ queryKey: ["cc", "alerts"] });
       } else if (e.type === "reservation.updated") {
@@ -130,6 +131,8 @@ export function useControlCenterLiveSync() {
         qc.invalidateQueries({ queryKey: ["homeassistant"] });
       } else if (e.type === "module.settings_updated" && e.payload.module === "water") {
         qc.invalidateQueries({ queryKey: ["water"] });
+      } else if (e.type === "module.settings_updated" && e.payload.module === "awnings") {
+        qc.invalidateQueries({ queryKey: ["awnings"] });
       } else if (e.type.startsWith("module.")) {
         qc.invalidateQueries({ queryKey: ["cc"] });
       }

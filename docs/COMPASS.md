@@ -232,7 +232,8 @@ During a travel cycle the checklist's Today page has a collapsible **RV status**
 awning and leveler movement status, tank levels (warnings in the summary line), pump and heater,
 lights that are on, gateway health and the in-motion lockout. It is for reference only. No checklist
 task is ever ticked from Compass data, because the sensors can't confirm what the tasks ask (for
-example, "Stopped" does not say a slide is in).
+example, "Stopped" does not say a slide is in). The awnings have their own panel, which does ask for a look before
+travel ([AWNINGS.md](AWNINGS.md)).
 
 ## API
 

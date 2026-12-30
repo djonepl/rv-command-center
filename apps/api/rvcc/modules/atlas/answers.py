@@ -382,6 +382,10 @@ async def weather(a: Ask, i: Intent) -> Part:
     if warnings and not old:
         said.append(f"Weather warning: {words.plain(_list(warnings[:2]))}")
         facts.append(_fact("Warning", ", ".join(warnings[:2])))
+    if not old and i.detail in ("wind", "worry") and a.on("awnings"):
+        more = await _awning_weather(a)
+        said += [x.rstrip(".") for x in more.text.split(". ") if x] if more.text else []
+        facts += more.facts
     if not said:
         return Part("I have no weather information right now.", known=False)
     first = said[0] + "."
@@ -399,6 +403,149 @@ def _day(a: Ask, d: dict, label: str, old: str, i: Intent) -> Part:
         said.append(f"{'Chance' if said else label + ' chance'} of rain {words.percent_words(rain)}")
         facts.append(_fact(f"Rain {label.lower()}" if i.detail == "rain" else "Rain", f"{round(rain)}%"))
     return Part(old + ". ".join(said) + ".", facts) if said else Part(f"{old}I have no forecast for that day.", known=False)
+
+
+# ---- awnings. Atlas tells and advises. A person moves them ------------------------------------------------------------
+def _spoken(text: str) -> str:
+    return words.digits_to_words(re.sub(r"(\d)%", r"\1 percent", text)).replace(" mph", " miles per hour")
+
+
+def _awning_words(a: Ask, p, key: str) -> tuple[str, str]:
+    """(for the voice, for the screen). An estimate is called one, and "stopped" is never called retracted."""
+    name, v, st = words.spoken_name(p.s.awning(key).name), p.views[key], p.states[key]
+    seen = _ago(st.confirmed_at, a.now) if st.confirmed_at else None
+    pct = None if v.position is None else round(v.position)
+    if v.status == "moving":
+        text, shown = f"The {name} is {'extending' if v.motor == 'opening' else 'retracting'} right now", "Moving"
+    elif v.status == "confirmed_retracted":
+        text, shown = f"The {name} is retracted. Somebody confirmed that {seen}", f"Retracted, confirmed {seen}"
+    elif v.status == "estimated_retracted":
+        text, shown = f"The {name} should be retracted, but that is only my estimate", "Probably retracted"
+    elif v.status in ("extended", "partial"):
+        how = "fully extended" if v.status == "extended" else f"about {words.percent_words(pct)} extended"
+        text = f"The {name} is {how}. Somebody confirmed that {seen}" if v.confidence == "visual" else f"The {name} appears to be {how}"
+        shown = f"{pct}% extended" + ("" if v.confidence == "visual" else " (estimate)")
+    else:
+        text, shown = f"I don't know for sure where the {name} is", "Not certain"
+        if v.position is not None:
+            text += f". My last estimate was {words.percent_words(pct)} extended"
+            shown += f", last estimate {pct}%"
+    if not v.contact:
+        text += ". I have no contact with its motor right now"
+    return text + ".", shown
+
+
+async def _awning_weather(a: Ask, night: bool = False, always: bool = True) -> Part:
+    """What the wind means for the awnings. Never says that a wind is safe."""
+    from dataclasses import replace
+
+    from rvcc.modules import awnings as aw
+    from rvcc.modules.awnings import protect
+
+    p = await aw.picture(a.session, a.registry, a.now)
+    s, items = p.s, p.exposed()
+    if night:  # until eight in the morning
+        local = a.now.astimezone(a.tz)
+        until = (local + timedelta(days=1 if local.hour >= 8 else 0)).replace(hour=8, minute=0, second=0, microsecond=0)
+        s = s.model_copy(update={"lookahead_hours": max(s.lookahead_hours, (until - local).total_seconds() / 3600)})
+    r = await protect.look(a.session, a.registry, s, a.now, {})
+    maybe = [x for x in items if x.exposure in ("out", "unsure")]
+    if not r.known:
+        return Part("I have no current weather information, so please look at the sky yourself.", known=False)
+    said, facts = [], []
+    if r.gust_mph is not None:
+        facts.append(_fact("Gusts now", f"{r.gust_mph:.0f} mph"))
+    if r.next_gust_mph is not None:
+        facts.append(_fact(f"Strongest gusts, next {s.lookahead_hours:.0f} hours", f"{r.next_gust_mph:.0f} mph"))
+    for x in r.reasons[:2]:
+        said.append(_spoken(protect._weather(x, a.now, a.tz)))
+    if not r.reasons:
+        if r.next_gust_mph is not None:
+            said.append(f"The strongest gusts I see {'until the morning' if night else 'in the next ' + _count(round(s.lookahead_hours), 'hour')} are about "
+                        f"{words.number_words(r.next_gust_mph)} miles per hour, below your warning limits.")
+        else:
+            said.append("I have no hourly forecast right now, only the wind at this moment.")
+    if maybe:
+        them, which = "them" if len(maybe) > 1 else "it", protect.names(maybe, len(items))
+        out = all(x.exposure == "out" for x in maybe)
+        if r.reasons:
+            said.append(f"I would bring {which} in." if out else f"Please check {which} and bring {them} in.")
+        elif night:
+            said.append(f"Still, weather can change while everybody sleeps. Bringing {which} in is the safer choice.")
+        elif always:
+            said.append("I keep watching, but no wind is guaranteed to be safe for an awning.")
+    return Part(" ".join(said), facts, "answer.attention" if r.reasons and maybe else None)
+
+
+async def awnings(a: Ask, i: Intent) -> Part:
+    if not a.on("awnings"):
+        return _off("Awnings")
+    from rvcc.modules import awnings as aw
+
+    p = await aw.picture(a.session, a.registry, a.now)
+    keys = [k for k in aw.KEYS if p.s.awning(k).entity_id and (not i.area or k in i.area)]
+    if not keys:
+        return Part("I have no awning sensor to look at.", known=False, brief="")
+    told = [_awning_words(a, p, k) for k in keys]
+    facts = [_fact(p.s.awning(k).name, shown) for k, (_, shown) in zip(keys, told, strict=True)]
+    if i.detail == "last":
+        said = []
+        for k in keys:
+            st, name = p.states[k], words.spoken_name(p.s.awning(k).name)
+            if st.last_retracted_at is None and st.confirmed_kind != "retracted":
+                said.append(f"I have not seen the {name} being retracted.")
+                continue
+            at = max(x for x in (st.last_retracted_at, st.confirmed_at if st.confirmed_kind == "retracted" else None) if x)
+            how = "was confirmed retracted" if at == st.confirmed_at else "was last retracted, by my estimate,"
+            said.append(f"The {name} {how} {_ago(at, a.now)}.")
+            facts.append(_fact(f"{p.s.awning(k).name}, last retracted", at.astimezone(a.tz).strftime("%b %-d, %-I:%M %p")))
+        return Part(" ".join(said), facts)
+    text = " ".join(t for t, _ in told)
+    known = any(p.views[k].confidence != "unknown" for k in keys)
+    maybe = any(p.views[k].exposure in ("out", "unsure") for k in keys)
+    wants = i.detail in ("advice", "night")
+    if wants or maybe:
+        w = await _awning_weather(a, i.detail == "night", always=wants)
+        if wants or w.event:
+            return Part(f"{text} {w.text}".strip(), facts + w.facts, w.event, known=known or wants, brief=text)
+    return Part(text, facts, known=known, brief=text if maybe else "")
+
+
+async def departure(a: Ask, i: Intent) -> Part:
+    """Ready to travel? Only what RVCC can see. The checklist and the people decide."""
+    said, facts, open_things = [], [], False
+    if a.on("awnings"):
+        from rvcc.modules import awnings as aw
+
+        r = await aw.departure(a.session, a.registry, a.now)
+        for x in r["items"]:
+            facts.append(_fact(x["name"], x["text"]))
+        left = [x for x in r["items"] if not x["ok"]]
+        if left:
+            open_things = True
+            for x in left:
+                said.append(f"The {words.spoken_name(x['name'])}: {_spoken(x['text'][0].lower() + x['text'][1:])}.")
+            said.append("Before we travel, somebody has to look at the awnings and confirm that they are fully retracted.")
+        elif r["items"]:
+            said.append("Both awnings were confirmed retracted." if len(r["items"]) == 2 else "The awning was confirmed retracted.")
+    if a.on("checklist"):
+        from rvcc.modules.checklist import service as cl
+        from rvcc.modules.checklist.models import Cycle
+
+        c = (await a.session.execute(select(Cycle).where(Cycle.status == "active"))).scalars().first()
+        if c is not None:
+            sm = (await cl.summaries(a.session, [c]))[0]
+            left = sm.tasks_total - sm.tasks_done
+            facts.append(_fact("Checklist", f"{sm.tasks_done} of {sm.tasks_total} done"))
+            open_things = open_things or left > 0
+            said.append(f"The checklist has {_count(left, 'open task')}." if left else "Every checklist task is done.")
+        else:
+            said.append("No travel checklist is running.")
+    if not said:
+        return Part("I have nothing to check for travel. The checklist and awnings modules are turned off.", known=False)
+    if not open_things:
+        said.append("Please do your own walk around the RV before we go.")
+    return Part(" ".join(said), facts, "answer.attention" if open_things else None)
 
 
 # ---- the inside -----------------------------------------------------------------------------------------------------
@@ -609,7 +756,7 @@ async def maintenance(a: Ask, i: Intent) -> Part:
 # ---- everything -----------------------------------------------------------------------------------------------------
 REPORT = (("Temperature", "temperature", ()), ("Outside temperature", "temperature", ("outside",)), ("Water and tanks", "tanks", ()),
           ("Propane", "propane", ()), ("Shore power", "shore", ()), ("Battery", "battery", ()), ("Internet", "internet", ()),
-          ("Doors", "doors", ()), ("Leaks", "leaks", ()), ("Maintenance", "maintenance", ()), ("Alerts", "alerts", ()))
+          ("Doors", "doors", ()), ("Leaks", "leaks", ()), ("Awnings", "awnings", ()), ("Maintenance", "maintenance", ()), ("Alerts", "alerts", ()))
 
 
 async def status(a: Ask, i: Intent) -> Part:
@@ -637,6 +784,7 @@ ANSWERS: dict[str, Callable[[Ask, Intent], Awaitable[Part]]] = {
     "status": status, "fresh_water": fresh_water, "gray_tanks": gray_tanks, "black_tanks": black_tanks, "tanks": tanks, "propane": propane,
     "battery": battery, "shore": shore, "temperature": temperature, "humidity": humidity, "weather": weather, "doors": doors, "leaks": leaks,
     "alerts": alerts, "lights": lights, "internet": internet, "location": location, "trips": trips, "maintenance": maintenance,
+    "awnings": awnings, "departure": departure,
 }
 
 

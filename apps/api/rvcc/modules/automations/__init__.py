@@ -134,10 +134,21 @@ async def list_automations(_: User = Depends(require_role(Role.admin)), db: Asyn
     return out
 
 
+async def _check_targets(db: AsyncSession, body: AutomationIn) -> None:
+    """Slide-outs, leveling and the like are refused when saving already, not only when it would run."""
+    from rvcc.modules import homeassistant as ha
+
+    try:
+        await ha.refuse_heavy(db, [x.entity_id for x in [*body.actions, *body.end_actions] if x.type in ("switch", "script")])
+    except ha.NotAllowed as exc:
+        raise HTTPException(422, detail={"code": "not_allowed", "message": str(exc)}) from exc
+
+
 @router.post("", response_model=AutomationOut, status_code=201)
 async def create(body: AutomationIn, request: Request, user: User = Depends(require_role(Role.admin)),
                  db: AsyncSession = Depends(get_db)):
     _check_refs(request, body)
+    await _check_targets(db, body)
     count = (await db.execute(select(func.count()).select_from(Automation))).scalar_one()
     a = Automation(id=uuid.uuid4(), position=count, created_by=user.id, runtime={})
     engine.apply(a, body)
@@ -167,6 +178,7 @@ async def reorder(body: Order, _: User = Depends(require_role(Role.admin)), db: 
 async def update(aid: uuid.UUID, body: AutomationIn, request: Request, user: User = Depends(require_role(Role.admin)),
                  db: AsyncSession = Depends(get_db)):
     _check_refs(request, body)
+    await _check_targets(db, body)
     a = await _get(db, aid)
     if a.active_since is not None:  # changed while running: finish the old version first
         await engine.stop(db, request.app.state.registry, a)

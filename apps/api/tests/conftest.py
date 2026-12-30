@@ -79,6 +79,9 @@ async def clean_tables():
     from rvcc.modules import smart_devices
 
     smart_devices._watched_ids.update(ids=[], at=0.0)  # the fast-watch list is cached in memory
+    from rvcc.modules import automations
+
+    automations._watch_cache["ids"] = []  # and so are the entities automations wait for
     yield
 
 

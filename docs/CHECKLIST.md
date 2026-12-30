@@ -35,6 +35,8 @@ An admin can **cancel** an unfinished cycle. A reason is required, and the cance
 | Assignments | A task can be assigned to a role (any adult, any member) or a person. Adults can reassign tasks during a cycle. |
 | Conflicts | If two people change the same task at once, the first change wins. The second person's screen reloads and shows what happened, so nothing is silently overwritten. |
 
+**Before travel:** the stage before a travel stage (named Travel, Driving, On the road, En route or Transit) also needs both awnings confirmed as retracted, if RVCC follows them ([AWNINGS.md](AWNINGS.md#travel)).
+
 ## Roles
 
 | Role | Can do |
