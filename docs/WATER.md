@@ -47,15 +47,42 @@ Units come from Home Assistant. Liters are converted once (1 gallon = 3.78541178
 Tap what a session was used for to change it or add a note (family members and up). RVCC never picks a category by itself: without a choice a session is general usage. Gallons cannot be edited.
 
 ## Filling the freshwater tank
-1. Press **Start freshwater fill** on the Water usage or Tanks page (family members and up), then open the water. Water from then on belongs to the fill, also what someone uses in the RV meanwhile.
-2. Watch the tank. RVCC only measures: it cannot close the water.
-3. Press **Finish fill**. Gallons that the meter reports a little later are still added. **Cancel** gives the water back to general usage. After 30 minutes without water a fill ends by itself.
+1. Press **Start freshwater fill** on the Water usage or Tanks page (family members and up). Choose how far: 25 to 100%, your own percentage, or a number of gallons. Enter the level now if you know it better than the sensor. Without any known level, use gallons.
+2. Open the water, and **stay near the tank**. RVCC only measures. It cannot close the water, and it cannot see an overflow.
+3. Close the water, then press **Finish fill**. Gallons that the meter reports a little later are still added.
 
-The tank sensor reports in thirds: 33% means somewhere between one third and two thirds. So RVCC first shows a range. When the sensor steps up during the fill, the level is known at that moment, and from there the meter's gallons and the tank's capacity give the level, the gallons left and the time left. The warning that the tank may be full comes as soon as the readings allow it, which with a tank at 2/3 is right away.
+While it runs you can **change the target**, correct the level, and **pause** (progress messages and the automatic end wait; the water still counts as part of the fill, and the warnings stay on). **Cancel** ends only the monitoring: the water keeps running, and what came in so far stays in the totals as general usage. After 30 minutes without water a fill ends by itself. A fill survives a restart of RVCC.
 
-The capacity is the one in the freshwater tank's own settings (Compass), else the one under RV info. **Modules › Water meter** can override it.
+**How the level is worked out:** the tank sensor reports in steps of a third, so 33% means "at least a third". The level at the start plus the meter's gallons gives the level now. When the sensor steps up, the level is known exactly at that moment and the estimate is corrected. The page says how sure it is, and when the sensor and the estimate disagree. The time left comes from the flow of the last minutes. All of it is an estimate until the counter confirms the gallons.
+
+The capacity comes from **RV info**, else from the freshwater tank's own settings. **Modules › Water meter** can override it.
+
+### Messages during a fill
+| Message | Default | Priority |
+| --- | --- | --- |
+| Monitoring started, water is flowing, fill complete | on | Info |
+| Share of the planned water | 75% (50% can be added) | Info |
+| Share of the planned water | 90% and 95% | Warning |
+| Time left | 2 minutes | Warning |
+| Time left | 1 minute | Urgent |
+| Tank may already be almost full, water stopped before the target | on | Warning |
+| Target reached | at once | Critical |
+| Water still running after the target, or after *Finish fill* | every 60 seconds until the flow is seen to stop | Critical, or urgent when the target was not reached yet |
+| Contact with the meter lost | after 2 minutes, repeated for 10 minutes | Critical |
+
+They go to phones, screens and speakers through **Settings › Notifications**. **Seen** does not stop the repeats: only a reading without flow does. A small or fast fill skips the messages that would come too close together. The percentages are shares of the planned water, not the level of the tank. If notifications are switched off, the speakers under *Announcements* get the progress, and each warning once.
+
+Everything runs in the RV: without internet the speakers and screens still work, phones may not.
 
 **Suggestions:** when the tank level went up during a session of at least 5 gallons, RVCC asks whether it was a fill. Nothing changes until someone says yes. A finished session can also be set to *Freshwater tank filling* by hand.
+
+## Freshwater left
+The **Freshwater** tile estimates what is in the tank: from the sensor's last step or the last finished fill, minus what the pump has usually used since. It shows gallons, percent, the last fill, the average use per day from the tank and the days left, each only when there is enough to go on. Days on city water are left out of that average. Nothing here changes the meter's numbers: water drawn from the tank was already counted when it went in.
+
+## Where it went
+**Where it went** divides the intake into city water used directly, tank fills, and *Unclassified* (it came in while contact with the meter was lost, or in a session that looks like a fill and waits for your answer). The three always add up to the total. Changing what a session was used for moves gallons between them, never the total. **Places** shows the water for each stop that Trips recorded.
+
+**Readings and counter events** (at the meter, bottom of the page) shows the raw and the converted readings, how much is confirmed and still estimated, the last confirmation, and whether everything counted agrees with the meter's counter.
 
 ## Water per stay
 Each stay on the Stays page shows its water, from the arrival Trips saw (else check-in) to the departure (else check-out). If the meter was added during the stay, it says so and counts from then. The average needs a full day. Water recovered after an outage of several days is in the total, but not in the highest day.
@@ -73,16 +100,23 @@ They appear with all other alerts and on the Water usage page. **Modules › Wat
 | More than usual | 50% above the average day, and at least 10 gallons | Warning |
 | Meter battery low | 20%. Not judged while the meter reports no battery level | Warning |
 | Meter disconnected | 15 minutes without readings | Warning |
-| Freshwater fill | Target reached with water still running, or a fill of more than 2 hours | Warning |
+| Contact lost while water ran | 5 minutes without a flow reading. Nobody knows whether it stopped | Warning |
+| Very high flow | 6 gallons per minute for 30 seconds | Warning |
+| Water keeps starting and stopping | 12 runs of less than a minute and half a gallon, within an hour | Warning |
+| Possible slow leak | No hour without water for 24 hours, or the counter creeps up without any flow seen | Warning |
+| The counter restarted or jumped | Shown for a day | Info |
+| Out-of-date readings | No report for the hours under *Mark the meter as quiet*. Off by default: without water use that can be normal | Warning |
+| Freshwater fill | Target reached, or the fill was finished, with water still running; contact lost during a fill | Critical |
+| Very long fill | 2 hours | Warning |
 
 - **The average day** is made of the last 30 days, needs 7 days that the meter was read all day, and leaves tank fills out.
 - **Fresh readings only.** A flow that was not confirmed lately raises nothing. When contact is lost while an alert is up, it stays up: nobody knows whether the water stopped.
-- **During a freshwater fill** only the fill's own alert applies, not the ones about long or heavy use.
+- **During a freshwater fill** the ones about long, fast or heavy use are silent. The fill's own warnings, the target and the contact with the meter are never silenced, also not by a pause.
 - **Pause** (Water usage page, family members and up) silences the alerts about water use for 1 hour, 4 hours or a day. The meter's own alerts and the fill alert stay on.
 - **Seen** on an alert stops its announcements until it gets worse.
 - **Speakers, quiet hours, cool-downs and "all clear" messages** are the ones under **Modules › Announcements**. A warning at night is not spoken on a speaker with quiet hours. The critical alert is, unless that speaker is set to stay completely silent.
 
-**Atlas** words the warnings and all-clears on his speakers. Critical alerts keep their plain text. During a fill he speaks once at 75% (when the level is really known) and once when it is complete. Both can be turned off. If you enter a name under *Atlas may address*, he uses it now and then.
+**Atlas** words the warnings and all-clears on his speakers. Critical alerts keep their plain text. During a fill he tells the progress, which can be turned off; urgent and critical messages always use plain words. If you enter a name under *Atlas may address*, he uses it now and then.
 
 ## Patterns
 Below the graphs, for the last 30 days, 90 days or year. Tank fills are left out unless you tick **Include tank fills**.
@@ -108,7 +142,7 @@ The meter may not notice very small leaks. This is not a leak detector.
 ## Going back
 **Just switch it off:** turn off **Water meter** under **Modules**. The page and the card disappear, everything else is unchanged and the recorded history stays. This is usually enough. Water that ran while it was off is picked up when it is turned on again, as described under *Lost contact*.
 
-**Return to an earlier version** (keeps the water history): the steps below with another number in step 3. 0.42.0: no downgrade needed, skip step 3. 0.41.0: `alembic downgrade 0034`, loses nothing but a running pause. 0.40.0: `alembic downgrade 0033`, loses the fills. 0.39.0: `alembic downgrade 0032`, loses categories and notes too.
+**Return to an earlier version** (keeps the water history): the steps below with another number in step 3. 0.45.0: `alembic downgrade 0036`, loses only the fill targets and start levels. 0.44.0 and 0.43.0: `alembic downgrade 0035`, also loses the history and recipients of notifications. 0.42.0: `alembic downgrade 0035`. 0.41.0: `alembic downgrade 0034`, loses nothing but a running pause. 0.40.0: `alembic downgrade 0033`, loses the fills. 0.39.0: `alembic downgrade 0032`, loses categories and notes too.
 
 **Return to 0.38.1.** This deletes the recorded water history. The older version does not start while the database is still on migration 0032, so the order matters:
 

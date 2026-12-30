@@ -61,7 +61,7 @@ export function WaterCard({ kiosk }: CardProps) {
             <div><span className="muted small">Yesterday</span><strong>{f.vol(w.totals?.yesterday.gallons)}</strong></div>
           </div>
           <p className="muted small w-foot">
-            {w.fill ? `Filling the freshwater tank: ${f.vol(w.fill.gallons)} added, ${w.fill.target_reached ? "target reached" : `${fillLeft(w.fill, f)} to go`}` : last ? `Last: ${BASIS[last.basis].mark}${f.vol(last.gallons)} in ${lasted(last.duration_seconds)}, ${ago(last.ended_at, now)}` : w.tracking_since ? "No sessions yet." : "Waiting for the first reading."}
+            {w.fill ? `Filling the freshwater tank: ${f.vol(w.fill.gallons)} added, ${w.fill.target_reached ? (w.fill.phase === "over" ? "target reached, water still running" : "target reached") : `${fillLeft(w.fill, f)} to go`}` : last ? `Last: ${BASIS[last.basis].mark}${f.vol(last.gallons)} in ${lasted(last.duration_seconds)}, ${ago(last.ended_at, now)}` : w.tracking_since ? "No sessions yet." : "Waiting for the first reading."}
             {w.battery_low && <span className="notice"> · Meter battery {Math.round(w.battery_pct!)}%</span>}
           </p>
         </>

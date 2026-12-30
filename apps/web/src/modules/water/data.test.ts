@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { change, clockHour, estimatedNote, fillLeft, fillLevel, flowText, fmt, lasted, niceMax, tick, title } from "./data";
+import { change, neededGallons, planBody, clockHour, estimatedNote, fillLeft, fillLevel, flowText, fmt, lasted, niceMax, tick, title } from "./data";
 import type { ActiveFill, WaterNow, WaterPoint } from "./types";
 
 const now = (x: Partial<WaterNow>) => ({ estimated_gallons: 0, current: null, flow_gpm: 0, running: false, totals: null, ...x }) as WaterNow;
@@ -26,11 +26,17 @@ describe("water numbers", () => {
     expect([estimatedNote(f, 2.1), estimatedNote(f, 0), estimatedNote(f, null)]).toEqual(["Includes 2.10 gal estimated", null, null]);
   });
   it("gives a range until the tank sensor has stepped", () => {
-    const x = { low_pct: 10, high_pct: 34, precise: false, remaining_low_gal: 59.4, remaining_high_gal: 81, target_reached: false } as ActiveFill;
-    expect([fillLevel(x), fillLeft(x, f)]).toEqual(["between 10% and 34%", "59 to 81 gal"]);
-    const y = { ...x, low_pct: 53, high_pct: 53, precise: true, remaining_low_gal: 42.3, remaining_high_gal: 42.3 };
-    expect([fillLevel(y), fillLeft(y, f)]).toEqual(["about 53%", "≈ 42 gal"]);
-    expect(fillLeft({ ...x, remaining_low_gal: null, remaining_high_gal: null }, f)).toBe("—");
+    const x = { low_pct: 10, high_pct: 34, precise: false, remaining_gal: 81, target_gallons: null, target_reached: false } as ActiveFill;
+    expect([fillLevel(x), fillLeft(x, f)]).toEqual(["between 10% and 34%", "≈ 81.00 gal"]);
+    const y = { ...x, low_pct: 53, high_pct: 53, precise: true, remaining_gal: 42.3 };
+    expect([fillLevel(y), fillLeft(y, f)]).toEqual(["about 53%", "≈ 42.30 gal"]);
+    expect(fillLeft({ ...x, remaining_gal: null }, f)).toBe("—");
+  });
+  it("plans a fill by level or by gallons", () => {
+    const p = { mode: "pct" as const, pct: "100", gallons: "", start: "" };
+    expect([neededGallons(p, 0, 83), neededGallons({ ...p, start: "25" }, 0, 83), neededGallons({ ...p, start: "50" }, 0, 83), neededGallons({ ...p, pct: "75" }, 25, 83)]).toEqual([83, 62.25, 41.5, 41.5]);
+    expect([neededGallons(p, null, 83), neededGallons(p, 0, null), neededGallons({ ...p, mode: "gal", gallons: "20" }, null, null)]).toEqual([null, null, 20]);
+    expect([planBody({ ...p, pct: "" }), planBody({ ...p, start: "120" }), planBody({ ...p, start: "0" })]).toEqual([null, null, { target_pct: 100, start_pct: 0 }]);
   });
   it("does not call an unknown flow off", () => {
     expect(flowText(now({}))).toBe("No water running");
