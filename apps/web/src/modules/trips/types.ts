@@ -9,7 +9,10 @@ export interface TripStop {
   hours: number;
   nights: number;
   source: "auto" | "manual" | "demo";
+  /** Set while the place shares its name with this stay. */
   stay_id: string | null;
+  /** Someone chose to keep this place's name apart from its stay. */
+  separate_name: boolean;
   address: { label?: string | null; road?: string | null; county?: string | null };
   notes: string;
 }
@@ -54,4 +57,12 @@ export interface SearchResult {
   longitude: number;
   /** Set when only a simpler form of the address matched: "street" (house number unknown) or "town". */
   approximate?: "street" | "town" | null;
+}
+
+/** When the RV really arrived at a stay and left it, as the GPS saw it. */
+export interface StayVisit {
+  place_id: string;
+  arrived_at: string;
+  departed_at: string | null;
+  current: boolean;
 }

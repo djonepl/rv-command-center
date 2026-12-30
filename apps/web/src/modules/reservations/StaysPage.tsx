@@ -1,12 +1,17 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, errorMessage, post, put } from "../../core/api";
-import { useMe, useSystemInfo } from "../../core/hooks";
+import { Icon } from "../../core/Icon";
+import { useMe, useModules, useSystemInfo } from "../../core/hooks";
 import { atLeast } from "../../core/types";
 import { useControlCenterLiveSync, useStays } from "../control_center/data";
 import { countdown, dateShort, timeIn } from "../control_center/format";
 import type { Stay } from "../control_center/types";
+import { useStayVisits } from "../trips/data";
 import { PlaceSearch } from "../trips/PlaceSearch";
+import type { StayVisit } from "../trips/types";
+import "../trips/travel.css";
 import { PageHeader } from "../../core/PageHeader";
 import { StayInternet } from "../network/StayInternet";
 import { StayWater } from "../water/StayWater";
@@ -49,6 +54,8 @@ export function StaysPage() {
   const [showPast, setShowPast] = useState(false);
   const stays = useStays(showPast);
   const net = useStayUsage(true).data?.stays ?? {};
+  const tripsOn = useModules().data?.find((m) => m.id === "trips")?.enabled ?? false;
+  const visits = useStayVisits(tripsOn).data ?? {};
   const qc = useQueryClient();
   const [editing, setEditing] = useState<Draft | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -66,7 +73,9 @@ export function StaysPage() {
   };
 
   if (editing) return <StayForm draft={editing} onClose={() => { setEditing(null); refresh(); }} />;
-  const list = stays.data ?? [];
+  // Now first, then what is coming up, then past stays with the latest on top.
+  const all = stays.data ?? [];
+  const list = [...all.filter((s) => s.phase === "current"), ...all.filter((s) => s.phase === "upcoming"), ...all.filter((s) => s.phase === "past").reverse()];
 
   return (
     <section>
@@ -82,9 +91,11 @@ export function StaysPage() {
         {list.map((s) => (
           <article key={s.id} className={`tile stay phase-${s.phase}`}>
             <header className="stay-head">
-              <strong className="cc-mid">{s.name}</strong>
+              <DateBlock date={s.arrival_date} />
+              <strong className="cc-mid grow">{s.name}</strong>
               <span className="badge">{s.phase === "current" ? "Now" : s.phase === "past" ? "Past" : s.days_until_arrival === 1 ? "Tomorrow" : `In ${s.days_until_arrival} days`}</span>
             </header>
+            {s.phase === "current" && <NightsBar s={s} />}
             <dl className="stay-facts">
               <dt>Dates</dt>
               <dd><span className="nowrap">{dateShort(s.arrival_date)}</span> to <span className="nowrap">{dateShort(s.departure_date)}</span>
@@ -101,6 +112,10 @@ export function StaysPage() {
               {s.confirmation && <><dt>Conf.</dt><dd>{s.confirmation}</dd></>}
               {s.phone && <><dt>Phone</dt><dd><a href={`tel:${s.phone}`}>{s.phone}</a></dd></>}
             </dl>
+            {visits[s.id] && <Visit v={visits[s.id]} />}
+            {tripsOn && canEdit && s.phase !== "past" && s.latitude === null && (
+              <button className="trv-hint" onClick={() => setEditing(toDraft(s))}><Icon name="pin" size={18} /> Add a map location so Trips can match this stay</button>
+            )}
             {s.phase !== "upcoming" && <StayInternet u={net[s.id]} />}
             {s.phase !== "upcoming" && <StayWater id={s.id} />}
             {s.notes && <p className="small instructions">{s.notes}</p>}
@@ -120,8 +135,46 @@ export function StaysPage() {
   );
 }
 
+/** The arrival day as a small calendar leaf. */
+function DateBlock({ date }: { date: string }) {
+  const [y, m, d] = date.split("-").map(Number);
+  return (
+    <span className="trv-date" aria-hidden="true">
+      <span>{new Date(y, m - 1, d).toLocaleDateString([], { month: "short" })}</span><strong>{d}</strong>
+    </span>
+  );
+}
+
+/** One segment per night, filled as they pass (a plain bar for long stays). */
+function NightsBar({ s }: { s: Stay }) {
+  const done = Math.max(0, s.nights - (s.nights_remaining ?? 0));
+  const left = s.nights_remaining ?? 0;
+  return (
+    <div className="trv-nights">
+      <div className="trv-nights-bar" aria-hidden="true">
+        {s.nights <= 14 ? Array.from({ length: s.nights }, (_, i) => <i key={i} className={i < done ? "on" : ""} />)
+          : <i style={{ background: `linear-gradient(to right, var(--accent-2) ${(100 * done) / s.nights}%, var(--panel-2) 0)` }} />}
+      </div>
+      <p className="small"><strong>{left === 0 ? "Leaving today" : `${left} night${left === 1 ? "" : "s"} left`}</strong> <span className="muted">of {s.nights}</span></p>
+    </div>
+  );
+}
+
+/** What the trip log saw at this stay. The place there carries the same name. */
+function Visit({ v }: { v: StayVisit }) {
+  const at = (iso: string) => new Date(iso).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  return (
+    <Link className={`trv-visit ${v.current ? "current" : ""}`} to="/trips" title="Shares its name with the place in Trips">
+      <Icon name={v.current ? "pin" : "link"} size={18} />
+      <span className="grow">{v.current ? "The RV is here" : "Synced with Trips"}<br />
+        <span className="muted small">Arrived {at(v.arrived_at)}{v.departed_at ? ` · left ${at(v.departed_at)}` : ""}</span></span>
+    </Link>
+  );
+}
+
 function StayForm({ draft, onClose }: { draft: Draft; onClose: () => void }) {
   const [d, setD] = useState<Draft>(draft);
+  useEffect(() => { window.scrollTo(0, 0); }, []);
   const [hookups, setHookups] = useState<Set<string>>(new Set(draft.hookups));
   const [lat, setLat] = useState(draft.latitude?.toString() ?? "");
   const [lon, setLon] = useState(draft.longitude?.toString() ?? "");

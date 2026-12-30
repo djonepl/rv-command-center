@@ -4,6 +4,21 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.49.0] - 2026-12-30
+Trips and Stays share one name.
+
+### Added
+- **Synced names:** a place in Trips within a mile of a stay, on matching dates, takes the stay's name. It follows when the stay is added, renamed or cancelled later, and renaming the place renames the stay. The distance is a setting of the Trips module.
+- **Same name as the stay** switch when editing a place, to keep a separate name.
+- Stay cards show when the RV really arrived and left, and ask for a map location when one is missing.
+
+### Changed
+- New look for **Trips** (where you are now, a timeline of places with the drives between them) and **Stays** (current stay on top with its nights, arrival dates at a glance). Past stays list the latest first.
+- A stay now has to be within 1 mile instead of 5 km. Names already in the log are kept.
+
+### Fixed
+- On moving day a new place could take the name of the stay that ended that day, when that stay had no map location.
+
 ## [0.48.0] - 2026-12-30
 Floor plan and lighting made for phones. Desktop, tablet, wall display and TV layouts do not change.
 
