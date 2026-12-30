@@ -1571,6 +1571,17 @@ button.ml-more { background: none; border-color: transparent; color: var(--muted
 .aw-runs { display: flex; flex-direction: column; padding: 10px 0; border-bottom: 1px solid var(--border); } .aw-wz-foot { margin-top: 18px; }
 button.link { background: none; border: 0; padding: 0; min-height: 0; color: inherit; text-decoration: underline; }
 .aw-weather.aw-w-critical, .aw-weather.aw-w-urgent { border-color: var(--bad); } .aw-weather.aw-w-warning { border-color: var(--warn); }
+.aw-cal { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); gap: 14px; margin-bottom: 14px; } .aw-cal > .tile { margin: 0; }
+.aw-cal-now { display: flex; align-items: baseline; gap: 6px 14px; flex-wrap: wrap; } .aw-cal-now strong { font-size: 32px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.aw-runs-list { list-style: none; margin: 6px 0; padding: 0; } .aw-run { display: grid; grid-template-columns: 28px 74px minmax(90px, 1fr); gap: 2px 12px; align-items: center; padding: 8px 0; border-top: 1px solid var(--border); }
+.aw-run > label { display: grid; place-items: center; min-height: 44px; cursor: pointer; } .aw-run > strong { font-variant-numeric: tabular-nums; } .aw-run.off > strong { color: var(--muted); font-weight: 400; }
+.aw-track { position: relative; height: 28px; } .aw-track::before { content: ""; position: absolute; inset: 13px 0 auto; height: 1px; background: var(--border); }
+.aw-track i { position: absolute; top: 2px; bottom: 2px; left: var(--p); width: 2px; margin-left: -1px; background: var(--muted); }
+.aw-track b { position: absolute; top: 8px; left: var(--p); width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; background: var(--accent-2); border: 2px solid var(--accent-2); box-shadow: 0 0 0 2px var(--panel); }
+.aw-run.off .aw-track b { background: var(--panel); border-color: var(--muted); } .aw-run.review .aw-track b { border-color: var(--warn); }
+.aw-run-text { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 0 8px; } .aw-axis { display: flex; justify-content: space-between; margin-left: 126px; }
+.aw-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; } .aw-table th { text-align: left; font-size: 13px; font-weight: 500; color: var(--muted); } .aw-table th, .aw-table td { padding: 8px 10px 8px 0; border-bottom: 1px solid var(--border); vertical-align: middle; }
+.aw-scroll { overflow-x: auto; }
 .aw-history { list-style: none; margin: 0; padding: 0; } .aw-history li { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--border); flex-wrap: wrap; } .aw-e-main { flex: 1 1 240px; }
 .aw-e-weather_warning strong, .aw-e-interrupted strong { color: var(--warn); }
 .aw-halves { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 12px; }

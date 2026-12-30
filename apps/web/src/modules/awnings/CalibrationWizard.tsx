@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { errorMessage } from "../../core/api";
 import { Modal } from "../smart_devices/DeviceViews";
 import { AwningPicture, useAwningClock } from "./Views";
-import { MOTOR, QUALITY, secs, stopwatch, useWizard } from "./data";
+import { basisText, consistencyText, MOTOR, QUALITY, secs, stopwatch, useWizard } from "./data";
 import type { Awning, Direction, Wizard } from "./types";
 
 const STEPS: [Wizard["step"][], string][] = [[["confirm_retracted"], "Retracted"], [["extend", "confirm_extended"], "Extend"], [["retract"], "Retract"], [["review"], "Check"]];
@@ -14,11 +14,13 @@ const PROBLEM: Record<string, string> = {
 
 function Runs({ label, runs, result }: { label: string; runs: number[]; result: Wizard["result"][Direction] }) {
   if (!runs.length || !result) return null;
+  const q = QUALITY[result.quality];
   return (
     <div className="aw-runs">
-      <strong>{label}: {secs(result.seconds)}</strong>
-      <span className="small muted">{runs.map((r) => secs(r)).join(", ")}{runs.length > 1 && `. Varies by ${(result.spread * 100).toFixed(1)}%`}</span>
-      <span className={`small ${result.quality === "inconsistent" ? "error" : result.quality === "low" ? "notice" : "good"}`}>{QUALITY[result.quality]}</span>
+      <strong>{label}: {secs(result.seconds, 2)}</strong>
+      <span className="small muted">Measured now: {runs.map((r) => secs(r, 2)).join(", ")}. {basisText(result)}.</span>
+      <span className="small">Consistency: {consistencyText(result)}. Calibration confidence: {q.label}.</span>
+      {result.review > 0 && <span className="small notice">{result.review === 1 ? "One measurement looks" : `${result.review} measurements look`} different from the others. See Compare measurements on the Awnings page.</span>}
     </div>
   );
 }
@@ -56,7 +58,7 @@ export function CalibrationWizard({ a, onClose }: { a: Awning; onClose: () => vo
         </>
       ) : measuring ? (
         <>
-          <p>{w.step === "extend" ? "Now hold the factory switch to extend the awning all the way." : "Now hold the factory switch to retract the awning all the way."} RVCC times the motor by itself. You may let go and continue.</p>
+          <p>{w.step === "extend" ? "Now hold the factory switch to extend the awning all the way." : "Now hold the factory switch to retract the awning all the way."} RVCC times the motor by itself. Hold it without a pause if you can: an interrupted run counts only when there is no other.</p>
           <div className={`aw-watch ${running ? "on" : ""}`} role="timer" aria-live="off">
             <strong>{stopwatch(elapsed)}</strong><span>Motor: {MOTOR[a.motor] ?? a.motor}{w.parts > 1 && ` · ${w.parts} pushes`}</span>
           </div>
@@ -76,7 +78,7 @@ export function CalibrationWizard({ a, onClose }: { a: Awning; onClose: () => vo
           <Runs label="Extend" runs={w.cycles.extend} result={w.result.extend} />
           <Runs label="Retract" runs={w.cycles.retract} result={w.result.retract} />
           {bad ? <p className="error">The cycles differ too much for a good estimate. Measure another one, and check that the awning always travelled all the way.</p>
-            : <p className="small muted">{w.cycles.extend.length < 3 ? "Two more cycles show how much the times vary and make the estimate more reliable." : "That is enough for a reliable estimate."}</p>}
+            : <p className="small muted">{[w.result.extend, w.result.retract].some((r) => r && r.quality !== "high") ? "Three alike cycles without a pause make the estimate reliable. Earlier sessions count too." : "That is enough for a reliable estimate."}</p>}
           <div className="row">
             <button type="button" className="primary" disabled={act.isPending} onClick={() => go("finish", onClose)}>Save travel times</button>
             <button type="button" disabled={act.isPending} onClick={() => go("cycle")}>Measure another cycle</button>

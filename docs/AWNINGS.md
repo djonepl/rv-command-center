@@ -15,9 +15,25 @@ RVCC follows the front and the rear awning, estimates how far each is out, warns
 1. Look at it, and confirm that it is fully retracted.
 2. Hold the factory switch until it is fully extended, then confirm. RVCC times the motor. Letting go and continuing is fine.
 3. The same for the way back.
-4. Repeat. Three cycles show how much the times vary. RVCC says so when they differ by more than they should.
+4. Repeat. Three alike cycles make a reliable time. They may come from different days.
 
-Release the switch when the awning reaches its end: the motor status does not say that the end was reached, so extra time would count. **Enter times** takes times measured by hand. Every earlier calibration stays in the history.
+Release the switch when the awning reaches its end: the motor status does not say that the end was reached, so extra time would count. **Enter times** takes times measured by hand, which stay in use until somebody replaces them.
+
+### Measurements of all sessions
+**Awnings › Compare measurements** shows every measurement, also from a calibration that was cancelled later. RVCC chooses like this:
+- Runs in **one movement** count. Interrupted ones count only when there are no others, and then the calibration confidence stays low.
+- With three or more runs, one that is more than 10% from the median, and far outside the usual scatter, is an **outlier**: flagged and left out. An interrupted run is compared with the uninterrupted ones in the same way. When only two runs disagree by more than 12%, both are flagged and both count, because nobody can tell which one is wrong.
+- Three or more: the **median**. Two: the average. One: that one.
+
+Tick or untick a measurement to decide yourself, and **Let RVCC decide** to go back. Leaving out never deletes. After a repair or a new fabric, leave out the older sessions. The time in use changes only when an adult presses **Use** there, or saves a new calibration.
+
+| | Shows |
+|---|---|
+| **Calibration confidence** | How far to trust the travel time. High: three or more uninterrupted runs within 5%. Medium: two or more within 12%. Low: one run, only interrupted ones, or runs that differ too much. |
+| **Consistency** | How much the runs that count vary. |
+| **Position confidence** | How sure the present position is. See below. Only a calibration whose runs differ too much lowers it. |
+
+A travel time only turns running time into an estimated position. It does not show that an awning reached its end, and nothing stops a motor because of it.
 
 ## What the position means
 The motors only report *Opening*, *Closing* or *Stopped*. There is no position sensor, so the position is the running time compared with the calibrated time. Extending and retracting have their own times.
@@ -70,14 +86,20 @@ Then: hold to move with commands that expire by themselves in the server and in 
 
 ## Deploying
 1. Make a database backup ([DEPLOYMENT.md](DEPLOYMENT.md#backups)).
-2. Run `rvcc-update` on Osiris. Migration 0039 runs by itself and only adds tables. There are no new variables or containers.
-3. Check that **Account** shows 0.50.0, then open **Awnings**. Both should say *Connected*.
+2. Run `rvcc-update` on Osiris. Migrations run by themselves and only add tables and columns. There are no new variables or containers.
+3. Check that **Account** shows 0.51.0, then open **Awnings**. Both should say *Connected*.
 
 ## Going back
 **Just switch it off:** turn off **Awnings** under **Modules**. The page, messages and the travel check disappear, the history stays. The refusals above stay on.
 
+**Return to 0.50.0.** The measurements and travel times stay, the choices are lost:
+1. Make a database backup.
+2. Revert the 0.51.0 pull request on `main`, but do not update yet.
+3. On the server: `docker exec rvcc-api-1 alembic downgrade 0039`. Do not restart the stack in between.
+4. Run `rvcc-update`.
+
 **Return to 0.49.0.** This deletes the calibration and history of the awnings:
 1. Make a database backup.
-2. Revert the pull request on `main`, but do not update yet.
+2. Revert the 0.51.0 and 0.50.0 pull requests on `main`, but do not update yet.
 3. On the server: `docker exec rvcc-api-1 alembic downgrade 0038`. Do not restart the stack in between.
 4. Run `rvcc-update`.

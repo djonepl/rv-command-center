@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { apron, brief, drawn, eventText, headline, livePosition, percent, stopwatch, weatherProblem, when } from "./data";
-import type { Awning, AwningWeather, HistoryItem } from "./types";
+import { apron, basisText, brief, consistencyText, cycleNote, drawn, eventText, headline, livePosition, percent, scaleOf, sessionsOf, stopwatch, weatherProblem, when } from "./data";
+import type { Awning, AwningWeather, Cycle, HistoryItem } from "./types";
 
 const T = Date.parse("2026-12-30T18:00:00Z");
 const awning = (x: Partial<Awning>) => ({ status: "partial", position: 70, confidence: "estimated", motor: "stopped", place: { x: 50, y: 80, width: 30, reach: 30, side: "down" }, ...x }) as Awning;
@@ -52,5 +52,29 @@ describe("awning texts", () => {
     expect(e({ type: "movement", direction: "retract", seconds: null, from: null, to: null })).toBe("Retracted, time not known, ? to ?");
     expect(e({ type: "resumed", seconds: 240 })).toBe("Motor status back after 4 min");
     expect(e({ type: "confirmed", as: "custom", position: 40 })).toBe("Position set to 40%");
+  });
+});
+
+describe("awning calibration", () => {
+  const run = (x: Partial<Cycle>) => ({ id: "1", session: "a", direction: "extend", seconds: 23.91, parts: 1, continuous: true, choice: "auto", used: true, flags: [], diff_pct: 0, at: "2026-12-30T10:00:00Z", by: "Luke", ...x }) as Cycle;
+  it("asks for a review of an interrupted outlier until somebody has decided", () => {
+    const odd = run({ seconds: 29.04, parts: 2, continuous: false, used: false, flags: ["interrupted", "outlier"], diff_pct: 21.5 });
+    expect(cycleNote(run({}))).toBeNull();
+    expect(cycleNote(odd)).toEqual({ text: "Please review: far from the others (+21.5%), not counted, an uninterrupted one is better", review: true });
+    expect(cycleNote({ ...odd, choice: "exclude" })?.review).toBe(false);
+    expect(cycleNote({ ...odd, choice: "use", used: true })).toEqual({ text: "Far from the others (+21.5%), counted by hand", review: false });
+  });
+  it("says what a time is made of", () => {
+    expect(basisText({ quality: "high", samples: 3, method: "median", sessions: 2 })).toBe("Median of 3 measurements from 2 sessions");
+    expect([basisText({ quality: "low", samples: 1 }), basisText({ quality: "manual", samples: 0 })]).toEqual(["One measurement", "Entered by hand"]);
+    expect([consistencyText({ consistency: "unknown", samples: 1, spread_pct: 0 }), consistencyText({ consistency: "good", samples: 2, spread_pct: 1.2 })]).toEqual(["Needs two measurements", "Good, varies by 1.2%"]);
+  });
+  it("numbers the sessions from the oldest and keeps every time on the axis", () => {
+    const list = sessionsOf([run({ session: "b", at: "2026-12-30T12:00:00Z" }), run({ session: "a" }), run({ session: "a", id: "2" })]);
+    expect(list.map((s) => [s.id, s.n, s.cycles.length])).toEqual([["b", 2, 1], ["a", 1, 2]]);
+    const s = scaleOf([23.91, 29.04]);
+    expect(s.at(23.91)).toBeGreaterThan(0);
+    expect(s.at(29.04)).toBeLessThan(100);
+    expect(Number.isFinite(scaleOf([24, 24]).at(24))).toBe(true);
   });
 });

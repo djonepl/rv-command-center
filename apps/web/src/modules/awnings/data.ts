@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, post, put } from "../../core/api";
-import type { Awning, AwningsNow, AwningWeather, ConfirmBody, HistoryItem, Key, Place, Profile, Readiness, WizardAction } from "./types";
+import type { Awning, AwningsNow, AwningWeather, Calibrations, Combined, ConfirmBody, Consistency, Cycle, Direction, HistoryItem, Key, Place, Profile, Quality, Readiness, WizardAction } from "./types";
 
 /** How far this device's clock is behind the server's. Movements are timed by the server. */
 let skew = 0;
@@ -33,6 +33,7 @@ function useAct<T>(fn: (v: T) => Promise<AwningsNow>) {
     onSuccess: (d) => {
       qc.setQueryData(["awnings", "current"], note(d));
       qc.invalidateQueries({ queryKey: ["awnings", "history"] });
+      qc.invalidateQueries({ queryKey: ["awnings", "calibrations"] });
       qc.invalidateQueries({ queryKey: ["awnings", "readiness"] });
     },
   });
@@ -40,6 +41,16 @@ function useAct<T>(fn: (v: T) => Promise<AwningsNow>) {
 export const useConfirm = (key: Key) => useAct((body: ConfirmBody) => post<AwningsNow>(`/api/awnings/${key}/confirm`, body));
 export const useWizard = (key: Key) => useAct((action: WizardAction) => post<AwningsNow>(`/api/awnings/${key}/calibration`, { action }));
 export const useTimes = (key: Key) => useAct((body: { extend_seconds?: number; retract_seconds?: number }) => put<AwningsNow>(`/api/awnings/${key}/times`, body));
+export const useApply = (key: Key) => useAct((body: { extend_seconds?: number; retract_seconds?: number }) => post<AwningsNow>(`/api/awnings/${key}/calibrations/apply`, body));
+export const useCalibrations = (key: Key | null) =>
+  useQuery<Calibrations>({ queryKey: ["awnings", "calibrations", key], queryFn: () => api(`/api/awnings/${key}/calibrations`), enabled: key !== null });
+export function useChoice(key: Key) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { ids: string[]; choice: Cycle["choice"] }) => put<Calibrations>(`/api/awnings/${key}/calibrations/choice`, body),
+    onSuccess: (d) => { qc.setQueryData(["awnings", "calibrations", key], d); qc.invalidateQueries({ queryKey: ["awnings", "current"] }); },
+  });
+}
 export const savePlaces = (places: Partial<Record<Key, Place>>) => put<AwningsNow>("/api/awnings/places", places);
 
 /** Where the awning is at this moment: while it moves, between the server's readings. Null when that is not known. */
@@ -83,11 +94,48 @@ export const MOTOR: Record<string, string> = {
 export const CONNECTION: Record<Awning["connection"], string> = {
   connected: "Connected", unavailable: "Motor status missing", ha_down: "Home Assistant not reachable", not_found: "Not in Home Assistant", not_set: "Not set up",
 };
-export const QUALITY: Record<Profile["quality"], string> = {
-  low: "one cycle only", medium: "fair", high: "consistent", inconsistent: "cycles differ too much", manual: "entered by hand",
+/** How far to trust a travel time. Not to be mixed up with how sure the position is (CONFIDENCE). */
+export const QUALITY: Record<Quality, { label: string; tone: string }> = {
+  none: { label: "None", tone: "off" }, low: { label: "Low", tone: "warn" }, medium: { label: "Medium", tone: "est" }, high: { label: "High", tone: "good" },
+  inconsistent: { label: "Low, times differ too much", tone: "warn" }, manual: { label: "Entered by hand", tone: "off" },
 };
+/** How alike the measurements are. */
+export function consistencyText(p: { consistency: Consistency; samples: number; spread_pct: number }): string {
+  if (p.consistency === "unknown") return p.samples ? "Needs two measurements" : "Not measured";
+  return `${{ good: "Good", fair: "Fair", poor: "Poor" }[p.consistency]}, varies by ${p.spread_pct}%`;
+}
+const many = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+/** "Median of 3 measurements from 2 sessions". */
+export function basisText(p: Pick<Combined, "samples"> & { quality: Quality; method?: Profile["method"]; sessions?: number | null }): string {
+  if (p.quality === "manual") return "Entered by hand";
+  if (!p.samples) return "No measurement is being used";
+  const from = p.sessions && p.sessions > 1 ? ` from ${p.sessions} sessions` : "";
+  return p.samples === 1 ? "One measurement" : `${p.method === "average" ? "Average" : "Median"} of ${many(p.samples, "measurement")}${from}`;
+}
+/** Why a measurement is suspicious, or does not count. */
+export function cycleNote(c: Cycle): { text: string; review: boolean } | null {
+  const pct = c.diff_pct === null ? "" : ` (${c.diff_pct > 0 ? "+" : ""}${c.diff_pct}%)`;
+  const odd = c.flags.includes("outlier") ? `far from the others${pct}` : c.flags.includes("disagree") ? "the two measurements disagree" : null;
+  if (c.choice === "exclude") return { text: "Left out by hand", review: false };
+  const parts = [odd && `${c.choice === "auto" ? "Please review: " : ""}${odd}`, !c.continuous && !c.used && "not counted, an uninterrupted one is better", c.choice === "use" && "counted by hand"].filter(Boolean).join(", ");
+  return parts ? { text: parts[0].toUpperCase() + parts.slice(1), review: !!odd && c.choice === "auto" } : null;
+}
+/** Sessions, newest first, numbered from the oldest. */
+export function sessionsOf(cycles: Cycle[]): { id: string; n: number; at: string; by: string | null; cycles: Cycle[] }[] {
+  const by = new Map<string, Cycle[]>();
+  for (const c of cycles) by.set(c.session, [...(by.get(c.session) ?? []), c]);
+  const list = [...by].map(([id, x]) => ({ id, at: x.map((c) => c.at).sort()[0], by: x[0].by, cycles: x })).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  return list.map((s, i) => ({ ...s, n: i + 1 })).reverse();
+}
+/** The axis for one direction's measurements: from, to, and where a time is on it in percent. */
+export function scaleOf(times: number[]): { from: number; to: number; at: (s: number) => number } {
+  const lo = Math.min(...times), hi = Math.max(...times), pad = Math.max(0.5, (hi - lo) * 0.12);
+  const from = Math.floor(lo - pad), to = Math.ceil(hi + pad);
+  return { from, to, at: (s) => ((s - from) / (to - from)) * 100 };
+}
+export const DIRECTION: Record<Direction, string> = { extend: "Extension", retract: "Retraction" };
 
-export const secs = (s: number | null | undefined) => (s == null ? "—" : `${s.toFixed(1)} s`);
+export const secs = (s: number | null | undefined, digits = 1) => (s == null ? "—" : `${s.toFixed(digits)} s`);
 /** "0:07.4" on the calibration's stopwatch. */
 export function stopwatch(s: number): string {
   const t = Math.max(0, Math.floor(s * 10)), m = Math.floor(t / 600);

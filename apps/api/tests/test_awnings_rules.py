@@ -208,6 +208,56 @@ def test_travel_times_from_several_cycles():
     assert r.st.confidence == UNCERTAIN and r.st.reason == "calibration_varies"
 
 
+def combine(*runs):
+    """seconds, or (seconds, parts), or (seconds, parts, choice). Ids are "0", "1"..."""
+    return engine.combine([engine.Sample(str(i), *(r if isinstance(r, tuple) else (r,))) for i, r in enumerate(runs)])
+
+
+def test_continuous_runs_come_before_interrupted_ones():
+    c = combine((29.04, 2), 23.91)  # Luke's rear awning, 2026-12-30
+    assert (c.seconds, c.samples, c.quality, c.consistency, c.method, c.used) == (23.91, 1, "low", "unknown", "single", ["1"])
+    assert c.flags == {"0": ["interrupted", "outlier"], "1": []}
+    c = combine((24.2, 3), 23.9)  # close to the others: not suspicious, still not used
+    assert c.flags["0"] == ["interrupted"] and c.used == ["1"]
+    c = combine((24.2, 2), (24.0, 2), (24.1, 2))  # nothing better there
+    assert (c.seconds, c.samples, c.quality) == (24.1, 3, "low")
+
+
+def test_the_middle_of_enough_runs_and_what_is_far_from_it():
+    c = combine(23.98, 24.1)
+    assert (c.seconds, c.method, c.quality, c.consistency) == (24.04, "average", "medium", "good")
+    c = combine(23.9, 24.0, 24.3)
+    assert (c.seconds, c.method, c.quality) == (24.0, "median", "high")
+    c = combine(23.9, 24.0, 24.3, 29.0)
+    assert c.flags["3"] == ["outlier"] and (c.seconds, c.samples, c.quality) == (24.0, 3, "medium")  # one in four was off
+    c = combine(20.0, 26.0)  # which one is wrong cannot be told
+    assert c.flags == {"0": ["disagree"], "1": ["disagree"]} and (c.samples, c.quality, c.consistency) == (2, "inconsistent", "poor")
+    assert combine(20.0, 20.0, 20.0, 20.1).flags["3"] == []  # equal runs do not make a small difference an outlier
+
+
+def test_a_person_has_the_last_word():
+    c = combine((23.9, 1, "exclude"), (24.4, 1))
+    assert (c.seconds, c.used, c.flags["0"]) == (24.4, ["1"], ["excluded"])
+    c = combine((29.04, 2, "use"), 23.91)
+    assert c.used == ["0", "1"] and c.quality == "inconsistent" and "outlier" in c.flags["0"]
+    c = combine((24.0, 2, "use"), 23.9, 24.1)
+    assert (c.samples, c.quality) == (3, "medium")
+    c = combine((23.9, 1, "exclude"))
+    assert (c.seconds, c.samples, c.quality) == (None, 0, "none")
+    assert combine().seconds is None
+
+
+def test_the_calibrated_time_never_ends_a_movement():
+    """Past the calibrated time the motor still counts as moving, and the end is never called confirmed."""
+    r = Rig()
+    r.see(5, OPENING)
+    v = r.view(5 + 22)
+    assert (v.motor, v.status, v.position) == (OPENING, "moving", 100)
+    r.see(5 + 22, STOPPED)
+    r.run(60, 16, CLOSING)
+    assert r.view(80).status == "estimated_retracted" and r.view(80).confidence != VISUAL
+
+
 def test_the_wizard_adds_up_pushes_and_rejects_what_went_wrong():
     r = Rig()
     w = engine.Wizard("1", "Luke", T0, T0, step="extend")
