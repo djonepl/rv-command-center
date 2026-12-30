@@ -20,7 +20,7 @@ export function AtlasVoice({ speakers }: { speakers: DestinationConfig[] }) {
   const [picked, setPicked] = useState("");
   const done = () => qc.invalidateQueries({ queryKey: ["announcements"] });
   const save = useMutation({
-    mutationFn: (patch: { atlas_enabled?: boolean; atlas_routine?: boolean }) => put("/api/modules/announcements/settings", patch),
+    mutationFn: (patch: { atlas_enabled?: boolean; atlas_routine?: boolean; atlas_critical?: boolean }) => put("/api/modules/announcements/settings", patch),
     onSuccess: (r) => { qc.setQueryData(["module-settings", "announcements"], r); setMsg(null); },
     onError: (err) => setMsg(errorMessage(err)),
     onSettled: done,
@@ -39,7 +39,8 @@ export function AtlasVoice({ speakers }: { speakers: DestinationConfig[] }) {
     <>
       <h4>Atlas Voice</h4>
       <p className="muted small">Atlas is our own voice, generated on the RV's server without the internet. Choose it per speaker below.
-        If Atlas can't speak a message, Piper says it instead. Critical alerts always use Piper, so they never wait.</p>
+        If Atlas can't speak a message, Piper says it instead. Critical alerts keep their plain words with either voice. With Atlas
+        they can start a few seconds later, and after 5 seconds without an answer Piper takes over.</p>
       {!s ? <p className="muted small">{q.isError ? "The Atlas status is not available. Turn the Announcements module on first." : "Loading…"}</p> : (
         <fieldset className="an-atlas">
           <legend>Atlas</legend>
@@ -48,6 +49,8 @@ export function AtlasVoice({ speakers }: { speakers: DestinationConfig[] }) {
               onChange={(e) => save.mutate({ atlas_enabled: e.target.checked })} /> Use Atlas</label>
             <label className="check small"><input type="checkbox" role="switch" checked={s.routine} disabled={save.isPending || !s.enabled}
               onChange={(e) => save.mutate({ atlas_routine: e.target.checked })} /> Also for info alerts, warnings and automations</label>
+            <label className="check small"><input type="checkbox" role="switch" checked={s.critical} disabled={save.isPending || !s.enabled}
+              onChange={(e) => save.mutate({ atlas_critical: e.target.checked })} /> Also for critical alerts and their reminders</label>
           </div>
           {s.problem && <p className="notice small">{s.problem}{s.state === "server_off" ? " See docs/ATLAS.md for the set-up." : ""}</p>}
           <dl className="an-facts small">

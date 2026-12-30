@@ -20,7 +20,8 @@ Flow:
 Voices (voices.py): each destination speaks with Piper (Home Assistant's TTS) or Atlas (our own renderer, which
 first generates a clip, see docs/ATLAS.md). Generation happens in the background, outside the queue's lock, and
 the announcement stays "queued" until its clip is ready, so everything that can cancel or overtake a waiting
-announcement still can. Critical alerts and repeats never wait for it: they always use Piper, straight away. Any
+announcement still can. Critical alerts and repeats use Piper, straight away, unless atlas_critical is on: then they wait a
+few seconds at most for their clip. Any
 failure before Home Assistant is called falls back to Piper; after that nothing is ever sent twice.
 
 Wording: the Atlas module may rephrase what an Atlas speaker says about info alerts, warnings and recoveries
@@ -177,6 +178,8 @@ class AnnouncementSettings(BaseModel):
     atlas_enabled: bool = Field(False, title="Use Atlas", json_schema_extra={"ui_hidden": True})
     atlas_routine: bool = Field(False, title="Also use Atlas for routine announcements (info, warnings, automations)",
                                 json_schema_extra={"ui_hidden": True})
+    atlas_critical: bool = Field(False, title="Also use Atlas for critical alerts and their reminders",
+                                 json_schema_extra={"ui_hidden": True})
 
     @field_validator("template_info", "template_warning", "template_critical", "template_repeat", "template_recovery",
                      "template_manual")
@@ -680,17 +683,18 @@ async def _critical_waiting(session: AsyncSession, key: str) -> bool:
 async def _piper_because(session: AsyncSession, s: AnnouncementSettings, dest: Destination, d: Delivery,
                          now: datetime) -> str | None:
     """Why this announcement goes straight to Piper although its speaker is set to another voice, or None."""
-    if _urgent(d):
+    urgent = _urgent(d)
+    if urgent and not s.atlas_critical:
         return "critical"
-    if d.alert_id is not None:
+    if not urgent and d.alert_id is not None:
         # Fresh from the database: the alert may have become critical since this was queued.
         if await session.scalar(select(Alert.severity).where(Alert.id == d.alert_id)) == "critical" and d.kind == "alert":
-            return "critical"
+            return "became_critical" if s.atlas_critical else "critical"  # its clip may hold playful words
     provider = voices.PROVIDERS[dest.voice]
     if not s.atlas_enabled or not provider.available():
         return "disabled"
     by_person = d.kind == "test" or (d.kind == "manual" and d.requested_by is not None)
-    if not by_person and not s.atlas_routine:
+    if not urgent and not by_person and not s.atlas_routine:
         return "routine_off"
     if not provider.supports(voices.Utterance(_say(d))):
         return "unsupported_text"
@@ -813,8 +817,9 @@ async def _process(session: AsyncSession, registry, now: datetime | None) -> lis
             if reason is None:
                 made = voices.outcome(d.id)
                 if made is None:
-                    voices.start(d.id, dest.voice, voices.Utterance(_say(d)))
-                if made is None or await _critical_waiting(session, key):
+                    voices.start(d.id, dest.voice, voices.Utterance(_say(d)),
+                                 voices.CRITICAL_SECONDS if _urgent(d) else None)
+                if made is None or (not _urgent(d) and await _critical_waiting(session, key)):
                     taken.discard(key)
                     generating.add(key)
                     continue
@@ -976,7 +981,7 @@ async def repeat(delivery_id: uuid.UUID, request: Request, user: User = Depends(
     if dest is None or not dest.enabled:
         raise HTTPException(400, detail={"code": "no_destination", "message": f"{old.destination_name} is not turned on."})
     now = ha_cache.now()
-    # A critical message stays critical, so it is said again at once and never waits for a generated voice.
+    # A critical message stays critical, so it goes ahead of other messages and keeps its original words.
     severity = "critical" if old.severity == "critical" else "info"
     again = _new("manual", dest, severity, old.message, now, by=user.id)
     if severity != "critical":
@@ -1101,7 +1106,8 @@ async def atlas_status(db: AsyncSession, s: AnnouncementSettings) -> dict:
         state, problem = "problem", voices.REASON_TEXT.get(failure)
     else:
         state = "ready"
-    return {"server_enabled": server_on, "enabled": s.atlas_enabled, "routine": s.atlas_routine, "state": state,
+    return {"server_enabled": server_on, "enabled": s.atlas_enabled, "routine": s.atlas_routine, "critical": s.atlas_critical,
+            "state": state,
             "problem": problem, "renderer": renderer, "fallback_active": state != "ready",
             "timeout_seconds": voices.PROVIDERS[voices.ATLAS].timeout(),
             "last_success_at": success_at, "last_ms": ms, "last_cached": cached,
@@ -1145,7 +1151,7 @@ async def clear_queue(request: Request, user: User = Depends(require_role(Role.a
 
 
 manifest = ModuleManifest(
-    id=MODULE, name="Announcements", version="0.4.0",
+    id=MODULE, name="Announcements", version="0.5.0",
     description="Speaks alerts on Home Assistant speakers (Piper TTS or the Atlas voice, Sonos announce with music resuming): "
                 "per-speaker volume, severity and module filters, quiet hours, cool-downs, templates, recovery messages, repeats "
                 "for unacknowledged critical alerts, manual and test announcements, a log of everything spoken "

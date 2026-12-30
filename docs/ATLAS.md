@@ -136,7 +136,7 @@ The dashboard and the alerts keep all technical information. Only the spoken wor
 ## How an announcement gets its words
 
 1. A module raises an alert, and the Announcements module decides as before: severity, filters, cool-down, quiet hours, speaker. **None of these rules changed.**
-2. A critical announcement goes out now, with its original words and Piper. It never reaches the steps below.
+2. A critical announcement keeps its original words and goes out first, with Piper or, when chosen, Atlas's voice. It never reaches the steps below.
 3. For a speaker with Atlas's voice, the engine recognises the event (for example `tank.grey.approaching`) and reads the current values from the module that owns them.
 4. It picks an approved phrase from the local database, fills in the values and stores the choice.
 5. The Atlas renderer and Home Assistant do the rest, exactly as described in Phase 1 below.
@@ -281,11 +281,12 @@ The clip is made just before playing because its address works for 180 seconds. 
 |---|---|
 | Typed by a person, Say again, family messages, tests | Atlas |
 | Info alerts, warnings, cleared messages, automations | Piper, until **Also for info alerts, warnings and automations** is on |
-| Critical alerts, reminders, critical automations | **Always Piper**, at once |
+| Critical alerts, reminders, critical automations | Piper at once, until **Also for critical alerts and their reminders** is on |
 
 ### Critical alerts
 
-- They never call the renderer and never wait for it. If Atlas is generating another message for the same speaker, the critical alert goes out first and the other message waits its turn.
+- By default they never call the renderer and never wait for it. If Atlas is generating another message for the same speaker, the critical alert goes out first and the other message waits its turn.
+- Since 0.44.0 **Also for critical alerts and their reminders** (Modules › Announcements › Atlas Voice, off by default) lets Atlas say them. The words stay the original ones. They still go ahead of everything else, but wait for the clip: 5 seconds at most, then Piper says them. After a timeout Piper is used at once for a minute.
 - An alert that becomes critical while its voice is being made is spoken with Piper instead.
 - As before, a speaker says one thing at a time: a critical alert waits for a message that is already playing.
 

@@ -5,7 +5,7 @@ speaker, quiet hours, cool-downs, the queue, the voice. While it queues somethin
 module (register_wording) for better words. The engine picks an approved template from the local database, fills in
 current readings and returns the text. If there is no answer in time, the original words are spoken.
 
-- Critical announcements never get here. They keep their words, use Piper, and wait for nothing.
+- Critical announcements never get here. They keep their words, whichever voice says them.
 - Nothing in that path uses the internet. Generating new templates with OpenAI (ai.py) is optional, runs in the
   background, is limited by a budget, and an admin has to approve the result.
 - Templates are words. They can't run commands, and this module has no way to operate equipment.
