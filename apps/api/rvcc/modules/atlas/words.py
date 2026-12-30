@@ -88,6 +88,9 @@ def digits_to_words(text: str) -> str:
     return re.sub(r"(?<![\w.,-])(\d{1,4})(?![\w-]|[.,]\d)", lambda m: number_words(int(m[1])), text)
 
 
+_DAY = {ordinal_words(n): f"{n}{'th' if n in (11, 12, 13) else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}" for n in range(1, 32)}
+_DATE = re.compile(r"\b(January|February|March|April|May|June|July|August|September|October|November|December) (%s)\b"
+                   % "|".join(sorted(_DAY, key=len, reverse=True)))
 _VALUE = {w: i for i, w in enumerate(_ONES)} | {w: i * 10 for i, w in enumerate(_TENS) if i > 1}
 _NUMBER = re.compile(r"\b(?:minus )?(?:(?:%s|hundred|thousand|point)(?:[ -]|\b))+" % "|".join(sorted(_VALUE, key=len, reverse=True)), re.I)
 
@@ -115,7 +118,7 @@ def digits(text: str) -> str:
         return ("-" if parts[0] == "minus" else "") + n + (" " if m[0].endswith(" ") else "")
     if re.search(r"\b(one|two) thirds?\b", text, re.I):
         return text
-    out = _NUMBER.sub(one, text)
+    out = _NUMBER.sub(one, _DATE.sub(lambda m: f"{m[1]} {_DAY[m[2]]}", text))
     return re.sub(r"(\d) degrees?\b", r"\1°", re.sub(r"(\d) percent\b", r"\1%", out))
 
 

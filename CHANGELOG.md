@@ -13,10 +13,29 @@ Household presence: Atlas knows when nobody is home. Also a look around after yo
 - **Welcome home** (off by default) with what happened meanwhile, once per return.
 - **Pet Mode:** watches temperature, shore power, inverter, battery and optionally the air conditioner, with alerts that repeat and escalate. It does not replace an independent temperature alarm.
 - Notification categories *Pet Mode*, *Checks after everyone has left* and *Welcome home*.
-- Migration 0041: new tables only.
+- Migration 0042: new tables only.
 
 ### Changed
 - Once a phone is set up under *Settings › Presence*, the speakers only say critical alerts while everyone is away or RVCC is not sure. Phones then also get information, unless somebody chose a level for that category. Without a phone nothing changes.
+
+## [0.53.0] - 2026-12-30
+Equipment: the truck, truck and RV hitched together, and scale weighings. Set-up: [docs/EQUIPMENT.md](docs/EQUIPMENT.md).
+
+### Added
+- **Equipment** replaces *RV info* in the menu, with four tabs. The RV tab has everything RV info had, plus the RV's axle rating.
+- **Truck:** specifications, ratings, hitch, tires and a photo. Nothing is assumed: what nobody entered says "Not entered", and every number can say whether it comes from the label, a measurement or a brochure. VIN and plate are only shown to adults.
+- **Combined Rig:** measured length and height when hitched, the weights of a weighing, and what is left of each rating. Missing information is named, never shown as 0, and RVCC never calls the rig safe.
+- **Weight Records:** scale tickets with their weights, tank and fuel levels, notes and a photo or PDF, compared over time. Exceeded ratings are marked. The pin weight is only calculated when somebody confirms the same load in both weighings.
+- **Truck in Maintenance:** its mileage, intervals, reminders and service log also show on the Truck tab. Services and vehicles in Maintenance can have **documents** (PDF or picture).
+- **Atlas** answers questions about height, length, payload, weights, axle and other ratings, the last weighing, the weight of a full freshwater tank, and when a job such as the oil change is due.
+- Migration 0041: new tables only.
+
+### Changed
+- The Control Center's *Equipment* tab, the list of dashboard readings, is now called **Readings**.
+- Old links to `/rv-info` open Equipment.
+
+### Fixed
+- Dates in Atlas's written answers, such as "December 28th", no longer read "December 20eighth".
 
 ## [0.52.0] - 2026-12-30
 Supervised awning controls, prepared and tried out with simulated awnings. **Real motors stay off:** RVCC has no code that could send them a command.

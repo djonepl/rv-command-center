@@ -120,6 +120,9 @@ export function useControlCenterLiveSync() {
         qc.invalidateQueries({ queryKey: ["trips"] });
       } else if (e.type.startsWith("maintenance.")) {
         qc.invalidateQueries({ queryKey: ["maintenance"] });
+        qc.invalidateQueries({ queryKey: ["cc", "rig"] }); // the truck's mileage
+      } else if (e.type.startsWith("equipment.")) {
+        qc.invalidateQueries({ queryKey: ["cc", "rig"] });
       } else if (e.type.startsWith("trips.")) {
         qc.invalidateQueries({ queryKey: ["trips"] });
       } else if (e.type.startsWith("control_center.")) {

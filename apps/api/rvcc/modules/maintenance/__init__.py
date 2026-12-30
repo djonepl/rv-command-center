@@ -15,16 +15,16 @@ GET /api/maintenance/reminders returns the current list, so a notification hook
 
 import logging
 import uuid
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from rvcc.core import audit
+from rvcc.core import audit, files
 from rvcc.core.contract import CardSpec, JobContext, JobSpec, ModuleManifest, NavEntry
 from rvcc.core.deps import current_user, require_role
 from rvcc.core.events import emit
@@ -33,7 +33,7 @@ from rvcc.db import db as database
 from rvcc.db import get_db
 
 from . import schedule
-from .models import GENERAL_KIND, GENERAL_NAME, Item, Reading, Service, ServiceItem, Vehicle
+from .models import GENERAL_KIND, GENERAL_NAME, Document, Item, Reading, Service, ServiceItem, Vehicle
 from .service import ItemState, MaintenanceSettings, attention, event_payload, is_general, refresh, snapshot
 
 log = logging.getLogger("rvcc.maintenance")
@@ -540,6 +540,63 @@ async def delete_service(request: Request, service_id: uuid.UUID, user: User = A
     await _changed(db, request, {"service_id": str(service_id)})
 
 
+# ---- documents -----------------------------------------------------------------------------
+class DocumentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    vehicle_id: uuid.UUID
+    service_id: uuid.UUID | None  # None: about the vehicle itself, such as its registration
+    name: str
+    content_type: str
+    size: int
+    created_at: datetime
+
+
+@router.get("/vehicles/{vehicle_id}/documents", response_model=list[DocumentOut])
+async def list_documents(vehicle_id: uuid.UUID, _: User = Depends(require_role(Role.member)), db: AsyncSession = Depends(get_db)):
+    """The names of the documents. The files themselves are fetched one at a time."""
+    return list((await db.execute(select(Document).where(Document.vehicle_id == vehicle_id).order_by(Document.created_at.desc()))).scalars())
+
+
+@router.post("/vehicles/{vehicle_id}/documents", status_code=201)
+async def add_document(request: Request, vehicle_id: uuid.UUID, name: str = "", service_id: uuid.UUID | None = None, user: User = Adult,
+                       db: AsyncSession = Depends(get_db)) -> dict:
+    """The file (PDF, PNG, JPEG or WebP) as the request body."""
+    v = await _vehicle(db, vehicle_id)
+    if service_id is not None:
+        s = await db.get(Service, service_id)
+        if s is None or s.vehicle_id != v.id:
+            raise HTTPException(404, detail={"code": "not_found", "message": "Service entry not found."})
+    data, ct = await files.read(request)
+    d = Document(id=uuid.uuid4(), vehicle_id=v.id, service_id=service_id, name=files.clean_name(name, ct, "document"), content_type=ct,
+                 size=len(data), data=data)
+    db.add(d)
+    audit.record(db, "maintenance.document_add", actor_id=user.id, target=str(d.id), detail={"bytes": d.size})
+    emit(db, "maintenance.updated", {"vehicle_id": str(v.id)})
+    await db.commit()
+    return {"id": str(d.id)}
+
+
+@router.get("/documents/{document_id}")
+async def get_document(document_id: uuid.UUID, _: User = Depends(require_role(Role.member)), db: AsyncSession = Depends(get_db)) -> Response:
+    row = (await db.execute(select(Document.data, Document.content_type, Document.name).where(Document.id == document_id))).first()
+    if row is None:
+        raise HTTPException(404, detail={"code": "not_found", "message": "Document not found."})
+    return files.serve(*row)
+
+
+@router.delete("/documents/{document_id}", status_code=204)
+async def delete_document(document_id: uuid.UUID, user: User = Adult, db: AsyncSession = Depends(get_db)) -> None:
+    d = await db.get(Document, document_id)
+    if d is None:
+        raise HTTPException(404, detail={"code": "not_found", "message": "Document not found."})
+    await db.delete(d)
+    audit.record(db, "maintenance.document_delete", actor_id=user.id, target=str(document_id))
+    emit(db, "maintenance.updated", {"vehicle_id": str(d.vehicle_id)})
+    await db.commit()
+
+
 # ---- demo ----------------------------------------------------------------------------------
 @router.post("/demo", status_code=201)
 async def add_demo(request: Request, user: User = Depends(require_role(Role.admin)),
@@ -587,7 +644,7 @@ async def remove_demo(request: Request, user: User = Depends(require_role(Role.a
 
 
 manifest = ModuleManifest(
-    id="maintenance", name="Maintenance", version="0.8.0",
+    id="maintenance", name="Maintenance", version="0.9.0",
     description="Vehicles, scheduled maintenance by time, mileage or engine hours, general reminders "
                 "(water softener, filters, vents), a service log and due reminders.",
     settings_model=MaintenanceSettings,

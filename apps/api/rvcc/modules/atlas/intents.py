@@ -32,7 +32,7 @@ KINDS = {
     "temperature": "Temperatures", "humidity": "Humidity", "weather": "Weather", "doors": "Doors and hatches",
     "leaks": "Leak sensors", "alerts": "Active alerts", "lights": "Lights that are on", "internet": "Internet",
     "location": "Where the RV is", "trips": "Upcoming trips", "maintenance": "Maintenance",
-    "awnings": "Awnings", "departure": "Ready to travel",
+    "awnings": "Awnings", "departure": "Ready to travel", "rig": "Size and weight of truck and RV",
     "help": "What Atlas can do", "who": "Who Atlas is", "hello": "Greeting", "thanks": "Thanks", "control": "Operating equipment",
 }
 
@@ -56,6 +56,34 @@ _DAYS = {"monday": "monday", "tuesday": "tuesday", "wednesday": "wednesday", "th
          "jutro": "tomorrow", "dzis": "today", "dzisiaj": "today", "poniedzialek": "monday", "wtorek": "tuesday", "srode": "wednesday",
          "sroda": "wednesday", "czwartek": "thursday", "piatek": "friday", "sobote": "saturday", "sobota": "saturday",
          "niedziele": "sunday", "niedziela": "sunday"}
+
+# Questions about the truck and the RV as vehicles. The first that fits is what was asked.
+_WEIGH = r"(weigh\w*|heav\w+|pounds|kilos?|wazy\w*|waz[ae]\w*|wag[aiey]|ciezk\w*)"
+_RV = r"(rv|trailer|camper|fifth wheel|5th wheel|przyczep\w*|kamper\w*)"
+_TRUCK = r"(truck|ram|pickup|ciezarowk\w*)"
+_RIG: list[tuple[str, re.Pattern]] = [(k, re.compile(p)) for k, p in (
+    ("water_weight", rf"\b(fresh|water|wod\w{{1,3}})\b.*\b{_WEIGH}\b|\b{_WEIGH}\b.*\b(fresh|water|wod\w{{1,3}})\b"),
+    ("over", r"\b(overweight|over ?loaded|too heavy|over (our|the|any|its) (weight|limits?|ratings?|gvwr|gcwr)|within (our|the) (limits?|ratings?)|za ciezc\w*|przeladowan\w*)\b"),
+    ("last_weighing", r"\b(cat scales?|scales?|weigh ?ins?|weighing|weighed|did (we|it|the \w+) weigh|wazeni\w*)\b"),
+    ("payload", r"\b(pay ?load|ladownosc\w*)\b"),
+    ("pin", r"\b((king ?)?pin weight|hitch weight|tongue weight)\b"),
+    ("axle", r"\b(axles?|gawr|osi|os)\b"),
+    ("gcwr", r"\b(gcwr|combined (weight )?rating)\b"),
+    ("gvwr", r"\b(gvwr|dmc|(gross|vehicle) weight rating)\b"),
+    ("towing", r"\b(tow(ing)? (capacity|rating|limit)|how much can (we|the truck|it|you|i) (tow|pull)|uciag\w*)\b"),
+    ("hitch", r"\bhitch\b.*\b(rat\w+|capacity|limit|hold|carry)\b|\brating\b.*\bhitch\b"),
+    ("tires", r"\b(tires?|tyres?)\b.*\b(pressures?|psi|inflat\w+)\b|\bpressure\b.*\b(tires?|tyres?)\b|\bcisnieni\w* .*opon\w*"),
+    ("height", rf"\b(how (tall|high) (is|are) (we|our|the|my)\b(?!.*\b(temperature|humidity|water|level|wind)\b)|(height|clearance)\b|jak wysok\w*|wysokosc\w*)"),
+    ("length", rf"\bhow long (is|are) (we|our|the|my)\b(?!.*\b(stay\w*|here|until|left|trip|drive|there)\b).*\b({_RV}|{_TRUCK}|rig|hooked|hitched|combined)\b|\bhow long are we$|"
+               r"\blength\b|\bdlugosc\w*"),
+    ("truck_weight", rf"\b{_TRUCK}\b.*\b{_WEIGH}\b|\b{_WEIGH}\b.*\b{_TRUCK}\b"),
+    ("trailer_weight", rf"\b{_RV}\b.*\b{_WEIGH}\b|\b{_WEIGH}\b.*\b{_RV}\b"),
+    ("gross", r"\b((combined|gross|total) weight|how heavy (is|are) (we|our rig|the rig)|(we|rig) weigh|(rig|zestaw)\w* (wazy|weight)|ile wazymy)\b"),
+)]
+# Jobs that can be asked about by name. The word is looked up in the names of the maintenance items.
+_JOBS = {"oil": r"oil|olej\w*", "tire": r"tires?|tyres?|opon\w*", "filter": r"filters?|filtr\w*", "brake": r"brakes?|hamul\w*", "coolant": r"coolant",
+         "transmission": r"transmission", "bearing": r"bearings?", "grease": r"greas\w+", "fluid": r"fluids?", "inspection": r"inspections?|przeglad\w*",
+         "registration": r"registration", "roof": r"roof"}
 
 _RULES: list[tuple[str, re.Pattern]] = [(k, re.compile(p)) for k, p in (
     ("gray_tanks", r"\b(gray|szar\w*)\b"),
@@ -81,7 +109,8 @@ _RULES: list[tuple[str, re.Pattern]] = [(k, re.compile(p)) for k, p in (
               r"nastepn\w*|dokad|kemping\w*)\b"),
     ("location", r"\b(where are we|where am i|where is (the )?(rv|camper|trailer)|locat\w+|(what|which) (town|city|state|county|campground)|"
                  r"gdzie (my )?jest\w*|lokalizacj\w*|(jakie|jakim) miast\w*)\b"),
-    ("maintenance", r"\b(maintenance|service|servicing|overdue|oil change|to do|chores|serwis\w*|przeglad\w*|konserwacj\w*)\b"),
+    ("maintenance", r"\b(maintenance|service|servicing|overdue|oil change|to do|chores|(when|next|last)\b.*\b(oil|tires?|filters?|brakes?|coolant|bearings?|inspection|registration|roof)\b.*|wymian\w* (oleju|filtr\w*|opon)|serwis\w*|przeglad\w*|konserwacj\w*)\b"),
+    ("rig", "|".join(f"(?:{rx.pattern})" for _, rx in _RIG)),
     ("status", r"\b(status|report|how (is )?everything|everything (ok|okay|alright|fine|good)|"
                r"how (is|are) (the )?(rv|camper|trailer|systems?|things)|how are we doing|raport\w*|stan kampera|co slychac|wszystko (w porzadku|ok|dobrze))\b"),
     ("help", r"\b(what can you do|what can i ask|help|co potrafisz|co umiesz|pomoc|pomoz)\b"),
@@ -110,6 +139,7 @@ def normalize(text: str) -> str:
     t = re.sub(r"[^a-z0-9]+", " ", t)
     t = re.sub(r"\bgrey\b", "gray", t)
     t = re.sub(r"\b(great|grade|grey|gray) (?=(water )?(tanks?|holding)\b)", "gray ", t)  # how speech recognition may hear it
+    t = re.sub(r"\bfreshwater\b", "fresh water", t)
     t = re.sub(r"\bwi fi\b", "wifi", t)
     t = re.sub(r"\bbunk (room|house)\b", "bunkroom", t)
     t = re.sub(r"\bbath room\b", "bathroom", t)
@@ -172,7 +202,11 @@ def understand(text: str, last: list[Intent] | None = None, names: list[str] | N
         area = last[0].area  # "And the humidity?" is about the same room
     numbered = ("gray_tanks", "black_tanks")
     side = tuple(x for x, rx in (("front", r"\bfront\b|\bprzedni\w*"), ("rear", r"\b(rear|back)\b(?! in\b)|\btyln\w*")) if re.search(rx, t))
-    return [Intent(k, side if k == "awnings" else area if k not in ("status", "alerts", "internet", "location", *_SMALL_TALK) else (),
+    if "rig" in kinds:
+        side += tuple(x for x, rx in (("truck", _TRUCK), ("trailer", _RV)) if re.search(rf"\b{rx}\b", t))
+        side += tuple(x for x, w in (("front", "steer"), ("rear", "drive")) if x not in side and re.search(rf"\b{w}\b", t))
+    truck = ("truck",) if "maintenance" in kinds and re.search(rf"\b{_TRUCK}\b", t) else ()
+    return [Intent(k, side if k in ("awnings", "rig") else truck if k == "maintenance" and truck else area if k not in ("status", "alerts", "internet", "location", *_SMALL_TALK) else (),
                    number if k in numbered else None, when if k in ("weather", "temperature") else None, _detail(k, t)) for k in kinds[:MAX_TOPICS]]
 
 
@@ -213,6 +247,14 @@ def _settle(found: dict[str, int], t: str, area: tuple[str, ...]) -> None:
     if "departure" in found:
         for k in ("trips", "status", "awnings"):
             found.pop(k, None)
+    if "rig" in found:
+        if "awnings" in found or "maintenance" in found and not re.search(r"\b(pressures?|psi)\b", t):
+            found.pop("rig")  # "how long is the awning", "when did we last service the axles"
+        else:
+            for k in ("fresh_water", "tanks", "trips", "location", "status", "shore", "maintenance", "departure"):
+                found.pop(k, None)
+    if "maintenance" in found and (job := _detail("maintenance", t)) and job != "job:tire":
+        found.pop("fresh_water", None)  # "the water filter"
     others = found.keys() - {"alerts", "status", *_SMALL_TALK}
     if others:
         found.pop("status", None)  # "internet status"
@@ -223,6 +265,10 @@ def _settle(found: dict[str, int], t: str, area: tuple[str, ...]) -> None:
 
 
 def _detail(kind: str, t: str) -> str | None:
+    if kind == "rig":
+        return next(k for k, rx in _RIG if rx.search(t))
+    if kind == "maintenance":
+        return next((f"job:{k}" for k, rx in _JOBS.items() if re.search(rf"\b({rx})\b", t)), None)
     if kind == "battery" and re.search(r"\b(percent\w*|full|charged?|level|left|procent\w*|naladowan\w*)\b", t):
         return "percent"
     if kind == "weather" and re.search(r"\b(rain\w*|umbrella|deszcz\w*|pada\w*)\b", t):
@@ -248,6 +294,10 @@ def _continue(last: list[Intent], t: str, area: tuple[str, ...], number: int | N
     prev = last[0]
     if prev.kind == "awnings" and (m := re.search(r"\b(front|rear|back)\b", t)):
         return [Intent("awnings", ("front" if m[1] == "front" else "rear",), detail=prev.detail)]
+    if prev.kind == "rig":
+        subject = tuple(x for x, rx in (("front", "front|steer"), ("rear", "rear|back|drive"), ("truck", _TRUCK), ("trailer", _RV)) if re.search(rf"\b({rx})\b", t))
+        swap = {("truck_weight", "trailer"): "trailer_weight", ("trailer_weight", "truck"): "truck_weight"}
+        return [Intent("rig", subject, detail=swap.get((prev.detail, subject[-1]), prev.detail))] if subject else []
     if when and prev.kind in ("weather", "temperature"):
         return [Intent("weather", when=when, detail=prev.detail if prev.kind == "weather" else None)]
     if number and prev.kind in ("gray_tanks", "black_tanks"):

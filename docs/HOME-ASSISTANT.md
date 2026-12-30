@@ -28,7 +28,7 @@ The token is stored on the RV server in the module's secret settings, apart from
 
 ### Any Home Assistant sensor on the existing cards
 
-The **Power** and **RV sensors** modules have a provider called `homeassistant`. With it selected, each item under **Control Center › Equipment** reads the Home Assistant entity whose id is in its **Source key** field. Values are converted for the cards (°F to °C, kW to W, on/off to true/false). Use this for water tanks, temperatures, humidity, leak and door sensors as they get added to Home Assistant.
+The **Power** and **RV sensors** modules have a provider called `homeassistant`. With it selected, each item under **Control Center › Readings** reads the Home Assistant entity whose id is in its **Source key** field. Values are converted for the cards (°F to °C, kW to W, on/off to true/false). Use this for water tanks, temperatures, humidity, leak and door sensors as they get added to Home Assistant.
 
 ## Propane
 

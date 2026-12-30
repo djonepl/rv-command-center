@@ -14,9 +14,9 @@ Until real integrations arrive (Phase 4), the values come from **simulators**. E
 
 A missing value is never shown as zero, and alerts are never raised from stale or missing values.
 
-## RV info: height, length and other specs (since 0.37.0)
+## RV height, length and other specs (since 0.37.0)
 
-The RV's height and length show at the top of the dashboard and the wall display. Tap them, or open **RV info** in the menu, for the width, weights and tank sizes.
+The RV's height and length show at the top of the dashboard and the wall display. Tap them, or open **Equipment** in the menu, for the width, weights and tank sizes.
 
 An admin can change every value with **Edit**. The first values are Grand Design's published figures for the 2027 Influence 3904BH. Measure the height to the highest point on the roof, enter it, and tick *I measured this height*: anything mounted on the roof and how the RV sits on the truck changes it. Sizes are rounded up, never down. The app does not check routes for low bridges.
 
@@ -139,7 +139,7 @@ Under **Modules > Weather**, set **Provider** to *open_meteo* and click **Test c
 
 ## Setting up equipment
 
-Admins open **Control Center > Equipment**. Nothing about your RV is built in: add only the tanks, batteries and sensors you have.
+Admins open **Control Center > Readings**. Nothing about your RV is built in: add only the tanks, batteries and sensors you have.
 
 - **Add demo equipment** fills the list with a typical set (house battery, solar, shore power, four tanks, temperatures, a leak sensor and a door) so you can see the dashboard working. Edit or delete them freely.
 - **Type** decides how the value is shown: tank, battery, power flow, voltage, temperature, humidity, leak sensor, door sensor, or status text.
