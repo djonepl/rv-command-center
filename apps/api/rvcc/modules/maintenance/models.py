@@ -3,7 +3,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import BigInteger, Boolean, Date, Float, ForeignKey, Integer, Numeric, String, Text
+from sqlalchemy import BigInteger, Boolean, Date, Float, ForeignKey, Integer, LargeBinary, Numeric, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from rvcc.core.models import JsonType
@@ -108,3 +108,18 @@ class ServiceItem(Base):
 
     service_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("maint_services.id", ondelete="CASCADE"), primary_key=True)
     item_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("maint_items.id", ondelete="CASCADE"), primary_key=True, index=True)
+
+
+class Document(TimestampMixin, Base):
+    """An invoice, a manual or a picture, for a service entry or for the vehicle itself.
+    Deleting a service entry keeps its documents with the vehicle."""
+
+    __tablename__ = "maint_documents"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    vehicle_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("maint_vehicles.id", ondelete="CASCADE"), index=True)
+    service_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("maint_services.id", ondelete="SET NULL"), nullable=True, index=True)
+    name: Mapped[str] = mapped_column(String(160))
+    content_type: Mapped[str] = mapped_column(String(32))
+    size: Mapped[int] = mapped_column(Integer)
+    data: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)

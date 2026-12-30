@@ -27,7 +27,7 @@ const NUMBERS: { key: string; label: string }[] = [
 ];
 
 const FILLING: { key: string; label: string; empty?: string }[] = [
-  { key: "fresh_capacity_gal", label: "Tank capacity (gal)", empty: "From RV info or the tank's settings" },
+  { key: "fresh_capacity_gal", label: "Tank capacity (gal)", empty: "From Equipment or the tank's settings" },
   { key: "fill_target_pct", label: "Fill up to (%)" },
   { key: "fill_idle_minutes", label: "End a fill after (minutes without water)" },
   { key: "fill_detect_gallons", label: "Suggest a fill from (gallons)" },

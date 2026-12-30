@@ -15,6 +15,8 @@ export interface RvInfo {
   dry_weight_lb: number | null;
   pin_weight_lb: number | null;
   gvwr_lb: number | null;
+  axle_rating_lb: number | null;
+  ratings_from_label: boolean;
   fresh_gal: number | null;
   gray_gal: number | null;
   black_gal: number | null;

@@ -10,7 +10,8 @@ import { OutletsPage } from "./outlets/OutletsPage";
 import { ShoppingPage } from "./shopping/ShoppingPage";
 import { MaintenancePage } from "./maintenance/MaintenancePage";
 import { PropanePage } from "./propane/PropanePage";
-import { RvInfoPage } from "./rv_info/RvInfoPage";
+import { Navigate } from "react-router-dom";
+import { EquipmentPage } from "./rv_info/EquipmentPage";
 import { StaysPage } from "./reservations/StaysPage";
 import { TbbPowerPage } from "./tbb_power/TbbPowerPage";
 import { TripsPage } from "./trips/TripsPage";
@@ -37,7 +38,8 @@ export const modulePages: Record<string, { path: string; element: ReactNode }[]>
   reservations: [{ path: "/stays", element: <StaysPage /> }],
   trips: [{ path: "/trips", element: <TripsPage /> }],
   maintenance: [{ path: "/maintenance", element: <MaintenancePage /> }],
-  rv_info: [{ path: "/rv-info", element: <RvInfoPage /> }],
+  // /rv-info is the address before 0.53.0, kept for bookmarks and wall tablets.
+  rv_info: [{ path: "/equipment", element: <EquipmentPage /> }, { path: "/rv-info", element: <Navigate to="/equipment" replace /> }],
   propane: [{ path: "/propane", element: <PropanePage /> }],
   // /solar is the 0.9.0 address, kept for bookmarks and wall tablets.
   compass: [{ path: "/lighting", element: <LightingPage /> }, { path: "/tanks", element: <TanksPage /> }, { path: "/compass", element: <CompassPage /> }],

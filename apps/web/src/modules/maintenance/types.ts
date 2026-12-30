@@ -107,3 +107,14 @@ export interface ServiceEntry {
   notes: string;
   items: { id: string; name: string }[];
 }
+
+/** An invoice, manual or picture. service_id null = about the vehicle itself. */
+export interface MaintDocument {
+  id: string;
+  vehicle_id: string;
+  service_id: string | null;
+  name: string;
+  content_type: string;
+  size: number;
+  created_at: string;
+}

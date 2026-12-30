@@ -57,7 +57,7 @@ Events published: `checklist.cycle.started`, `checklist.task.updated`, `checklis
 
 **Real devices** are read through clients in `rvcc/adapters/` (`glinet.py`, `starlink.py`, `unifi.py`). They only call read methods and never change device settings. Passwords and API keys are module settings of type `SecretStr`: stored apart, never returned by the API, and passed only to the module's own polling job. A real provider that is selected but not set up reports "Not set up yet" as module health instead of an error.
 
-**Equipment is data.** Tanks, batteries and sensors are rows in `cc_equipment`, managed under Control Center > Equipment. Nothing about a particular RV is in the code. Each row's `source_key` will tell a real adapter where to read it (Phase 4).
+**Equipment is data.** Tanks, batteries and sensors are rows in `cc_equipment`, managed under Control Center > Readings. Nothing about a particular RV is in the code. Each row's `source_key` will tell a real adapter where to read it (Phase 4).
 
 **Live updates.** Providers write readings, then broadcast a `telemetry.updated` event straight to browsers (telemetry is high volume and replaceable, so it skips the outbox). Alerts and reservations use the durable outbox (`alert.raised`, `alert.cleared`, `alert.acknowledged`, `reservation.updated`). Screens also poll once a minute as a safety net.
 

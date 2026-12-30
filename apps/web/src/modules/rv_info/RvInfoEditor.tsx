@@ -4,18 +4,19 @@ import { errorMessage, put } from "../../core/api";
 import { fromFeet, RV_INFO_KEY, toFeet, useRvInfo, type RvInfo } from "./data";
 
 type SizeKey = "height_in" | "length_in" | "width_in" | "interior_height_in";
-type NumberKey = "dry_weight_lb" | "pin_weight_lb" | "gvwr_lb" | "fresh_gal" | "gray_gal" | "black_gal" | "slideouts" | "sleeps";
+type NumberKey = "dry_weight_lb" | "pin_weight_lb" | "gvwr_lb" | "axle_rating_lb" | "fresh_gal" | "gray_gal" | "black_gal" | "slideouts" | "sleeps";
 
 const SIZES: [SizeKey, string][] = [
   ["height_in", "Exterior height"], ["length_in", "Exterior length"], ["width_in", "Exterior width"], ["interior_height_in", "Interior height"],
 ];
 const NUMBERS: [NumberKey, string][] = [
   ["dry_weight_lb", "Dry weight, UVW (lb)"], ["pin_weight_lb", "Hitch / pin weight (lb)"], ["gvwr_lb", "GVWR (lb)"],
+  ["axle_rating_lb", "Axle rating, all axles together (lb)"],
   ["fresh_gal", "Fresh water (gal)"], ["gray_gal", "Gray water (gal)"], ["black_gal", "Black water (gal)"],
   ["slideouts", "Slideouts"], ["sleeps", "Sleeps up to"],
 ];
 
-/** Loads the specs, then shows the form. Used on the RV info page and under Modules. */
+/** Loads the specs, then shows the form. Used on the RV tab and under Modules. */
 export function RvInfoSettings() {
   const info = useRvInfo().data;
   return info ? <RvInfoEditor info={info} /> : <p className="muted">Turn the module on to edit the specs.</p>;
@@ -80,6 +81,7 @@ export function RvInfoEditor({ info, onDone }: { info: RvInfo; onDone?: () => vo
         ))}
         <label className="field"><span>Propane</span><input value={form.propane} maxLength={60} onChange={(e) => setForm({ ...form, propane: e.target.value })} /></label>
       </div>
+      <label className="check"><input type="checkbox" checked={form.ratings_from_label} onChange={(e) => setForm({ ...form, ratings_from_label: e.target.checked })} /> I read the GVWR and axle rating from the RV's own label</label>
       <label className="field"><span>Notes</span><textarea rows={3} maxLength={2000} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></label>
       <label className="check"><input type="checkbox" checked={form.show_on_dashboard} onChange={(e) => setForm({ ...form, show_on_dashboard: e.target.checked })} /> Show height and length on the dashboard and wall display</label>
       {message && <p className={message.bad ? "error" : "good"} role="status">{message.text}</p>}
