@@ -1,7 +1,8 @@
 """Voices: who turns an announcement's text into sound, chosen per speaker.
 
 - "piper": Home Assistant's own text-to-speech. Home Assistant makes the audio while playing, so nothing is
-  prepared here. It is the default, the only voice for critical alerts, and the fallback for every other voice.
+  prepared here. It is the default, the voice for critical alerts unless an admin chose
+  otherwise (atlas_critical), and the fallback for every other voice.
 - Providers in PROVIDERS (today "atlas") generate a clip first. That takes seconds, so it runs in background
   tasks started by the queue worker and never inside the queue's lock: other announcements, and critical alerts
   above all, are sent meanwhile. The queue looks at outcome() on its next pass, checks the announcement again
@@ -32,7 +33,8 @@ ATLAS = "atlas"
 
 # Why a speaker set to another voice used Piper. The first group is by design; the rest are fallbacks.
 BY_DESIGN = {
-    "critical": "Critical alerts always use Piper.",
+    "critical": "Atlas is not turned on for critical alerts.",
+    "became_critical": "The alert became critical while it waited, so Piper said it at once.",
     "routine_off": "Atlas is not turned on for routine announcements.",
     "disabled": "Atlas is turned off.",
 }
@@ -45,6 +47,7 @@ FALLBACKS = {
 REASON_TEXT = {**BY_DESIGN, **FALLBACKS}
 
 MAX_CONCURRENT = 2
+CRITICAL_SECONDS = 5.0  # the longest a critical alert waits for its clip before Piper says it
 PAUSE_SECONDS = 60.0  # after a timeout, so a hanging renderer does not add its full wait to every message
 FETCH_MARGIN_SECONDS = 15.0  # a clip must live at least this much longer when it is sent to the speaker
 
@@ -115,20 +118,20 @@ class Stats:
 
 
 _tasks: dict[uuid.UUID, asyncio.Task[Outcome]] = {}  # delivery id -> its generation, running or done
-_inflight: dict[tuple[str, str], asyncio.Task[Outcome]] = {}  # the same words for several speakers: one request
+_inflight: dict[tuple[str, str, float | None], asyncio.Task[Outcome]] = {}  # the same words for several speakers: one request
 _slots = asyncio.Semaphore(MAX_CONCURRENT)
 _paused_until: dict[str, float] = {}
 stats: dict[str, Stats] = {}
 
 
-async def render(provider: str, u: Utterance) -> Outcome:
-    """Generate one clip within the provider's total time limit (waiting for a slot included). Never raises,
-    except when cancelled."""
+async def render(provider: str, u: Utterance, limit: float | None = None) -> Outcome:
+    """Generate one clip within the provider's total time limit, or a shorter one (waiting for a slot included).
+    Never raises, except when cancelled."""
     started = time.monotonic()
     p = PROVIDERS[provider]
     clip, reason = None, None
     try:
-        async with asyncio.timeout(p.timeout()), _slots:
+        async with asyncio.timeout(min(p.timeout(), limit or p.timeout())), _slots:
             clip = await p.render(u)
     except TimeoutError:
         reason = "timeout"
@@ -169,14 +172,14 @@ def rendering(delivery_id: uuid.UUID) -> bool:
     return t is not None and not t.done()
 
 
-def start(delivery_id: uuid.UUID, provider: str, u: Utterance) -> None:
+def start(delivery_id: uuid.UUID, provider: str, u: Utterance, limit: float | None = None) -> None:
     """Generate in the background, unless this delivery's generation is already running."""
     if rendering(delivery_id):
         return
-    key = (provider, u.text)
+    key = (provider, u.text, limit)
     task = _inflight.get(key)
     if task is None:
-        task = asyncio.create_task(render(provider, u), name=f"voice:{provider}")
+        task = asyncio.create_task(render(provider, u, limit), name=f"voice:{provider}")
         _inflight[key] = task
         task.add_done_callback(lambda t: _inflight.pop(key, None) if _inflight.get(key) is t else None)
     _tasks[delivery_id] = task

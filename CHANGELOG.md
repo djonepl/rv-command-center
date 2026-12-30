@@ -4,6 +4,11 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.44.0] - 2026-12-30
+
+### Added
+- **Atlas for critical alerts.** A new switch, *Also for critical alerts and their reminders* (Modules › Announcements › Atlas Voice), lets Atlas say them too. They keep their plain words and still go first. If Atlas has no answer within 5 seconds, Piper says them. Off by default.
+
 ## [0.43.0] - 2026-12-29
 Water usage, Phase 2: patterns and export.
 

@@ -25,7 +25,7 @@ export interface Delivery {
   voice_used: Voice | null;
   voice_reason: string | null;
   voice_reason_text: string | null;
-  /** The chosen voice failed and Piper stepped in (not: critical alerts, which use Piper by design). */
+  /** The chosen voice failed and Piper stepped in (not: messages that use Piper by design). */
   voice_fallback: boolean;
   voice_ms: number | null;
   voice_cached: boolean | null;
@@ -39,6 +39,7 @@ export interface AtlasStatus {
   server_enabled: boolean;
   enabled: boolean;
   routine: boolean;
+  critical: boolean;
   state: AtlasState;
   problem: string | null;
   renderer: "available" | "unavailable" | "unknown";

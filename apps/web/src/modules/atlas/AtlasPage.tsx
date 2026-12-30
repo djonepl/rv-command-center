@@ -136,7 +136,7 @@ const BEHAVIOR: [string, string][] = [
   ["Warning", "Clear information with light humor."],
   ["Warning again", "More direct each time, plain from the third time on."],
   ["While driving", "Warnings are short and calm."],
-  ["Critical", "The original words, at once, with Piper. Personality, AI and Atlas's voice are never involved."],
+  ["Critical", "The original words. Personality and AI are never involved. Piper says them, or Atlas's voice when that is turned on under Announcements."],
 ];
 
 function PersonalityTab() {

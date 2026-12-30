@@ -177,7 +177,7 @@ as another type with its own player function, without changing the queue, filter
 
 ## Since 0.33.0
 - Each speaker has a **voice**: Home Assistant Piper (default) or Atlas, our own offline voice, with Piper as the fallback.
-  Critical alerts always use Piper. See [ATLAS.md](ATLAS.md).
+  Critical alerts use Piper unless Atlas is turned on for them (since 0.44.0). See [ATLAS.md](ATLAS.md).
 - On Atlas speakers the Atlas module rephrases info alerts, warnings and cleared messages. The history shows the original words too.
 - **Say something** has buttons for family messages such as Dinner is ready, for everybody or for some.
 - History shows the voice that was asked for, the one that spoke, the time to make it, cache use and the fallback reason

@@ -24,8 +24,8 @@ describe("announcement labels", () => {
     expect(voiceText(d({ voice_requested: "atlas", voice_used: "atlas", voice_ms: 60, voice_cached: true }))).toBe("Atlas, 0.06 s, from cache");
     const fallback = d({ voice_requested: "atlas", voice_used: "piper", voice_fallback: true, voice_reason_text: "Atlas took too long." });
     expect(voiceText(fallback)).toBe("Piper instead of Atlas: Atlas took too long.");
-    expect(voiceText({ ...fallback, voice_fallback: false, voice_reason_text: "Critical alerts always use Piper." }))
-      .toBe("Piper. Critical alerts always use Piper.");
+    expect(voiceText({ ...fallback, voice_fallback: false, voice_reason_text: "Atlas is not turned on for critical alerts." }))
+      .toBe("Piper. Atlas is not turned on for critical alerts.");
     expect(resultText([fallback])).toBe("Kitchen: accepted by home assistant. Piper instead of Atlas: Atlas took too long.");
   });
 

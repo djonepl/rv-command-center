@@ -296,7 +296,7 @@ async def test_uncertain_home_assistant_answer_is_never_sent_twice(admin, app, a
 
 
 # ---- critical alerts, cancelling and overtaking -------------------------------------------------------------
-async def test_critical_alerts_and_reminders_never_use_atlas(admin, app, argus, renderer):  # noqa: F811
+async def test_critical_alerts_and_reminders_use_piper_by_default(admin, app, argus, renderer):  # noqa: F811
     await on(admin, app, adest(repeat_critical=True, repeat_minutes=5), atlas_routine=True)
     await manual(admin, "Water leak", "critical")
     await play(app)
@@ -309,6 +309,61 @@ async def test_critical_alerts_and_reminders_never_use_atlas(admin, app, argus, 
     ann._busy_until.clear()
     r = await admin.post(f"/api/announcements/deliveries/{got[0].id}/repeat")
     assert r.json()["deliveries"][0]["voice_reason"] == "critical" and renderer.texts == []
+
+
+async def test_critical_alerts_use_atlas_when_chosen(admin, app, argus, renderer):  # noqa: F811
+    await on(admin, app, adest(repeat_critical=True, repeat_minutes=5), atlas_critical=True)  # routine stays off
+    await manual(admin, "Grey tank full", "critical")
+    await play(app)
+    await finish_generating()
+    await play(app)
+    later = ha_cache.now() + timedelta(minutes=6)
+    await play(app, later)
+    await finish_generating()
+    await play(app, later)
+    # The original words, although Atlas's personality is on.
+    assert renderer.texts == ["Warning! Grey tank full.", "Reminder. Grey tank full. Please acknowledge the alert."]
+    assert len(argus.calls) == 2 and all(c[2]["media_content_id"].startswith(MEDIA) for c in argus.calls)
+    got = await rows()
+    assert {(d.voice_used, d.voice_reason) for d in got} == {("atlas", None)}
+    ann._busy_until.clear()
+    r = await admin.post(f"/api/announcements/deliveries/{got[0].id}/repeat")
+    assert r.json()["deliveries"][0]["voice_used"] == "atlas" and len(argus.calls) == 3
+    assert (await admin.get("/api/announcements/atlas")).json()["critical"] is True
+
+
+@pytest.mark.parametrize("problem", ["offline", "timeout"])
+async def test_critical_alert_falls_back_to_piper_once(admin, app, argus, renderer, monkeypatch, problem):  # noqa: F811
+    await on(admin, app, atlas_critical=True)
+    if problem == "offline":
+        renderer.error = httpx.ConnectError("down")
+    else:
+        monkeypatch.setattr(voices, "CRITICAL_SECONDS", 0.05)  # far below the renderer's own 15 seconds
+        renderer.gate = asyncio.Event()
+    await manual(admin, "Smoke", "critical")
+    await play(app)
+    await asyncio.wait_for(finish_generating(), 5)
+    await play(app)
+    await play(app)
+    assert [spoken(c) for c in argus.calls] == ["Warning! Smoke."]
+    assert (await rows())[0].voice_reason == problem
+
+
+async def test_critical_clip_still_goes_before_other_messages(admin, app, argus, renderer):  # noqa: F811
+    await on(admin, app, atlas_critical=True, atlas_routine=True)
+    await original_words(admin)
+    renderer.gate = asyncio.Event()
+    await manual(admin, "Low fuel", "warning")
+    await play(app)
+    await manual(admin, "Smoke", "critical")
+    await play(app)
+    assert argus.calls == []
+    renderer.gate.set()
+    await finish_generating()
+    await play(app)
+    assert [d.message for d in await rows() if d.status == "accepted"] == ["Warning! Smoke."]
+    await play(app)
+    assert len(argus.calls) == 2
 
 
 @pytest.mark.parametrize("kind", ["manual", "test"])
@@ -370,8 +425,9 @@ async def test_cancelled_during_generation_is_not_spoken(admin, app, argus, rend
     assert voices._tasks == {}
 
 
-async def test_alert_that_became_critical_during_generation_uses_piper(admin, app, argus, renderer):  # noqa: F811
-    await on(admin, app, atlas_routine=True)
+@pytest.mark.parametrize("critical,reason", [(False, "critical"), (True, "became_critical")])
+async def test_alert_that_became_critical_during_generation_uses_piper(admin, app, argus, renderer, critical, reason):  # noqa: F811
+    await on(admin, app, atlas_routine=True, atlas_critical=critical)
     a = await manual(admin, "Battery hot", "warning")
     renderer.gate = asyncio.Event()
     await play(app)
@@ -380,7 +436,7 @@ async def test_alert_that_became_critical_during_generation_uses_piper(admin, ap
         await s.commit()
     await play(app)  # does not wait for the clip any more
     assert [spoken(c) for c in argus.calls] == ["Attention. Battery hot."]
-    assert (await rows())[0].voice_reason == "critical"
+    assert (await rows())[0].voice_reason == reason
     renderer.gate.set()
 
 
