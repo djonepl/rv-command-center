@@ -157,6 +157,12 @@ class HAClient:
             raise AdapterError("Home Assistant sent an unexpected answer for /api/states.")
         return data
 
+    async def services(self, domain: str) -> list[str]:
+        """The names of a domain's services, from GET /api/services."""
+        data = await self._get("/api/services")
+        found = [d.get("services") for d in data if isinstance(d, dict) and d.get("domain") == domain] if isinstance(data, list) else []
+        return [str(name) for s in found if isinstance(s, dict) for name in s]
+
     async def state(self, entity_id: str, *, missing_ok: bool = False) -> dict | None:
         """GET /api/states/<entity_id>. With missing_ok, an entity Home Assistant does not have gives None."""
         data = await self._get(f"/api/states/{entity_id}", missing_ok=missing_ok)

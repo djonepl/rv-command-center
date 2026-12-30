@@ -140,10 +140,20 @@ async def _state(session: AsyncSession) -> AtlasSettings | None:
 
 
 # ---- the wording hook ---------------------------------------------------------------------------------------------
+SAID_KEEP = timedelta(minutes=5)
+_said: dict[tuple, tuple[datetime, ann.Wording]] = {}
+
+
 async def reword(r: ann.WordingRequest) -> ann.Wording | None:
     """Atlas's words for an announcement, or None to keep the original ones."""
     if r.severity == "critical":  # the Announcements module never asks; this must hold on its own as well
         return None
+    # An alert is spoken and sent to phones. Whoever asks second gets the same words, so Atlas says one thing.
+    same = (r.kind, r.alert["key"], r.alert.get("raised_at"), r.severity) if r.alert and not r.authored and r.kind in ("alert", "recovery") else None
+    for k in [k for k, (at, _) in _said.items() if abs(r.now - at) > SAID_KEEP]:
+        del _said[k]
+    if same in _said:
+        return _said[same][1]
     registry = ann._registry_ref.get("registry")
     async with database.session() as session:
         s = await _state(session)
@@ -165,8 +175,12 @@ async def reword(r: ann.WordingRequest) -> ann.Wording | None:
         else:
             return None
         said = await engine.compose(session, registry, s.style(), found, values, kind=kind, severity=r.severity, original=r.text,
-                                    now=r.now, tz=tz, greet=s.greetings, alert_key=(r.alert or {}).get("key"))
-    return ann.Wording(said.text, said.speech, said.activity_id) if said else None
+                                    now=r.now, tz=tz, greet=s.greetings, alert_key=(r.alert or {}).get("key"),
+                                    written=r.written)
+    out = ann.Wording(said.text, said.speech, said.activity_id, said.written) if said else None
+    if same and out:
+        _said[same] = (r.now, out)
+    return out
 
 
 async def pronounce(text: str) -> str | None:
