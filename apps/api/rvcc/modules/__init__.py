@@ -14,6 +14,7 @@ CATEGORIES: dict[str, str] = {
     "network": "Internet & Wi-Fi", "starlink": "Internet & Wi-Fi", "unifi": "Internet & Wi-Fi",
     "location": "Travel", "weather": "Travel", "reservations": "Travel", "trips": "Travel",
     "maintenance": "Household", "shopping": "Household",
+    "awnings": "RV systems & smart home",
     "rv_info": "RV systems & smart home",
 }
 
@@ -23,6 +24,7 @@ def builtin_manifests() -> list[ModuleManifest]:
     from rvcc.modules.announcements import manifest as announcements
     from rvcc.modules.atlas import manifest as atlas
     from rvcc.modules.automations import manifest as automations
+    from rvcc.modules.awnings import manifest as awnings
     from rvcc.modules.cameras import manifest as cameras
     from rvcc.modules.checklist import manifest as checklist
     from rvcc.modules.compass import manifest as compass
@@ -50,7 +52,7 @@ def builtin_manifests() -> list[ModuleManifest]:
     from rvcc.modules.weather import manifest as weather
 
     manifests = [control_center, checklist, power, rv_sensors, location, weather, network, starlink, unifi, reservations, trips, maintenance, rv_info,
-            homeassistant, propane, tbb_power, compass, water, smart_devices, shopping, cameras, outlets, sonos, automations, alerts, announcements, atlas, notifications, email_reports]
+            homeassistant, propane, tbb_power, compass, awnings, water, smart_devices, shopping, cameras, outlets, sonos, automations, alerts, announcements, atlas, notifications, email_reports]
     for m in manifests:
         if m.category == "Other":
             m.category = CATEGORIES.get(m.id, "Other")

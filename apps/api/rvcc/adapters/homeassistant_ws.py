@@ -22,6 +22,8 @@ log = logging.getLogger("rvcc.homeassistant.ws")
 
 # (new states, entity ids Home Assistant removed)
 BatchHandler = Callable[[list[dict], list[str]], Awaitable[None]]
+# (entity id, old state, new state): every single change, in order, before batching. Must be quick and not block.
+EventHandler = Callable[[str, dict | None, dict | None], None]
 
 
 def ws_url(base_url: str) -> str:
@@ -55,11 +57,12 @@ async def _recv_json(conn, timeout: float) -> dict[str, Any]:
 
 async def stream_states(base_url: str, token: str, on_batch: BatchHandler, *,
                         on_connected: Callable[[], Awaitable[None]] | None = None,
-                        timeout: float = 10.0, batch_seconds: float = 0.25) -> None:
+                        timeout: float = 10.0, batch_seconds: float = 0.25, on_event: EventHandler | None = None) -> None:
     """Connect, authenticate, subscribe and deliver state changes until the connection drops.
 
     Returns normally only when Home Assistant closes the connection; raises AdapterError on any
-    failure. The caller reconnects. on_connected runs once the subscription is confirmed.
+    failure. The caller reconnects. on_connected runs once the subscription is confirmed. A batch holds only the newest
+    state per entity; on_event sees each change, so that something that lasted a fraction of a second is not lost.
     """
     try:
         conn = await connect(ws_url(base_url), timeout)
@@ -87,7 +90,7 @@ async def stream_states(base_url: str, token: str, on_batch: BatchHandler, *,
                 break
         if on_connected is not None:
             await on_connected()
-        await _pump(conn, on_batch, batch_seconds)
+        await _pump(conn, on_batch, batch_seconds, on_event)
     finally:
         try:
             await conn.close()
@@ -95,7 +98,7 @@ async def stream_states(base_url: str, token: str, on_batch: BatchHandler, *,
             pass
 
 
-async def _pump(conn, on_batch: BatchHandler, batch_seconds: float) -> None:
+async def _pump(conn, on_batch: BatchHandler, batch_seconds: float, on_event: EventHandler | None = None) -> None:
     """Collect events for batch_seconds after the first one, then hand the newest state per entity over."""
     while True:
         try:
@@ -106,7 +109,7 @@ async def _pump(conn, on_batch: BatchHandler, batch_seconds: float) -> None:
             raise AdapterError("Home Assistant WebSocket connection was lost.") from exc
         states: dict[str, dict] = {}
         removed: set[str] = set()
-        _take(raw, states, removed)
+        _take(raw, states, removed, on_event)
         loop = asyncio.get_running_loop()
         deadline = loop.time() + batch_seconds
         closed = False
@@ -122,14 +125,14 @@ async def _pump(conn, on_batch: BatchHandler, batch_seconds: float) -> None:
                 if states or removed:
                     await on_batch(list(states.values()), sorted(removed))
                 raise AdapterError("Home Assistant WebSocket connection was lost.") from exc
-            _take(raw, states, removed)
+            _take(raw, states, removed, on_event)
         if states or removed:
             await on_batch(list(states.values()), sorted(removed))
         if closed:
             return
 
 
-def _take(raw: Any, states: dict[str, dict], removed: set[str]) -> None:
+def _take(raw: Any, states: dict[str, dict], removed: set[str], on_event: EventHandler | None = None) -> None:
     try:
         msg = json.loads(raw)
     except (TypeError, ValueError):
@@ -144,6 +147,12 @@ def _take(raw: Any, states: dict[str, dict], removed: set[str]) -> None:
     if not isinstance(eid, str) or "." not in eid:
         return
     new = data.get("new_state")
+    if on_event is not None:
+        old = data.get("old_state")
+        try:
+            on_event(eid, old if isinstance(old, dict) else None, new if isinstance(new, dict) else None)
+        except Exception:  # noqa: BLE001  (a listener must not end the stream)
+            log.exception("state change listener failed")
     if isinstance(new, dict):
         states[eid] = new
         removed.discard(eid)

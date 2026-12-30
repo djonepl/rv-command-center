@@ -92,6 +92,8 @@ async def find(session: AsyncSession, registry, a: AlertInfo, *, recovery: bool 
         from rvcc.modules.water import alerts as water_alerts
 
         v.update(await water_alerts.spoken_facts(session, registry, a.key, recovery, ha_cache.now()))
+    elif p[0] == "awnings":
+        v["message"] = message(a, recovery)  # the plain text says which awning and what weather
     elif p[0] == "cameras":
         v["camera"] = words.spoken_name(re.sub(r"\s*battery low$", "", a.title))
     if cat.startswith("notice."):

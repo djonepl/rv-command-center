@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 CATEGORIES = {
     "tanks": "Water and waste tanks", "propane": "Propane", "power": "Power", "internet": "Internet and Wi-Fi",
     "doors": "Doors and hatches", "sensors": "Sensors and climate", "weather": "Weather", "maintenance": "Maintenance",
-    "system": "RV systems", "greetings": "Greetings", "family": "Family messages", "answers": "Conversation",
+    "system": "RV systems", "awnings": "Awnings and wind", "greetings": "Greetings", "family": "Family messages", "answers": "Conversation",
     "general": "Everything else",
 }
 
@@ -60,6 +60,12 @@ _NAMES = {"names": ("who is addressed, for example 'Oliver. Owen.' (write it as 
 _PERSON = {"person": ("who is addressed. Use it only at the very start: '{person}, ...'", "Lukas")}
 _GALLONS = {"gallons": ("how much water, with its unit, for example 'twelve gallons'", "twelve gallons")}
 _RUNNING = {**_GALLONS, "duration": ("how long the water has been running, for example 'ten minutes'", "ten minutes"), **_PERSON}
+
+_AWNINGS = {"awnings": ("which ones, for example 'both awnings' or 'the front awning'", "both awnings"),
+            "are": ("are or is, matching {awnings}", "are"), "appear": ("appear or appears, matching {awnings}", "appear"),
+            "them": ("them or it", "them"), "their": ("their or its", "their"), **_PERSON}
+_SPEED = {"speed": ("wind speed with its unit, for example 'thirty miles per hour'", "thirty miles per hour")}
+_WHEN = {"when": ("when it is expected, for example 'this afternoon'", "this afternoon")}
 
 _ALL = [
     # ---- tanks
@@ -129,6 +135,37 @@ _ALL = [
     EventSpec("water.fill_complete", "tanks", "Freshwater fill complete", "info", "Filling the freshwater tank is finished.",
               {"gallons": ("how much was added, for example 'fifty gallons'", "fifty gallons"),
                "minutes": ("how long the water ran, for example 'eighteen minutes'", "eighteen minutes"), **_PERSON}),
+    # ---- awnings. RVCC cannot move them: a person does. Positions are estimates, so they "appear" to be out.
+    EventSpec("awning.forecast", "awnings", "Awnings out, wind is forecast", "warning",
+              "Strong wind or gusts are forecast for later, and an awning appears to be out. Somebody should bring it in in good time.",
+              {**_AWNINGS, **_SPEED, **_WHEN}, ("awnings",), "awning.clear"),
+    EventSpec("awning.wind", "awnings", "Awnings out, wind picks up", "warning",
+              "The wind is picking up right now, and an awning appears to be out. Somebody should bring it in.",
+              {**_AWNINGS, **_SPEED}, ("awnings",), "awning.clear"),
+    EventSpec("awning.storm", "awnings", "Awnings out, thunderstorm forecast", "warning",
+              "A thunderstorm is forecast for this area, and an awning appears to be out. Nobody knows its distance or when exactly it arrives.",
+              {**_AWNINGS, **_WHEN}, ("awnings",), "awning.clear"),
+    EventSpec("awning.official", "awnings", "Awnings out, official weather alert", "warning",
+              "The weather service has an alert about wind or storms for this area, and an awning appears to be out.",
+              {**_AWNINGS, **_WHEN, "warning": ("the official name", "Wind Advisory")}, ("awnings", "warning"), "awning.clear"),
+    EventSpec("awning.rain", "awnings", "Awnings out, heavy rain forecast", "warning",
+              "Heavy rain is forecast, and an awning appears to be out. Water can collect on the fabric.", {**_AWNINGS, **_WHEN}, ("awnings",), "awning.clear"),
+    EventSpec("awning.unknown", "awnings", "Awning position not known, bad weather", "warning",
+              "Wind or a storm is coming, and nobody knows for sure where an awning is. Somebody should go and look.",
+              {**_AWNINGS, **_SPEED, **_WHEN}, ("awnings",), "awning.clear"),
+    EventSpec("awning.mixed", "awnings", "Awnings: one out, one not known", "warning",
+              "Weather is coming. One awning appears to be out, and the position of the other one is not certain.",
+              {**_AWNINGS, "message": ("the whole situation in plain words", "Wind gusts are forecast. The front awning appears to be out")}, ("message",), "awning.clear"),
+    EventSpec("awning.clear", "awnings", "Awnings: weather improved", "recovery",
+              "The wind or storm warning for the awnings is over. Somebody should still look outside before extending them again.",
+              {**_AWNINGS, **DURATION}),
+    EventSpec("awning.contact", "awnings", "Awning monitoring interrupted", "warning",
+              "The awnings' motor status has not been readable for a while, so a movement could go unnoticed.", dict(_PERSON), (), "awning.contact_back"),
+    EventSpec("awning.contact_back", "awnings", "Awning monitoring back", "recovery",
+              "The awnings' motor status can be read again. Whether they moved in between is not known.", {**_PERSON, **DURATION}),
+    EventSpec("awning.no_weather", "awnings", "Awnings out, no weather data", "warning",
+              "An awning may be out and there is no current weather information, so wind warnings are not possible right now.", dict(_PERSON), (), "awning.weather_back"),
+    EventSpec("awning.weather_back", "awnings", "Weather data back", "recovery", "Weather information for the awnings is available again.", {**_PERSON, **DURATION}),
     # ---- propane
     EventSpec("propane.low", "propane", "Propane low", "warning", "A propane tank is getting low.", _PROPANE, ("tank",),
               "propane.recovered"),
@@ -301,6 +338,7 @@ _SMART = {"open": "door.open", "offline": "sensor.offline", "battery": "sensor.b
 _LABELS = {"network.device": "One device uses unusually much internet", "network.archive": "Internet usage history not readable",
            "network.sync": "Internet usage import failing", "network.collector": "Internet usage not being collected",
            "email_reports.failed": "An email report could not be sent", "propane.quality": "Propane reading not reliable"}
+_AWNING = {"weather": "awning.mixed", "contact": "awning.contact", "no_weather": "awning.no_weather"}
 _WATER = {"flow": "water.flow", "overnight": "water.overnight", "session": "water.session", "daily": "water.daily",
           "unusual": "water.unusual", "battery": "water.battery", "offline": "water.offline", "fill_full": "water.fill_full", "fill_long": "water.fill_full",
           "high": "water.high", "cycles": "water.cycles", "slow": "water.slow", "lost": "water.lost", "silent": "water.offline",
@@ -352,6 +390,8 @@ def _identify(key, module, severity, title, tank_type, equipment_kind, rule_on_d
         return _known(_SMART[second])
     if head == "water" and second in _WATER:
         return _known(_WATER[second])
+    if head == "awnings" and second in _AWNING:
+        return _known(_AWNING[second])
     if head == "homeassistant":
         return _known("system.hub")
     if head == "cameras":

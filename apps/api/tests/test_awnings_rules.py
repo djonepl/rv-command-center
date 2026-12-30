@@ -1,0 +1,414 @@
+"""Awnings: the pure rules for position, calibration and weather. No database."""
+
+from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from rvcc.modules.awnings import AwningSettings, engine, hardware_position, motor_of, protect, risk
+from rvcc.modules.awnings.engine import CLOSING, ESTIMATED, OPENING, STOPPED, UNAVAILABLE, UNCERTAIN, UNKNOWN, VISUAL, Config, Moved, Obs, State
+from rvcc.modules.homeassistant import motion_guard
+
+T0 = datetime(2026, 12, 30, 18, 0, tzinfo=UTC)
+TZ = ZoneInfo("America/Chicago")  # T0 is noon
+CFG = Config(extend_seconds=20, retract_seconds=16)
+
+
+def at(seconds):
+    return T0 + timedelta(seconds=seconds)
+
+
+class Rig:
+    def __init__(self, cfg=CFG, confirmed="retracted"):
+        self.cfg, self.st, self.out = cfg, State(), []
+        self.see(0, STOPPED)
+        if confirmed:
+            engine.confirm(self.st, at(0), confirmed, None, "Luke")
+
+    def see(self, seconds, motor, now=None, **kw):
+        self.out += engine.step(self.st, Obs(at(now if now is not None else seconds), motor, at(seconds), **kw), self.cfg)
+
+    def run(self, start, seconds, motor):
+        self.see(start, motor)
+        self.see(start + seconds, STOPPED)
+
+    def view(self, seconds, contact=True):
+        return engine.view(self.st, at(seconds), self.cfg, contact=contact)
+
+
+# ---- position -----------------------------------------------------------------------------------------------------------
+def test_the_example_from_the_specification():
+    r = Rig()
+    assert r.view(1).status == "confirmed_retracted" and r.view(1).position == 0
+    r.run(10, 10, OPENING)  # half the extension time
+    assert r.st.position == pytest.approx(50) and r.st.confidence == ESTIMATED
+    r.run(60, 5, OPENING)  # another quarter
+    assert r.st.position == pytest.approx(75)
+    r.run(90, 4, CLOSING)  # a quarter of the retraction time, which is shorter
+    assert r.st.position == pytest.approx(50)
+    v = r.view(100)
+    assert (v.status, v.exposure, v.confidence) == ("partial", "out", ESTIMATED)
+
+
+def test_the_position_moves_while_the_motor_runs():
+    r = Rig()
+    r.see(10, OPENING)
+    assert r.view(14).position == pytest.approx(20) and r.view(14).status == "moving"
+    assert r.view(14).exposure == "out"
+    assert r.view(100).position == 100  # never past the end
+
+
+def test_a_change_of_direction_without_a_stop():
+    r = Rig()
+    r.see(0, OPENING, now=1)
+    r.see(10, CLOSING)
+    r.see(14, STOPPED)
+    moves = [m for m in r.out if isinstance(m, Moved)]
+    assert [(m.direction, m.seconds, m.from_position, m.to_position) for m in moves] == [(OPENING, 10, 0, 50), (CLOSING, 4, 50, 25)]
+
+
+def test_many_short_pushes_add_up():
+    r = Rig()
+    for n in range(8):
+        r.run(10 + n * 5, 0.5, OPENING)
+    assert r.st.position == pytest.approx(20)
+
+
+def test_stopped_is_never_retracted_and_time_is_never_proof():
+    r = Rig(confirmed=None)
+    assert r.view(1).status == "unknown" and r.view(1).exposure == "unsure"  # stopped, and nobody knows where
+    r = Rig(confirmed="extended")
+    r.run(10, 17, CLOSING)  # longer than a full retraction
+    v = r.view(30)
+    assert v.position == 0 and v.confidence == ESTIMATED
+    assert v.status == "estimated_retracted" and v.exposure == "probably_in"  # not "confirmed", not "safe"
+
+
+def test_a_person_can_say_where_it_is():
+    r = Rig()
+    engine.confirm(r.st, at(5), "custom", 40, "Luke")
+    assert r.view(6).status == "partial" and r.view(6).confidence == VISUAL
+    engine.confirm(r.st, at(7), "custom", 0, "Luke")  # a guess of 0% is not "fully retracted"
+    assert r.view(8).status == "estimated_retracted"
+    engine.confirm(r.st, at(9), "unknown", None, "Luke")
+    assert r.view(10).status == "unknown" and r.view(10).position is None
+    assert r.st.confirmed_at is None
+
+
+def test_without_a_calibration_a_movement_leaves_it_unknown():
+    r = Rig(Config())
+    r.see(10, OPENING)
+    assert r.view(12).status == "moving" and r.view(12).position is None
+    r.see(15, STOPPED)
+    v = r.view(16)
+    assert (v.confidence, v.reason, v.position) == (UNKNOWN, "not_calibrated", None)
+
+
+def test_running_far_past_the_end_means_the_estimate_was_wrong():
+    r = Rig()
+    engine.confirm(r.st, at(1), "custom", 80, "Luke")
+    r.run(10, 15, OPENING)  # room for 20%, ran 75%
+    assert r.st.confidence == UNCERTAIN and r.st.reason == "ran_past_end"
+    r = Rig()
+    r.run(10, 22, OPENING)  # holding the switch a little longer is normal
+    assert r.st.position == 100 and r.st.confidence == ESTIMATED
+
+
+def test_estimates_wear_out():
+    r = Rig(Config(20, 16, max_moves=3))
+    for n in range(3):
+        r.run(10 + n * 10, 1, OPENING)
+    assert r.st.confidence == UNCERTAIN and r.st.reason == "many_moves"
+    engine.confirm(r.st, at(60), "retracted", None, "Luke")
+    assert r.st.confidence == VISUAL and r.st.moves == 0
+
+
+# ---- silence --------------------------------------------------------------------------------------------------------------
+def test_contact_lost_while_moving():
+    r = Rig()
+    r.see(10, OPENING)
+    r.see(14, UNAVAILABLE)
+    m = [m for m in r.out if isinstance(m, Moved)][0]
+    assert m.seconds is None and m.to_position is None and not m.end_known
+    assert r.st.confidence == UNKNOWN and r.st.reason == "lost_while_moving"
+    r.see(60, STOPPED)
+    assert r.view(61).status == "unknown"
+
+
+def test_contact_lost_while_it_stood_still():
+    r = Rig()
+    r.see(10, UNAVAILABLE)
+    r.see(12, STOPPED)  # two seconds hide nothing that matters
+    assert r.st.confidence == VISUAL and r.st.intact
+    r.see(20, UNAVAILABLE)
+    r.see(20, UNAVAILABLE, now=40)
+    assert r.st.confidence == UNCERTAIN  # at once, not only when it comes back
+    r.see(60, STOPPED)
+    v = r.view(61)
+    assert (v.confidence, v.reason, v.exposure) == (UNCERTAIN, "contact_lost", "unsure") and r.st.position == 0
+    assert not r.st.intact
+
+
+def test_a_silence_nobody_wrote_down_still_counts_for_the_screen():
+    r = Rig()
+    assert r.view(3, contact=False).confidence == VISUAL
+    v = r.view(60, contact=False)
+    assert v.confidence == UNCERTAIN and v.motor == UNAVAILABLE
+
+
+def test_a_missed_movement():
+    r = Rig()
+    r.see(100, STOPPED, missed=True)  # it changed in between, but nobody can say how
+    assert r.st.confidence == UNCERTAIN and r.st.reason == "missed" and not r.st.intact
+
+
+def test_found_already_moving():
+    r = Rig(confirmed=None)
+    r.st = State()
+    r.see(5, OPENING, now=9)
+    r.see(12, STOPPED)
+    assert r.st.confidence == UNKNOWN and r.st.reason == "start_not_seen"
+
+
+def test_the_state_survives_a_restart():
+    r = Rig()
+    r.see(10, OPENING)
+    again = State.load(r.st.dump())
+    assert again == r.st
+    r.st = again
+    r.see(20, STOPPED)
+    assert r.st.position == pytest.approx(50)
+    assert State.load({"position": 3.0, "something_newer": 1}).position == 3.0
+
+
+# ---- what the integration reports ---------------------------------------------------------------------------------------
+@pytest.mark.parametrize("state, raw, swap, motor", [
+    ("Opening", "0xC2", False, OPENING), ("Closing", "0xC3", False, CLOSING), ("Stopped", "0xC0", False, STOPPED), ("Stopped", "0x00", False, STOPPED),
+    ("Opening", "0xC2", True, CLOSING), ("Opening", "0x99", False, OPENING), ("Stopped", None, False, STOPPED),
+    ("Stopped", "0x81", False, "unverified"),  # the integration calls every code it doesn't know "stopped"
+    ("unavailable", "0xC0", False, UNAVAILABLE), ("unknown", None, False, UNAVAILABLE), ("closed", None, False, STOPPED), ("open", None, False, STOPPED),
+])
+def test_motor_states(state, raw, swap, motor):
+    assert motor_of(state, {"raw_status": raw} if raw else {}, swap) == motor
+
+
+def test_a_real_position_is_kept_apart():
+    assert hardware_position({"position": 42}) == 42 and hardware_position({"position": 255}) is None and hardware_position({}) is None
+
+
+# ---- calibration ------------------------------------------------------------------------------------------------------------
+def test_travel_times_from_several_cycles():
+    m = engine.summarize([20.0, 20.4, 19.9])
+    assert (m.seconds, m.samples, m.quality) == (20.0, 3, "high")
+    assert engine.summarize([20.0]).quality == "low" and engine.summarize([20.0, 20.5]).quality == "medium"
+    assert engine.summarize([20.0, 26.0, 21.0]).quality == "inconsistent"
+    assert engine.summarize([]) is None
+    r = Rig(Config(20, 16, reliable=False))
+    r.run(10, 5, OPENING)
+    assert r.st.confidence == UNCERTAIN and r.st.reason == "calibration_varies"
+
+
+def test_the_wizard_adds_up_pushes_and_rejects_what_went_wrong():
+    r = Rig()
+    w = engine.Wizard("1", "Luke", T0, T0, step="extend")
+    r.run(10, 8, OPENING)
+    r.run(30, 12, OPENING)
+    w.follow(r.st, r.out, at(43))
+    assert (w.seconds, w.parts, w.problem) == (20, 2, None)
+    r.out.clear()
+    r.run(50, 2, CLOSING)
+    w.follow(r.st, r.out, at(53))
+    assert w.problem == "wrong_direction"
+    w.reset("extend", at(60))
+    r.out.clear()
+    r.see(70, OPENING)
+    w.follow(r.st, r.out, at(71))
+    assert w.running_since == at(70)
+    r.see(75, UNAVAILABLE)
+    w.follow(r.st, r.out, at(76))
+    assert w.problem == "interrupted"
+    assert engine.Wizard.load(w.dump()) == w
+    assert w.expired(at(3 * 3600)) and not w.expired(at(600))
+
+
+# ---- the weather ------------------------------------------------------------------------------------------------------------
+S = AwningSettings(address_name="Lukasz")
+
+
+def weather(gust=5, wind=3, hours=(), **over):
+    """gust and wind in mph. hours: (hours from now, gust mph[, more])"""
+    return {"wind_kph": wind / risk.KPH, "gust_kph": gust / risk.KPH, "alerts": [], "alerts_ok": True, "hourly": [
+        {"at": (T0 + timedelta(hours=h)).isoformat(), "until": (T0 + timedelta(hours=h + 1)).isoformat(), "wind_kph": 5, "gust_kph": g / risk.KPH,
+         "rain_mm": 0, "thunder": False, **(more[0] if more else {})} for h, g, *more in (hours or [(n, 5) for n in range(8)])], **over}
+
+
+def look(w, samples=(), now=T0, observed=T0, **kw):
+    return risk.assess(w, observed, protect.limits(S), list(samples), now, **kw)
+
+
+@pytest.mark.parametrize("gust, wind, level", [(19, 14, 0), (20, 5, 1), (5, 15, 1), (25, 10, 2), (10, 25, 2), (35, 10, 3), (60, 50, 3)])
+def test_limits_for_now(gust, wind, level):
+    r = look(weather(gust, wind))
+    assert r.known and r.level == level
+    assert all(x.at is None for x in r.reasons)
+
+
+def test_the_limits_are_the_owners():
+    s = AwningSettings(gust_advisory_mph=30, wind_advisory_mph=25, high_wind_mph=40, severe_wind_mph=50)
+    assert risk.assess(weather(28), T0, protect.limits(s), [], T0).level == 0
+    with pytest.raises(ValueError):
+        AwningSettings(high_wind_mph=10)
+
+
+def test_a_forecast_is_told_apart_from_now():
+    r = look(weather(5, hours=[(0, 5), (1, 10), (3, 32), (4, 38), (9, 90)]))
+    assert r.level == 1 and r.main.at == T0 + timedelta(hours=3) and r.main.mph == pytest.approx(38)
+    assert r.now is None and r.next_gust_mph == pytest.approx(38)  # nine hours is beyond the look-ahead
+    assert look(weather(5, hours=[(1, 32)])).level == 2  # soon
+
+
+def test_thunderstorms_rain_and_a_quick_change():
+    r = look(weather(hours=[(3, 5, {"thunder": True}), (4, 5, {"rain_mm": 12})]))
+    assert [(x.kind, x.level) for x in r.reasons] == [("storm", 1), ("rain", 1)]
+    assert look(weather(thunder=True)).main.kind == "storm"
+    r = look(weather(17), samples=[(T0 - timedelta(minutes=60), 4)])
+    assert r.main.kind == "rising"
+    assert look(weather(17), samples=[(T0 - timedelta(hours=3), 4)]).level == 0
+
+
+def test_official_alerts():
+    def alert(event, severity="critical", **kw):
+        return {"event": event, "severity": severity, **kw}
+
+    assert look(weather(alerts=[alert("Severe Thunderstorm Warning")])).level == 3
+    assert look(weather(alerts=[alert("Wind Advisory", "warning")])).level == 1
+    assert look(weather(alerts=[alert("High Wind Warning", "warning")])).level == 2
+    assert look(weather(alerts=[alert("Extreme Heat Warning")])).level == 0
+    assert look(weather(alerts=[alert("Tornado Warning", expires=(T0 - timedelta(minutes=1)).isoformat())])).level == 0
+    r = look(weather(alerts=[alert("High Wind Warning", starts=(T0 + timedelta(hours=3)).isoformat())]))
+    assert r.level == 2 and r.main.at == T0 + timedelta(hours=3)
+
+
+def test_old_or_missing_weather_is_not_calm_weather():
+    assert not look(weather(), observed=T0 - timedelta(hours=2)).known
+    assert look(None).problem == "none" and look({"condition": "Clear"}).known is False
+    assert look(weather(hourly=[])).problem == "no_forecast"
+    assert look(weather(alerts_ok=False)).problem == "no_alerts"
+
+
+def item(key="front", exposure="out", status="extended", confidence="estimated", position=100.0):
+    return protect.Exposed(key, f"{key} awning", exposure, status, confidence, position)
+
+
+IN = item("rear", "safe", "confirmed_retracted", "visual", 0.0)
+BOTH = [item(), item("rear")]
+
+
+def decide(st, w, items, now=T0, s=S):
+    return protect.decide(st, look(w, now=now, observed=now, holding=bool(st.get("level"))), items, s, now, TZ)
+
+
+def test_messages_say_what_is_known():
+    m = decide({}, weather(hours=[(3, 32)]), BOTH).message
+    assert (m.event_id, m.severity) == ("awning.forecast", "warning")
+    assert m.text == "Wind gusts up to 32 mph are forecast around 3 PM. Both awnings appear to be extended. Please bring them in before the weather picks up."
+    assert m.values["when"] == "this afternoon" and m.values["speed"] == "thirty-two miles per hour"
+    m = decide({}, weather(21), [item(), IN]).message
+    assert m.event_id == "awning.wind" and "The front awning appears to be extended" in m.text and "are 21 mph now" in m.text
+    m = decide({}, weather(26), [item(), IN]).message
+    assert m.severity == "urgent" and m.text.startswith("Lukasz, wind gusts are 26 mph now.")
+    m = decide({}, weather(40), BOTH).message
+    assert m.severity == "critical" and "retract them immediately if it is safe to do so" in m.text
+    m = decide({}, weather(hours=[(2, 5, {"thunder": True})]), BOTH).message
+    assert m.event_id == "awning.storm" and "A thunderstorm is forecast around 2 PM." in m.text
+    seen = item(status="extended", confidence="visual")
+    assert "The front awning is extended." in decide({}, weather(21), [seen, IN]).message.text
+    for text in (m.text,):
+        assert "miles away" not in text and "minutes" not in text
+
+
+def test_an_unknown_position_is_worth_a_look():
+    lost = item("rear", "unsure", "unknown", "unknown", None)
+    m = decide({}, weather(hours=[(3, 32)]), [IN, lost]).message
+    assert m.event_id == "awning.unknown" and "I don't know for sure where the rear awning is. Could you check it?" in m.text
+    m = decide({}, weather(hours=[(3, 32)]), [item(), lost]).message
+    assert m.event_id == "awning.mixed" and "The front awning appears to be extended." in m.text and "the rear awning is" in m.text
+
+
+def test_silence_when_both_are_confirmed_retracted():
+    front = item("front", "safe", "confirmed_retracted", "visual", 0.0)
+    assert decide({}, weather(60, 45), [front, IN]).message is None
+    # Only an estimate: a small wind says nothing, a strong one asks for a look.
+    guess = item("front", "probably_in", "estimated_retracted", "estimated", 0.0)
+    assert decide({}, weather(21), [guess, IN]).message is None
+    assert "nobody has confirmed it" in decide({}, weather(27), [guess, IN]).message.text
+
+
+def test_no_duplicates_but_reminders_and_worse_news():
+    st = {}
+    assert decide(st, weather(21), BOTH).message
+    assert decide(st, weather(22), BOTH, at(60)).message is None
+    assert decide(st, weather(22), BOTH, at(119 * 60)).message is None
+    assert decide(st, weather(22), BOTH, at(121 * 60)).message  # the reminder
+    m = decide(st, weather(40), BOTH, at(122 * 60)).message
+    assert m.severity == "critical"  # worse: at once
+    assert decide(st, weather(40), BOTH, at(127 * 60)).message is None
+    assert decide(st, weather(40), BOTH, at(133 * 60)).message
+
+
+def test_a_forecast_that_comes_true_and_a_second_awning():
+    st = {}
+    assert decide(st, weather(hours=[(3, 22)]), [item(), IN]).message.event_id == "awning.forecast"
+    assert decide(st, weather(21), [item(), IN], at(600)).message.event_id == "awning.wind"
+    assert decide(st, weather(21), BOTH, at(700)).message  # now the other one is out as well
+
+
+def test_the_end_of_it():
+    st = {}
+    decide(st, weather(21), BOTH)
+    assert decide(st, weather(19), BOTH, at(60)).over is None and st["level"]  # a little below the limit is not over
+    assert decide(st, weather(8), BOTH, at(120)).message is None
+    d = decide(st, weather(8), BOTH, at(120 + 31 * 60))
+    assert d.over == "cleared" and "check outside before you extend them again" in d.message.text and st == {}
+    decide(st, weather(21), BOTH)
+    d = decide(st, weather(21), [item("front", "safe", "confirmed_retracted", "visual", 0.0), IN], at(300))
+    assert d.over == "secured" and d.message is None  # they are in: nothing more to say
+
+
+def test_missing_weather_keeps_the_warning():
+    st = {}
+    decide(st, weather(40), BOTH)
+    d = decide(st, None, BOTH, at(3600))
+    assert d.message is None and d.over is None and st["level"] == 3
+    [no_weather] = [c for c in protect.conditions(S, risk.Risk(False, "old"), BOTH, st, at(3600), TZ) if c.key == "awnings:no_weather"]
+    assert "degraded" in no_weather.title
+    assert any(c.key == "awnings:weather" for c in protect.conditions(S, risk.Risk(False, "old"), BOTH, st, at(3600), TZ))
+
+
+def test_times_are_no_more_exact_than_the_forecast():
+    assert protect.hour_text(T0 + timedelta(minutes=20), T0, TZ) == "within the hour"
+    assert protect.hour_text(T0 + timedelta(hours=9), T0, TZ) == "around 9 PM"
+    assert protect.hour_text(T0 + timedelta(hours=20), T0, TZ) == "around 8 AM tomorrow"
+    assert [protect.part_of_day(T0 + timedelta(hours=h), T0, TZ) for h in (3, 7, 10, 14, 20)] == [
+        "this afternoon", "this evening", "tonight", "tonight", "tomorrow morning"]
+
+
+# ---- equipment RVCC never moves -------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("entity, name", [
+    ("switch.gd_compass_slide_1", None), ("switch.living_room_slideout", None), ("switch.slide_out_kitchen", None), ("switch.auto_level", None),
+    ("button.gd_compass_auto_level_start", None), ("switch.fifth_wheel_leveler", None), ("switch.landing_gear", None), ("switch.rear_stabilizer", None),
+    ("switch.hydraulic_pump", None), ("switch.front_jack", None), ("cover.gd_compass_front_awning", None), ("cover.anything", None),
+    ("switch.gd_compass_front_awning", None), ("number.gd_compass_rear_awning_duration", None), ("script.extend_awning", None),
+    ("script.all_slides_in", None), ("switch.relay_7", "Bedroom Slide-Out"), ("switch.relay_8", "Leveling System"), ("switch.relay_9", "Landing Gear"),
+])
+def test_heavy_equipment_is_recognised(entity, name):
+    assert motion_guard.is_heavy(entity, name)
+
+
+@pytest.mark.parametrize("entity, name", [
+    ("switch.gd_compass_awning_light", "Awning Light"), ("switch.gd_compass_slide_ceiling_light", "Slide Ceiling Light"), ("light.awning_led_strip", None),
+    ("switch.gd_compass_water_pump", "Water Pump"), ("light.kitchen", "Kitchen"), ("number.tank_level_offset", None), ("switch.fan_level_2", None),
+    ("media_player.awning_speaker", None), ("todo.awning_parts", None), ("script.good_night", "Good night"),
+])
+def test_other_equipment_is_left_alone(entity, name):
+    assert not motion_guard.is_heavy(entity, name)

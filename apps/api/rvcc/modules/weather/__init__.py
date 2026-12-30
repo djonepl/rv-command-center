@@ -115,7 +115,7 @@ async def poll(ctx: JobContext, db: AsyncSession) -> list[telemetry.Reading]:
     return [telemetry.Reading(ENTITY, {
         "place": place, "temperature_c": round(temp, 1), "humidity_pct": round(45 + random.uniform(-5, 5)),
         "condition": CONDITIONS[now.hour // 5 % len(CONDITIONS)], "wind_kph": round(wind, 1),
-        "gust_kph": round(wind * 1.6, 1), "today": forecast[0], "forecast": forecast[1:], "alerts": alerts,
+        "gust_kph": round(wind * 1.6, 1), "thunder": CONDITIONS[now.hour // 5 % len(CONDITIONS)] == "Thunderstorm", "hourly": [], "today": forecast[0], "forecast": forecast[1:], "alerts": alerts,
     }, freshness_seconds=max(1800, s.poll_seconds * 3))]
 
 

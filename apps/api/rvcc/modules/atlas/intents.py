@@ -32,6 +32,7 @@ KINDS = {
     "temperature": "Temperatures", "humidity": "Humidity", "weather": "Weather", "doors": "Doors and hatches",
     "leaks": "Leak sensors", "alerts": "Active alerts", "lights": "Lights that are on", "internet": "Internet",
     "location": "Where the RV is", "trips": "Upcoming trips", "maintenance": "Maintenance",
+    "awnings": "Awnings", "departure": "Ready to travel",
     "help": "What Atlas can do", "who": "Who Atlas is", "hello": "Greeting", "thanks": "Thanks", "control": "Operating equipment",
 }
 
@@ -68,6 +69,8 @@ _RULES: list[tuple[str, re.Pattern]] = [(k, re.compile(p)) for k, p in (
     ("humidity", r"\b(humid\w*|moisture|wilgo\w*)\b"),
     ("weather", r"\b(weather|forecast|rain\w*|snow\w*|wind|windy|winds|gusts?|sunny|storms?|umbrella|pogod\w*|prognoz\w*|deszcz\w*|pada\w*|"
                 r"wiatr\w*|snieg\w*|burz\w*)\b"),
+    ("awnings", r"\b(awnings?|markiz\w*)\b"),
+    ("departure", r"\b((ready|safe|good|clear) (to|for) (leave|go|travel\w*|depart\w*|roll|drive|move|the road)|departure|gotow\w* do (drogi|wyjazdu|jazdy))\b"),
     ("doors", r"\b(doors?|hatch\w*|windows?|drzwi\w*|klap\w*|okn\w*|luk\w?|otwart\w*)\b"),
     ("leaks", r"\b(leak\w*|wyciek\w*|przeciek\w*)\b"),
     ("alerts", r"\b(alerts?|warnings?|alarms?|anything wrong|something wrong|problems?|ostrzezen\w*|alarm\w*|alert\w*|problem\w*)\b"),
@@ -92,6 +95,7 @@ _CONTROL = re.compile(
     r"\b(turn|switch|shut)\b(?=.*\b(on|off|down|up)\b)|\b(dim|unlock|brighten)\b"
     r"|^(please |can you |could you |would you |will you |atlas |hey |now )*(open|close|start|stop|set|lock|run|extend|retract|activate|play|"
     r"raise|lower|empty|dump)\b"
+    r"|^(please |can you |could you |would you |will you |atlas |hey |now )*(bring|roll|pull|take|put|move|stow)\b.*\b(awnings?|slides?)\b"
     r"|\b(wlacz|wylacz|zgas|zapal|otworz|zamknij|ustaw|uruchom|zatrzymaj|odpal|wysun|wsun)\b")
 _FOLLOW_UP = re.compile(r"^(and|what about|how about|also|then|or|ok and|okay and|a|i|co z|jak z|jak)\b")
 _SMALL_TALK = ("help", "who", "thanks", "hello")
@@ -167,7 +171,8 @@ def understand(text: str, last: list[Intent] | None = None, names: list[str] | N
     if follow and not area and _FOLLOW_UP.match(t) and kinds and kinds[0] in ("temperature", "humidity") and last[0].kind in ("temperature", "humidity"):
         area = last[0].area  # "And the humidity?" is about the same room
     numbered = ("gray_tanks", "black_tanks")
-    return [Intent(k, area if k not in ("status", "alerts", "internet", "location", *_SMALL_TALK) else (),
+    side = tuple(x for x, rx in (("front", r"\bfront\b|\bprzedni\w*"), ("rear", r"\b(rear|back)\b(?! in\b)|\btyln\w*")) if re.search(rx, t))
+    return [Intent(k, side if k == "awnings" else area if k not in ("status", "alerts", "internet", "location", *_SMALL_TALK) else (),
                    number if k in numbered else None, when if k in ("weather", "temperature") else None, _detail(k, t)) for k in kinds[:MAX_TOPICS]]
 
 
@@ -199,6 +204,15 @@ def _settle(found: dict[str, int], t: str, area: tuple[str, ...]) -> None:
         found.pop("battery", None)
         if "internet" in found and re.search(r"\bconnect\w+", t) and not re.search(r"\b(internet\w*|online|wifi|starlink|network)\b", t):
             found.pop("internet")  # "is shore power connected"
+    if "awnings" in found:
+        if "lights" in found:
+            found.pop("awnings")  # the awning light
+        else:
+            for k in ("weather", "doors", "trips", "status", "maintenance"):
+                found.pop(k, None)  # the answer about the awnings looks at the weather too
+    if "departure" in found:
+        for k in ("trips", "status", "awnings"):
+            found.pop(k, None)
     others = found.keys() - {"alerts", "status", *_SMALL_TALK}
     if others:
         found.pop("status", None)  # "internet status"
@@ -215,6 +229,15 @@ def _detail(kind: str, t: str) -> str | None:
         return "rain"
     if kind == "weather" and re.search(r"\b(wind\w*|gusts?|wiatr\w*)\b", t):
         return "wind"
+    if kind == "weather" and re.search(r"\b(worr\w+|martwic)\b", t):
+        return "worry"
+    if kind == "awnings":
+        if re.search(r"\b(overnight|night|tonight|noc)\b", t):
+            return "night"
+        if re.search(r"\b(should|recommend|good idea|better|safe|ok|okay|need to|leave|bring|weather|wind\w*|storm\w*)\b", t):
+            return "advice"
+        if re.search(r"\b(when|last|kiedy)\b", t):
+            return "last"
     if kind == "trips" and re.search(r"\b(leav\w+|check ?out|staying|how long|wyjezdza\w*)\b", t):
         return "leave"
     return None
@@ -223,6 +246,8 @@ def _detail(kind: str, t: str) -> str | None:
 def _continue(last: list[Intent], t: str, area: tuple[str, ...], number: int | None, when: str | None) -> list[Intent]:
     """A follow-up without a topic of its own: same question, other room, tank or day."""
     prev = last[0]
+    if prev.kind == "awnings" and (m := re.search(r"\b(front|rear|back)\b", t)):
+        return [Intent("awnings", ("front" if m[1] == "front" else "rear",), detail=prev.detail)]
     if when and prev.kind in ("weather", "temperature"):
         return [Intent("weather", when=when, detail=prev.detail if prev.kind == "weather" else None)]
     if number and prev.kind in ("gray_tanks", "black_tanks"):

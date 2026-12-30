@@ -26,6 +26,7 @@ CATEGORIES: dict[str, tuple[str, str]] = {
     "sensors": ("Sensor batteries and connections", "warning"),
     "security": ("Leaks, doors, cameras and safety", "warning"),
     "weather": ("Weather warnings", "warning"),
+    "awnings": ("Awnings and wind protection", "warning"),
     "other": ("Everything else", "warning"),
 }
 # Nothing in RVCC reports these yet. They are listed so that they can be set up when something does.
@@ -33,7 +34,7 @@ FUTURE = ("solar", "checklist")
 
 _MODULES = {
     "water": "water", "propane": "propane", "power": "power", "tbb_power": "power", "outlets": "power", "network": "internet",
-    "starlink": "internet", "unifi": "internet", "maintenance": "maintenance", "checklist": "checklist", "weather": "weather",
+    "starlink": "internet", "unifi": "internet", "maintenance": "maintenance", "checklist": "checklist", "weather": "weather", "awnings": "awnings",
     "cameras": "security", "homeassistant": "sensors",
 }
 

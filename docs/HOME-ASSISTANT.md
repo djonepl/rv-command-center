@@ -24,6 +24,8 @@ The token is stored on the RV server in the module's secret settings, apart from
 - **Live updates (0.11.0):** the server keeps one WebSocket open to Home Assistant (`ws://<address>/api/websocket`), authenticates with the same token and subscribes to `state_changed`. Changes, including a light switched at the wall, reach the cache and the screens in about a second. A non-admin user like `rvcontrol` is allowed to subscribe. While the WebSocket is up the 5 second read is skipped. The 30 second full read keeps running as a safety net. If the WebSocket drops, the server reconnects (5 s, then longer up to 2 minutes), does a full read to catch up, and polling covers the gap. Turn it off with the *Live updates over WebSocket* setting. The settings panel and the Compass page show whether updates are live or polled.
 - Modules (propane, TBB Power, Compass Connect) read the cache and are told when it changes.
 
+**Never sent:** commands for slide-outs, leveling, landing gear, stabilizers and awning motors. One guard in the server refuses them for every module ([AWNINGS.md](AWNINGS.md#what-rvcc-refuses)).
+
 ### Any Home Assistant sensor on the existing cards
 
 The **Power** and **RV sensors** modules have a provider called `homeassistant`. With it selected, each item under **Control Center › Equipment** reads the Home Assistant entity whose id is in its **Source key** field. Values are converted for the cards (°F to °C, kW to W, on/off to true/false). Use this for water tanks, temperatures, humidity, leak and door sensors as they get added to Home Assistant.

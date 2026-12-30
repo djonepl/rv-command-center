@@ -48,6 +48,8 @@ Status report, fresh water, gray and black tanks (also one by number), propane, 
 - Remarks come from the phrase library and follow the settings under **General**. There are none about critical levels. At an intensity of 15% or less there are none at all.
 - The first answer of a conversation uses the person's name when their family profile allows it. RVCC finds the profile by **Signs in as** under Family profiles, or by the same name.
 
+He also knows the awnings and whether the RV is ready to leave ([AWNINGS.md](AWNINGS.md#asking-atlas)).
+
 ## Set-up on Osiris (Portainer)
 
 Install the speech recognition service `atlas-stt` first. It is a separate container with its own package and README. RVCC works without it, with a gray button and typed questions.

@@ -9,7 +9,8 @@ Commands: call_service() / call_service_response() are the only way anything is 
 Assistant. They only pass services listed in SERVICES (lights, switches, starting a Home Assistant
 script, shopping-list todo items, asking a Blink camera for a snapshot, playing a spoken
 announcement on a media player, the Sonos card's playback controls, and notifications to phones), and only after the
-calling module has validated the request against its own settings (compass for lights, alerts for
+calling module has validated the request against its own settings, and never for slide-outs, leveling, landing gear,
+stabilizers or awnings (motion_guard.py) (compass for lights, alerts for
 admin-made alert actions, shopping for its lists, cameras for its cameras). Everything else stays
 read-only. camera_image() reads a camera's image through Home Assistant's camera proxy.
 
@@ -53,7 +54,7 @@ from rvcc.core.models import ModuleState, Role, User
 from rvcc.db import db as database
 from rvcc.db import get_db
 
-from . import cache
+from . import cache, motion_guard
 from .cache import on_update  # noqa: F401  (re-exported for consumer modules)
 from .models import HAConnection, HAEntity
 
@@ -288,7 +289,8 @@ async def ws_job(ctx: JobContext) -> None:
 
     try:
         await hws.stream_states(s.url, token, lambda st, rm: apply_live(st, rm, ctx.registry),
-                                on_connected=connected, timeout=max(5.0, s.timeout_seconds * 2))
+                                on_connected=connected, timeout=max(5.0, s.timeout_seconds * 2),
+                                on_event=lambda eid, old, new: cache.transition(ctx.registry, eid, old, new))
         _live("disconnected", "Home Assistant closed the WebSocket")
     except asyncio.CancelledError:
         _live("off")  # module turned off or settings changed; the job restarts if still wanted
@@ -483,9 +485,19 @@ def _check_service(domain: str, service: str, data: dict) -> None:
     ids = [ids] if isinstance(ids, str) else list(ids or [])
     if not ids or any(not isinstance(e, str) or not e.startswith(target + ".") for e in ids):
         raise NotAllowed(f"{domain}.{service} needs {target} entities.")
+    if any(motion_guard.is_heavy(e) for e in motion_guard.targets(data)):
+        raise NotAllowed(motion_guard.REFUSED)
     check = VALUE_CHECKS.get((domain, service))
     if check is not None:
         check(data)
+
+
+async def refuse_heavy(session: AsyncSession, entity_ids: list[str]) -> None:
+    """Raises NotAllowed for equipment RV Central never moves, by entity id and by the name Home Assistant gives it."""
+    names = {e: r.friendly_name for e, r in (await cache.get_states(session, entity_ids)).items()}
+    if any(motion_guard.is_heavy(e, names.get(e)) for e in entity_ids):
+        log.warning("refused a command to protected equipment: %s", ", ".join(entity_ids))
+        raise NotAllowed(motion_guard.REFUSED)
 
 
 async def _client(session: AsyncSession, registry) -> HAClient:
@@ -513,6 +525,7 @@ async def call_service(session: AsyncSession, registry, domain: str, service: st
     or AdapterError.
     """
     _check_service(domain, service, data)
+    await refuse_heavy(session, motion_guard.targets(data))
     async with await _client(session, registry) as client:
         states = await client.call_service(domain, service, data, timeout=timeout)
     await _apply_changed(session, registry, states)
@@ -525,6 +538,7 @@ async def call_service_response(session: AsyncSession, registry, domain: str, se
     Returns Home Assistant's service_response ({} when it sent none: that alone is not a failure).
     """
     _check_service(domain, service, data)
+    await refuse_heavy(session, motion_guard.targets(data))
     async with await _client(session, registry) as client:
         states, response = await client.call_service_response(domain, service, data)
     await _apply_changed(session, registry, states)
@@ -761,7 +775,7 @@ async def alert_conditions(session: AsyncSession, registry) -> list[AlertConditi
 
 
 manifest = ModuleManifest(
-    id=MODULE, name="Home Assistant", version="0.14.0",
+    id=MODULE, name="Home Assistant", version="0.15.0",
     description="Reads sensors from Home Assistant (Argus) for other modules, with live updates over WebSocket. "
                 "Sends only allow-listed light, switch, script, shopping-list, camera-snapshot, energy-reset, announcement and phone notification calls that another module has validated.",
     settings_model=HASettings, router=router, test_connection=test_connection,

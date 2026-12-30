@@ -5,6 +5,9 @@ import { Icon } from "../../core/Icon";
 import { useMe, useModules } from "../../core/hooks";
 import { RotationContext, turnsFor } from "../../core/rotation";
 import { atLeast } from "../../core/types";
+import { AwningDetails, atRisk, useAwningClock } from "../awnings/Views";
+import { PlanFabric } from "../awnings/PlanLayer";
+import { apron, brief, drawn as fabricPart, useAwnings } from "../awnings/data";
 import { CameraPopover } from "../cameras/CameraMap";
 import { useCameras } from "../cameras/data";
 import { useMobilePrefs, useSaveMobilePrefs } from "../control_center/mobilePrefs";
@@ -34,7 +37,7 @@ import type { CompassNow, DeviceNow } from "./types";
 export const LAYERS = [
   ["climate", "Temperature & humidity", "thermometer"], ["lighting", "Lighting", "bulb"], ["cameras", "Cameras", "camera"],
   ["doors", "Doors & locks", "door"], ["leaks", "Leak sensors", "drop"], ["tanks", "Tank levels", "tank"], ["propane", "Propane", "flame"],
-  ["outlets", "Outlets", "plug"], ["speakers", "Speakers", "music"], ["equipment", "Pump & heater", "gauge"], ["sensors", "Other sensors", "sensor"],
+  ["outlets", "Outlets", "plug"], ["awnings", "Awnings", "awning"], ["speakers", "Speakers", "music"], ["equipment", "Pump & heater", "gauge"], ["sensors", "Other sensors", "sensor"],
 ] as const;
 export type LayerId = (typeof LAYERS)[number][0];
 
@@ -101,6 +104,9 @@ function useMarks(data: CompassNow, admin: boolean, onError: (m: string) => void
   const propane = usePropane(on("propane")).data;
   const sonos = useSonos(on("sonos")).data;
   const smart = useSmart(on("smart_devices"), admin).data;
+  const awn = useAwnings(on("awnings")).data;
+  const awnings = on("awnings") && awn?.show_on_plan ? awn : undefined;
+  const awNow = useAwningClock(!!awnings?.awnings.some((a) => a.status === "moving"));
   const marks: Mark[] = data.devices.filter((d) => d.floorplan && onPlan(d)).map((d) => deviceMark(d, onError));
   if (on("smart_devices")) for (const d of smart?.devices ?? []) {
     if (!d.enabled || !d.show_floorplan || !d.floorplan) continue;
@@ -144,7 +150,16 @@ function useMarks(data: CompassNow, admin: boolean, onError: (m: string) => void
       panel: (close) => <SpeakerPopover p={p} pos={p.floorplan!} canControl={!!sonos!.can_control} onClose={close} onError={onError} />,
     });
   }
-  return { marks, smart: smart?.devices ?? [] };
+  for (const a of awnings?.awnings ?? []) {
+    const out = a.status === "moving" ? 0.5 : fabricPart(a, awNow).part; // the marker waits in one place while the fabric moves
+    marks.push({
+      id: `aw:${a.key}`, layer: "awnings", x: a.place.x + a.place.width / 2, y: a.place.y + (a.place.side === "up" ? -1 : 1) * a.place.reach * out * 0.6, name: a.name,
+      lines: [brief(a, awNow)], face: <Icon name={atRisk(a, awnings!.weather) ? "wind" : "awning"} size={19} />,
+      tone: `${atRisk(a, awnings!.weather) ? "fpv-critical" : a.status === "unknown" ? "fpv-off" : a.exposure === "out" ? "fpv-warning" : "fpv-on"}`,
+      panel: (close) => <AwningDetails a={a} w={awnings!.weather} tz={awnings!.timezone} onClose={close} />,
+    });
+  }
+  return { marks, smart: smart?.devices ?? [], awnings, awNow };
 }
 
 const NAME_MAX = 22;
@@ -221,7 +236,7 @@ export function FloorplanViewer({ data, onClose }: { data: CompassNow; onClose: 
   const [drawn, setDrawn] = useState<{ plan: Size; scale: number }>({ plan: { w: 0, h: 0 }, scale: 1 });
   const prefs = useMobilePrefs();
   const save = useSaveMobilePrefs(setMsg);
-  const { marks, smart } = useMarks(data, admin, setMsg, setFull);
+  const { marks, smart, awnings, awNow } = useMarks(data, admin, setMsg, setFull);
 
   const upright = screen.h > screen.w;
   // The phone was turned: start again from the automatic direction, so the view is never turned twice.
@@ -258,7 +273,11 @@ export function FloorplanViewer({ data, onClose }: { data: CompassNow; onClose: 
   const counts = new Map<LayerId, number>();
   marks.forEach((m) => counts.set(m.layer, (counts.get(m.layer) ?? 0) + 1));
   // Wait for the person's choice of layers rather than flash the ones they switched off.
-  const visible = prefs.isLoading ? [] : marks.filter((m) => !hidden.has(m.layer));
+  const awShown = !prefs.isLoading && !hidden.has("awnings") ? awnings?.awnings ?? [] : [];
+  // While an awning is out, the plane is taller than the picture, so its fabric has room. y counts on the whole plane.
+  const room = apron(awShown), tall = 100 + room.top + room.bottom;
+  const onPlane = (y: number) => ((y + room.top) / tall) * 100;
+  const visible = prefs.isLoading ? [] : marks.filter((m) => !hidden.has(m.layer)).map((m) => (tall === 100 ? m : { ...m, y: onPlane(m.y) }));
   // Only positions, texts and zoom decide the layout, so live readings don't make the markers jump about.
   const layoutKey = visible.map((m) => `${m.id}@${m.x},${m.y},${labelSize(m.name, m.lines).w}`).join("|");
   const places = useMemo(
@@ -284,8 +303,9 @@ export function FloorplanViewer({ data, onClose }: { data: CompassNow; onClose: 
             <button type="button" aria-label="Reset zoom" disabled={drawn.scale <= 1.01} onClick={() => surface.current?.reset()}><Icon name="fit" size={20} /></button>
             <button ref={closer} type="button" className="fpv-close" aria-label="Close the floor plan" onClick={onClose}><Icon name="close" size={22} /></button>
           </header>
-          <PlanSurface aspect={plan.width / plan.height} angle={angle} handle={surface} onPlan={(p, scale) => setDrawn({ plan: p, scale })}>
-            <img src={`/api/compass/floorplan?v=${plan.version}`} alt="RV floor plan" draggable={false} />
+          <PlanSurface aspect={(plan.width / plan.height) * (100 / tall)} angle={angle} handle={surface} onPlan={(p, scale) => setDrawn({ plan: p, scale })}>
+            <img src={`/api/compass/floorplan?v=${plan.version}`} alt="RV floor plan" draggable={false} style={tall === 100 ? undefined : { top: `${onPlane(0)}%`, bottom: "auto", height: `${10_000 / tall}%` }} />
+            {awShown.map((a) => <PlanFabric key={a.key} a={a} risk={atRisk(a, awnings!.weather)} now={awNow} place={{ ...a.place, y: onPlane(a.place.y), reach: (a.place.reach / tall) * 100 }} />)}
             {drawn.plan.w > 0 && (
               <svg className="fpv-leads" aria-hidden="true">
                 {visible.map((m) => {

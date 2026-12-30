@@ -7,6 +7,7 @@
 Both raise AdapterError when unreachable; the weather module keeps the last answer and shows its age.
 """
 
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
 import httpx
@@ -17,6 +18,7 @@ from . import AdapterError
 
 OPEN_METEO_URL = "https://api.open-meteo.com"
 NWS_URL = "https://api.weather.gov"
+HOURS = 36  # of hourly forecast
 USER_AGENT = f"RV-Command-Center/{__version__} (self-hosted)"
 
 # WMO weather interpretation codes used by Open-Meteo.
@@ -28,6 +30,8 @@ WMO = {
     80: "Rain showers", 81: "Rain showers", 82: "Heavy showers", 85: "Snow showers", 86: "Heavy snow showers",
     95: "Thunderstorm", 96: "Thunderstorm with hail", 99: "Thunderstorm with hail",
 }
+
+THUNDER = (95, 96, 99)
 
 NWS_SEVERITY = {"Extreme": "critical", "Severe": "critical", "Moderate": "warning", "Minor": "info"}
 
@@ -53,6 +57,29 @@ async def _get(url: str, params: dict, what: str, timeout: float, transport, acc
 
 def _r(x: Any, digits: int = 1) -> float | None:
     return round(float(x), digits) if isinstance(x, (int, float)) else None
+
+
+def _hours(data: dict) -> list[dict]:
+    """The hourly forecast with UTC times. at is the start of the hour the values are for."""
+    h, offset = data.get("hourly") or {}, data.get("utc_offset_seconds") or 0
+
+    def at(key: str, i: int):
+        vals = h.get(key) or []
+        return vals[i] if i < len(vals) else None
+
+    out = []
+    for i, t in enumerate(h.get("time") or []):
+        try:
+            end = datetime.fromisoformat(t).replace(tzinfo=timezone(timedelta(seconds=offset))).astimezone(UTC)
+        except (TypeError, ValueError):
+            continue
+        code = at("weather_code", i)
+        # Open-Meteo's gusts and precipitation are the maximum and the sum of the hour before the time stamp.
+        out.append({"at": (end - timedelta(hours=1)).isoformat(), "until": end.isoformat(), "wind_kph": _r(at("wind_speed_10m", i)),
+                    "gust_kph": _r(at("wind_gusts_10m", i)), "rain_mm": _r(at("precipitation", i)),
+                    "rain_pct": _r(at("precipitation_probability", i), 0), "condition": condition(code),
+                    "thunder": code in THUNDER})
+    return out
 
 
 def from_open_meteo(data: dict) -> dict:
@@ -90,6 +117,8 @@ def from_open_meteo(data: dict) -> dict:
         "sunrise": (col("sunrise") or [None])[0],
         "sunset": (col("sunset") or [None])[0],
         "today": forecast[0] if forecast else None,
+        "thunder": c.get("weather_code") in THUNDER,
+        "hourly": _hours(data),
         "forecast": forecast[1:],  # the next days; today is shown separately
     }
 
@@ -102,6 +131,8 @@ async def forecast(lat: float, lon: float, *, base_url: str = OPEN_METEO_URL, da
                    "wind_speed_10m,wind_gusts_10m,wind_direction_10m",
         "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,"
                  "wind_gusts_10m_max,sunrise,sunset",
+        "hourly": "wind_speed_10m,wind_gusts_10m,precipitation,precipitation_probability,weather_code",
+        "forecast_hours": HOURS,
         "wind_speed_unit": "kmh",
     }, "Weather (Open-Meteo)", timeout, transport)
     return from_open_meteo(data)
@@ -118,6 +149,7 @@ def from_nws(data: dict) -> list[dict]:
             "severity": NWS_SEVERITY.get(p.get("severity"), "warning"),
             "headline": p.get("headline") or p.get("event") or "",
             "instruction": p.get("instruction"), "expires": p.get("ends") or p.get("expires"),
+            "starts": p.get("onset") or p.get("effective"),
         })
     return out
 
