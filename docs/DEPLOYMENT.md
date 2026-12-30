@@ -124,6 +124,8 @@ Open `https://control.home`. Type the `https://` the first time, because some br
 
 Plain `http://<server-ip>:8088` keeps working on the LAN for troubleshooting, but installing the app as a PWA needs HTTPS.
 
+To put RVCC on an iPhone or iPad, open the HTTPS address in Safari and choose **Share > Add to Home Screen**. The name *RVCC* is filled in. If an older shortcut still shows the old icon, add a new one, check it, then remove the old one.
+
 ## Backups
 
 From the command line on the server (this works for Portainer stacks too):

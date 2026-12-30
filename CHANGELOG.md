@@ -4,6 +4,14 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.46.1] - 2026-12-30
+
+### Added
+- **RVCC icon** in browser tabs and on the Home Screen (iPhone, iPad and Android). The Home Screen name is *RVCC*.
+
+### Changed
+- The old placeholder icon is gone. A shortcut added before this version may keep it until you add a new one.
+
 ## [0.46.0] - 2026-12-30
 Water management: smart fills, freshwater left, more alerts.
 
