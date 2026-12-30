@@ -27,6 +27,9 @@ CATEGORIES: dict[str, tuple[str, str]] = {
     "security": ("Leaks, doors, cameras and safety", "warning"),
     "weather": ("Weather warnings", "warning"),
     "awnings": ("Awnings and wind protection", "warning"),
+    "pets": ("Pet Mode", "info"),
+    "presence": ("Checks after everyone has left", "info"),
+    "welcome": ("Welcome home", "warning"),
     "other": ("Everything else", "warning"),
 }
 # Nothing in RVCC reports these yet. They are listed so that they can be set up when something does.

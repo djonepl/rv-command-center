@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 CATEGORIES = {
     "tanks": "Water and waste tanks", "propane": "Propane", "power": "Power", "internet": "Internet and Wi-Fi",
     "doors": "Doors and hatches", "sensors": "Sensors and climate", "weather": "Weather", "maintenance": "Maintenance",
-    "system": "RV systems", "awnings": "Awnings and wind", "greetings": "Greetings", "family": "Family messages", "answers": "Conversation",
+    "system": "RV systems", "awnings": "Awnings and wind", "greetings": "Greetings", "presence": "Leaving and coming home", "family": "Family messages", "answers": "Conversation",
     "general": "Everything else",
 }
 
@@ -272,6 +272,13 @@ _ALL = [
     EventSpec("family.wake_up", "family", "Time to get up", "info", "Tells people that it is time to get up.", _NAMES, ("names",)),
     EventSpec("family.come_here", "family", "Come here, please", "info", "Asks people to come to whoever sent the message.", _NAMES, ("names",)),
     # ---- anything else
+    # ---- leaving and coming home
+    EventSpec("presence.departure", "presence", "Left behind", "warning", "Everybody has left the RV and something needs attention.",
+              {"found": ("what needs attention, in complete sentences", "The front awning is still extended. Shore power is off."), **_PERSON}, ("found",)),
+    EventSpec("presence.departure_ok", "presence", "Left, and all is well", "info", "Everybody has left the RV and nothing needs attention.", {**_PERSON}),
+    EventSpec("presence.welcome", "presence", "Welcome back, with news", "info", "The family is back. Says what happened meanwhile.",
+              {"news": ("what happened, in complete sentences", "Shore power dropped for six minutes while you were away. It is back now."), **_PERSON}, ("news",)),
+    EventSpec("presence.welcome_quiet", "presence", "Welcome back, nothing happened", "info", "The family is back and nothing happened meanwhile.", {**_PERSON}),
     EventSpec("notice.info", "general", "Other notices", "info", "A notice from the RV.", _MESSAGE, ("message",)),
     EventSpec("notice.warning", "general", "Other warnings", "warning", "A warning from the RV.", _MESSAGE, ("message",)),
     EventSpec("notice.recovery", "general", "Other problems solved", "recovery", "A problem is over.",

@@ -105,9 +105,13 @@ async def start_round(session: AsyncSession, registry, s, i: Item, now: datetime
     i.next_at = now + timedelta(seconds=i.repeat_seconds) if i.repeat_seconds else None
     local = now.astimezone(await ann.local_tz(session, registry))
     wanted = i.values.get("was", i.severity) if i.source == "recovery" else i.severity
+    held = await ann.held(session, i.severity, i.event_id, now)  # nobody home to hear it
+    more = held is not None and held.tell_phones and i.category not in s.categories
     if s.push:
         for r in await recipients(session):
             level = (r.categories or {}).get(i.category) or s.level(i.category)
+            if more and level == "warning" and i.category not in (r.categories or {}):
+                level = "info"  # only the built-in level gives way, never what somebody chose
             if not r.enabled or not r.push or not logic.passes(level, wanted):
                 continue
             hush = logic.quiet(local, r.quiet_hours, r.quiet_start, r.quiet_end, r.quiet_allow, i.severity)
@@ -135,7 +139,8 @@ async def speak_now(session: AsyncSession, registry, s, i: Item, d: Delivery, sa
     d.status, d.attempts = "sending", 1
     await session.commit()
     try:
-        out = await ann.queue_text(session, i.text, s.speech_destinations or None, kind="alert", severity=logic.SEVERITY[i.severity], now=now, wording=said)
+        out = await ann.queue_text(session, i.text, s.speech_destinations or None, kind="alert", severity=logic.SEVERITY[i.severity], now=now, wording=said,
+                                   urgency=i.severity)
         d.spoken_ids = [str(x.id) for x in out]
         waiting = [x for x in out if x.status == "queued"]
         d.status = "accepted" if waiting else "skipped"

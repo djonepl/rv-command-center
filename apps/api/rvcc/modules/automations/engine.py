@@ -447,7 +447,7 @@ async def start(session: AsyncSession, registry, a: Automation, body: Automation
             rt.pop("ends_at", None)
     a.runtime = rt
     await session.commit()
-    info = {"automation": a.name, "trigger": why, **(info or {})}
+    info = {"automation": a.name, "trigger": why, "asked": manual, **(info or {})}
     _running[a.id] = _spawn(_run_list(registry, a.id, body.actions, info, saved, activation=a.last_fired_at))
     return a.last_result
 
@@ -642,7 +642,7 @@ async def _announce(session: AsyncSession, registry, x: Action, info: dict) -> N
     text = ann_logic.render(x.message, {"title": info.get("title", ""), "detail": info.get("trigger", ""),
                                         "severity": info.get("severity", ""), "module": MODULE, "entity": ""})
     queued = await ann.queue_text(session, text, x.destinations or None, kind="manual", severity=info.get("severity") or "info",
-                                  authored=True)
+                                  authored=True, asked=bool(info.get("asked")))
     if not queued:
         raise RuntimeError("nothing queued (no speaker turned on)")
 

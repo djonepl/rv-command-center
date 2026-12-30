@@ -294,6 +294,39 @@ async def override_for(session: AsyncSession, alert: Alert) -> Override | None:
     return None
 
 
+# ---- gate: somebody else may keep the speakers quiet (Household presence, while nobody is home) -------------
+@dataclass(frozen=True)
+class Held:
+    reason: str
+    tell_phones: bool = False  # phones should also get what is only information, because nobody can hear it
+
+
+GateFn = Callable[[AsyncSession, str, str | None, datetime], Awaitable[Held | None]]
+_gate: dict[str, GateFn] = {}
+
+
+def register_gate(fn: GateFn) -> None:
+    """fn(session, severity, event_id, now) says why an announcement is not spoken, or None. Never asked about critical ones, nor
+    about what a person asked for: tests, typed messages, "Say again" and conversations."""
+    _gate["fn"] = fn
+
+
+async def held(session: AsyncSession, severity: str, event_id: str | None = None, now: datetime | None = None) -> Held | None:
+    fn = _gate.get("fn")
+    if severity == "critical" or fn is None:
+        return None
+    try:
+        return await fn(session, severity, event_id, now or ha_cache.now())
+    except Exception:  # noqa: BLE001  (a broken gate must not silence alerts)
+        log.exception("the announcement gate failed")
+        return None
+
+
+def _hold(d: Delivery, h: Held | None, now: datetime) -> None:
+    if h is not None and d.status == "queued":
+        d.status, d.detail, d.finished_at = "skipped", h.reason, now
+
+
 # ---- wording: an optional step that rephrases an announcement (the Atlas module) ----------------------------
 @dataclass(frozen=True)
 class WordingRequest:
@@ -456,6 +489,7 @@ async def handle_raised(session: AsyncSession, evt: Event, now: datetime | None 
         local = now.astimezone(tz)
         ov = await override_for(session, alert)
         reword = _Reworder(s, "alert", alert.severity, now, alert, authored=bool(ov and ov.authored))
+        gate = await held(session, alert.severity, None, now)
         for dest in s.destinations if not (ov and ov.mode == "skip") else []:
             if not dest.enabled:
                 continue
@@ -482,6 +516,7 @@ async def handle_raised(session: AsyncSession, evt: Event, now: datetime | None 
                 if (last is not None and logic.cooldown_active(last.created_at, now, dest.cooldown_minutes)
                         and SEVERITY_RANK.get(alert.severity, 0) <= SEVERITY_RANK.get(last.severity, 0)):
                     d.status, d.detail, d.finished_at = "skipped", f"Cool-down ({dest.cooldown_minutes} min).", now
+            _hold(d, gate, now)
             if d.status == "queued" and logic.quiet_blocks(local, dest.quiet_hours, dest.quiet_start, dest.quiet_end,
                                                            dest.quiet_allow, alert.severity, "alert"):
                 d.status, d.detail, d.finished_at = "skipped", "Quiet hours.", now
@@ -499,7 +534,8 @@ async def handle_raised(session: AsyncSession, evt: Event, now: datetime | None 
 async def queue_text(session: AsyncSession, text: str, destinations: list[str] | None, *, kind: str = "alert",
                      alert: Alert | None = None, severity: str | None = None, now: datetime | None = None,
                      authored: bool = False, event_id: str | None = None,
-                     values: dict[str, str] | None = None, wording: Wording | None = None) -> list[Delivery]:
+                     values: dict[str, str] | None = None, wording: Wording | None = None, urgency: str | None = None,
+                     asked: bool = False) -> list[Delivery]:
     """Queue a message chosen by another module or an alert rule's "announce" action.
 
     destinations None = every enabled destination. With kind "alert" and an alert, the once-per-severity rule
@@ -507,6 +543,7 @@ async def queue_text(session: AsyncSession, text: str, destinations: list[str] |
     alert rule and the destination filters never both speak the same alert. Quiet hours apply. Commits.
     authored: a person wrote the text, so Atlas doesn't reword it. event_id: what happened, when there is no alert,
     and values: what is known about it, in words. wording: Atlas's words, when the caller already has them.
+    urgency: the caller's own priority when it is finer than severity ("urgent"). asked: a person asked for this right now.
     """
     now = now or ha_cache.now()
     s = await _settings_db(session)
@@ -519,6 +556,7 @@ async def queue_text(session: AsyncSession, text: str, destinations: list[str] |
     reword = _Reworder(s, kind, sev, now, alert, authored, event_id, values)
     if wording is not None:
         reword._asked[text] = wording
+    gate = None if asked else await held(session, urgency or sev, event_id, now)
     for dest in s.destinations:
         if not dest.enabled or (destinations is not None and dest.key not in destinations):
             continue
@@ -531,7 +569,8 @@ async def queue_text(session: AsyncSession, text: str, destinations: list[str] |
                 session.add(st)
             st.severity, st.last_at = sev, now
         d = _new(kind if kind in ("alert", "repeat") else "manual", dest, sev, text, now, alert=alert)
-        if logic.quiet_blocks(local, dest.quiet_hours, dest.quiet_start, dest.quiet_end, dest.quiet_allow, sev,
+        _hold(d, gate, now)
+        if d.status == "queued" and logic.quiet_blocks(local, dest.quiet_hours, dest.quiet_start, dest.quiet_end, dest.quiet_allow, sev,
                               "repeat" if kind == "repeat" else "alert"):
             d.status, d.detail, d.finished_at = "skipped", "Quiet hours.", now
         await reword.apply(d, dest)
@@ -570,6 +609,7 @@ async def handle_cleared(session: AsyncSession, evt: Event, now: datetime | None
         states = (await session.execute(select(AlertState).where(AlertState.alert_id == alert_id,
                                                                  AlertState.recovery_at.is_(None)))).scalars().all()
         reword = _Reworder(s, "recovery", "info", now, alert)
+        gate = await held(session, "info", None, now)
         for st in states:
             st.recovery_at = now
             dest = s.destination(st.destination_key)
@@ -581,7 +621,8 @@ async def handle_cleared(session: AsyncSession, evt: Event, now: datetime | None
                 continue  # never announced here, so nothing to take back
             text = logic.render(s.template_recovery, _values(alert, dest))
             d = _new("recovery", dest, "info", text, now, alert=alert)
-            if logic.quiet_blocks(local, dest.quiet_hours, dest.quiet_start, dest.quiet_end, dest.quiet_allow, "info",
+            _hold(d, gate, now)
+            if d.status == "queued" and logic.quiet_blocks(local, dest.quiet_hours, dest.quiet_start, dest.quiet_end, dest.quiet_allow, "info",
                                   "recovery"):
                 d.status, d.detail, d.finished_at = "skipped", "Quiet hours.", now
             await reword.apply(d, dest)
