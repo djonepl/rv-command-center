@@ -16,12 +16,15 @@ export default defineConfig({
       injectRegister: false,
       manifest: {
         name: "RV Command Center",
-        short_name: "RV Center",
+        short_name: "RVCC",
         description: "Local RV monitoring and checklists",
-        theme_color: "#0d1420",
-        background_color: "#0d1420",
+        theme_color: "#0d192b",
+        background_color: "#0d192b",
         display: "standalone",
-        icons: [{ src: "/icon.svg", sizes: "any", type: "image/svg+xml" }],
+        icons: [
+          { src: "/rvcc-192.png", sizes: "192x192", type: "image/png" },
+          { src: "/rvcc-512.png", sizes: "512x512", type: "image/png" },
+        ],
       },
       workbox: {
         // Cache the app shell only. API data is never served from the service worker,
