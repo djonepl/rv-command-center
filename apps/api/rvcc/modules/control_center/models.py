@@ -71,6 +71,8 @@ class Layout(Base):
     wide: Mapped[list[str] | None] = mapped_column(JsonType, nullable=True)
     # Cards that take half the row, so two sit side by side. None = none.
     half: Mapped[list[str] | None] = mapped_column(JsonType, nullable=True)
+    # Phone-only choices (favorite lights, hidden floor plan layers). Never read by the other layouts.
+    mobile: Mapped[dict | None] = mapped_column(JsonType, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
 

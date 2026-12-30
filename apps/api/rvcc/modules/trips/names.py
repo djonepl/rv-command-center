@@ -27,7 +27,7 @@ from .models import TripStop
 
 KM_PER_MILE = 1.609344
 MATCH_MILES = 1.0
-OLD_LINK_KM = 5.0  # links made by versions before 0.47 reached this far; they stay unless something fits better
+OLD_LINK_KM = 5.0  # links made by versions before 0.49 reached this far; they stay unless something fits better
 
 
 def km(a_lat: float, a_lon: float, b_lat: float, b_lon: float) -> float:

@@ -210,6 +210,16 @@ Weather alerts are supplemental. Never rely on them as your only severe weather 
 
 The board is a grid of equal columns: up to four on a big screen or the tablet in landscape, two in portrait, one on a phone. Cards are packed in your order, each into the lowest free spot, and stretch down to meet the card below or the end of their row, so neighbouring cards always line up without ragged gaps. A full-width card starts a new row; a row with fewer cards than columns spreads them across the whole width (two cards on a four-column board become two halves). Cards with nothing to show (an equipment card with no equipment) take no space.
 
+### On a phone
+
+Phones get their own Floor Plan and Lighting tiles. Tablets (from an iPad mini up), computers, the wall display and TVs keep the normal ones.
+
+- **Floor Plan** opens the plan over the whole screen, on its side. Pinch or double-tap to zoom, drag to move. Tap a light to switch it, hold it for brightness and color, tap anything else for details. The round arrow turns the plan the other way or upright; turning the phone starts again from the automatic direction. On Android the screen itself is turned. iPhones don't allow that, so there the plan is turned instead.
+- **Layers** picks what the plan shows. Icons that would cover each other move apart, with a line to their true spot. Names and readings appear as you zoom in.
+- **Lighting** starts with your favorite lights. Pick up to five and their order at the top of **Customize** on the phone. Until you do, it shows the first five lights of the dashboard.
+
+Favorites and layers are saved per account, apart from the dashboard layout (`GET|PATCH /api/control-center/mobile`).
+
 Televisions have their own interface at `/tv`, see [TV-MODE.md](TV-MODE.md).
 
 ## Wall tablet (kiosk)

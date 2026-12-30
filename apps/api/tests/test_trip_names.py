@@ -117,7 +117,7 @@ async def test_wrong_name_corrected_by_hand_joins_the_right_stay(admin):
 
 
 async def test_older_links_survive_the_update(admin):
-    """Before 0.47 a stay within 5 km gave its name. Good names in the log must not turn into town names."""
+    """before 0.49 a stay within 5 km gave its name. Good names in the log must not turn into town names."""
     st = await stay(admin, "Big Park", -30, -25, at=(HOME[0] + 2 * MILE, HOME[1]))
     pid = await place("Big Park", -30, -25, stay_id=uuid.UUID(st["id"]), address={"label": "Buda, TX"})
     await changed()

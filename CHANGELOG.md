@@ -4,7 +4,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
-## [0.47.0] - 2026-12-30
+## [0.49.0] - 2026-12-30
 Trips and Stays share one name.
 
 ### Added
@@ -18,6 +18,21 @@ Trips and Stays share one name.
 
 ### Fixed
 - On moving day a new place could take the name of the stay that ended that day, when that stay had no map location.
+
+## [0.48.0] - 2026-12-30
+Floor plan and lighting made for phones. Desktop, tablet, wall display and TV layouts do not change.
+
+### Added
+- **Floor Plan on phones** is a button that opens the plan full screen, lying on its side so it fills the long edge. Pinch, drag and double-tap to zoom, turn it by hand, and tap or hold markers as before. Markers no longer cover each other: icons at first, names and readings when you zoom in.
+- **Layers** in the phone's floor plan: show or hide temperatures, lights, cameras, doors, leak sensors, tanks, propane and the rest. Remembered per person.
+- **Favorite lights** on phones: up to five, picked and ordered under Customize. Migration 0038: one new column, nothing else changes.
+
+### Changed
+- **Lighting on phones** is a list with one light per row, a switch, and a sheet with brightness, color, white temperature and presets behind the three dots.
+- On phones the Atlas button moves to the left while light switches are under it.
+
+### Fixed
+- The page could scroll slightly sideways on narrow phones.
 
 ## [0.46.1] - 2026-12-30
 
