@@ -92,7 +92,7 @@ export const PHASE: Record<FillPhase, { label: string; text: string }> = {
   running: { label: "Water is running", text: "" },
   stopped: { label: "Water stopped before the target", text: "Open it again to go on, or finish the fill." },
   reached: { label: "Target reached, water is off", text: "You can finish the fill." },
-  over: { label: "Target reached, water is still running", text: "Close the water now. RVCC cannot stop it." },
+  over: { label: "Target reached, still running", text: "Close the water now. RVCC cannot stop it." },
   no_contact: { label: "No contact with the meter", text: "RVCC cannot see the water. Go to the tank, and close the water unless you can watch it." },
 };
 export const CONFIDENCE: Record<Confidence, { label: string; tone: "ok" | "warn" | "off" }> = {

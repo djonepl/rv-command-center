@@ -66,7 +66,7 @@ def _minutes(seconds: float) -> str:
     return f"{n} minute{'' if n == 1 else 's'}"
 
 
-def _words(s, *, gallons: float | None = None, pct: float | None = None, seconds: float | None = None) -> tuple[dict, dict]:
+def _words(s, *, gallons: float | None = None, about: bool = False, pct: float | None = None, seconds: float | None = None) -> tuple[dict, dict]:
     """(for the ear, for the eye)"""
     from rvcc.modules.atlas import words
 
@@ -74,7 +74,8 @@ def _words(s, *, gallons: float | None = None, pct: float | None = None, seconds
     if gallons is not None and gallons >= 1:
         n = round(gallons if s.volume_unit == "gal" else gallons * 3.785411784)
         unit = ("gallon" if s.volume_unit == "gal" else "liter") + ("" if n == 1 else "s")
-        spoken["gallons"], written["gallons"] = f"{words.number_words(n)} {unit}", f"{n} {unit}"
+        rough = "about " if about else ""  # the counter has not confirmed it yet
+        spoken["gallons"], written["gallons"] = f"{rough}{words.number_words(n)} {unit}", f"{rough}{n} {unit}"
     if pct is not None:
         spoken["percent"], written["percent"] = words.percent_words(pct), f"{pct:.0f}%"
     if seconds is not None:
@@ -104,13 +105,14 @@ def started(s, f: WaterFill, c: dict) -> list[Notice]:
     text = "Freshwater fill monitoring started."
     if need and not c["target_reached"]:
         text += f" About {_volume(need, s.volume_unit)} to {goal(c, s)}." if not c["target_gallons"] else f" The target is {goal(c, s)}."
-    spoken, written = _words(s, gallons=need)
+    spoken, written = _words(s, gallons=need, about=True)
     return [Notice("progress", "water.fill_started", "info", "Freshwater fill started", text, str(f.id), s.address_name, spoken, written)]
 
 
-def _complete(s, f: WaterFill, gallons: float, seconds: float) -> Notice:
-    spoken, written = _words(s, gallons=gallons, seconds=seconds if seconds >= 60 else None)
-    text = f"Freshwater fill complete. {_volume(gallons, s.volume_unit)} added" + (f" in {_minutes(seconds)}." if seconds >= 60 else ".")
+def _complete(s, f: WaterFill, m: dict) -> Notice:
+    gallons, seconds, about = m["gallons"], m["flow_seconds"], m["estimated"]
+    spoken, written = _words(s, gallons=gallons, about=about, seconds=seconds if seconds >= 60 else None)
+    text = f"Freshwater fill complete. {'About ' if about else ''}{_volume(gallons, s.volume_unit)} added" + (f" in {_minutes(seconds)}." if seconds >= 60 else ".")
     return Notice("progress", "water.fill_complete", "info", "Freshwater fill complete", text, str(f.id), s.address_name, spoken, written)
 
 
@@ -120,7 +122,7 @@ async def finished(session: AsyncSession, s, f: WaterFill, now: datetime) -> lis
     out: list = [Over(str(f.id), ("target", "over", "lost"))]
     if s.announce_fill and "complete" not in (f.notices or []) and m["gallons"] >= 1:
         f.notices = [*(f.notices or []), "complete"]
-        out.append(_complete(s, f, m["gallons"], m["flow_seconds"]))
+        out.append(_complete(s, f, m))
     return out
 
 
@@ -200,7 +202,7 @@ def _past(s, f: WaterFill, c: dict, now: datetime, running: bool, mark, done, sa
             out.append(Over(fid, ("target", "over")))
         if f.status == "active" and "complete" not in said and c["gallons"] >= 1 and s.announce_fill:
             mark("complete")
-            out.append(_complete(s, f, c["gallons"], c["flow_seconds"]))
+            out.append(_complete(s, f, c))
         return out
     if not s.alert_fill:
         return []
@@ -218,7 +220,7 @@ def _past(s, f: WaterFill, c: dict, now: datetime, running: bool, mark, done, sa
         return []
     mark("over")
     if full(c):
-        extra = f" {_volume(c['gallons'], s.volume_unit)} added so far."
+        extra = f" About {_volume(c['gallons'], s.volume_unit)} added so far."
         text = "Urgent. Water is still flowing past the fill target. Shut off the water immediately." + extra
     severity = "critical" if full(c) else "urgent"
     return [Notice("over", "water.fill_full", severity, "Water still running after the fill", text, fid,
@@ -249,9 +251,9 @@ def _running(s, f: WaterFill, c: dict, now: datetime, mark, said: list) -> list[
         return []
     f.notice_at = now
     left = f" About {_minutes(eta)} left." if eta is not None else ""
-    added = f"{_volume(c['gallons'], s.volume_unit)} added."
+    added = f"About {_volume(c['gallons'], s.volume_unit)} added."
     pct = float(name.partition(":")[2] or 0)
-    spoken, written = _words(s, gallons=c["gallons"], pct=pct or None, seconds=eta)
+    spoken, written = _words(s, gallons=c["gallons"], about=True, pct=pct or None, seconds=eta)
     make = lambda event, severity, title, text: [Notice("progress", event, severity, title, text, str(f.id), s.address_name, spoken, written)]  # noqa: E731
     if kind == "flowing":
         return make("water.fill_flowing", "info", "Water is flowing", "Water is flowing into the freshwater tank." + left)
@@ -280,9 +282,9 @@ async def _stopped(session: AsyncSession, s, f: WaterFill, c: dict, now: datetim
     mark(name)
     f.notice_at = now
     more = f" About {_volume(c['remaining_gal'], s.volume_unit)} are missing." if c["remaining_gal"] else ""
-    spoken, written = _words(s, gallons=c["gallons"])
+    spoken, written = _words(s, gallons=c["gallons"], about=c["estimated"])
     return [Notice("progress", "water.fill_stopped", "warning", "Water stopped before the target",
-                   f"Water stopped before the fill target. {_volume(c['gallons'], s.volume_unit)} added.{more}", str(f.id), s.address_name, spoken, written)]
+                   f"Water stopped before the fill target. About {_volume(c['gallons'], s.volume_unit)} added.{more}", str(f.id), s.address_name, spoken, written)]
 
 
 async def _settle(session: AsyncSession, now: datetime) -> list:

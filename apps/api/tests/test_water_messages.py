@@ -102,7 +102,7 @@ async def test_water_that_stops_early(admin, fill_rig, service):  # noqa: F811
     assert told(service) == []  # the hose may just be moved
     for _ in range(5):
         await r.read(30)
-    assert told(service) == [("warning", "Water stopped before the target")] and "10 gallons added. About 30 gallons are missing." in service[-1].text
+    assert told(service) == [("warning", "Water stopped before the target")] and "About 10 gallons added. About 30 gallons are missing." in service[-1].text
     await flow(r, 2)  # it goes on in the same fill
     assert told(service)[1:] == []
 

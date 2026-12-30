@@ -153,7 +153,7 @@ def estimate(*, start_pct: float | None, now_pct: float | None, step_pct: float 
     if reached:
         left = 0.0
     eta = left / gpm * 60 if left and not reached and gpm and gpm > MIN_ETA_GPM else None
-    return {"est_pct": est, "low_pct": low, "high_pct": high, "precise": precise, "remaining_gal": left, "remaining_low_gal": least,
+    return {"est_pct": est, "low_pct": low, "high_pct": high, "precise": precise and warn != "sensor_behind", "remaining_gal": left, "remaining_low_gal": least,
             "remaining_high_gal": most, "planned_gal": gallons + left if left is not None else None,
             "eta_seconds": round(eta) if eta else None, "target_reached": reached,
             "may_be_full": high is not None and high >= 99.5, "mismatch": warn, "confidence": confidence}
