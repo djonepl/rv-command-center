@@ -651,7 +651,9 @@ async def test_there_is_no_way_to_move_an_awning(rig):
     mine = {p: set(m) for p, m in paths.items() if p.startswith("/api/awnings")}
     assert set(mine) == {"/api/awnings/current", "/api/awnings/readiness", "/api/awnings/history", "/api/awnings/places", "/api/awnings/{key}/confirm",
                          "/api/awnings/{key}/calibration", "/api/awnings/{key}/times", "/api/awnings/{key}/calibrations",
-                         "/api/awnings/{key}/calibrations/choice", "/api/awnings/{key}/calibrations/apply"}
+                         "/api/awnings/{key}/calibrations/choice", "/api/awnings/{key}/calibrations/apply",
+                         # practice with simulated awnings: tests/test_awnings_control.py
+                         *(f"/api/awnings/control{x}" for x in ("", "/arm", "/hold", "/renew", "/release", "/stop", "/scenario", "/log"))}
     assert not any(d in ("cover", "ha_onecontrol", "valve") for d, _ in ha.ALLOWED_SERVICES)
     for action in ("extend", "retract", "open", "close", "stop", "hold"):
         assert (await rig.admin.post(f"/api/awnings/front/{action}")).status_code in (404, 405)

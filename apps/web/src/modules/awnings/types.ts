@@ -61,3 +61,16 @@ export interface Readiness {
 }
 export type ConfirmBody = { kind: "retracted" | "extended" | "unknown" } | { kind: "custom"; position: number };
 export type WizardAction = "start" | "reached" | "again" | "cycle" | "finish" | "cancel";
+
+/** The supervised controls. Practice with simulated awnings only. */
+export interface ControlState {
+  real_enabled: boolean; gates: { id: string; text: string; ok: boolean }[]; practice: boolean;
+  awnings: { key: Key; position: number; motor: Motor; armed: boolean }[];
+  phase: "idle" | "starting" | "moving" | "stopping" | "fault"; armed_seconds: number;
+  press: { id: string; awning: Key; mine: boolean; seconds: number; end: string | null; end_text: string | null } | null;
+  scenario: string; scenarios: { id: string; text: string }[]; lease_seconds: number; limit_seconds: number;
+}
+export interface CommandItem {
+  id: string; at: string; awning: Key | "both"; action: "arm" | "retract" | "stop"; outcome: string; outcome_text: string | null; by: string | null;
+  practice: boolean | null; seconds: number | null; stop_confirmed: boolean | null; why: string | null;
+}
