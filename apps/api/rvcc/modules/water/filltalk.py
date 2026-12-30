@@ -21,6 +21,7 @@ from .models import WaterFill, WaterSession, WaterState
 log = logging.getLogger("rvcc.water")
 
 MODULE = "water"
+GROUP = "water:fill"  # one for all fills: a new fill also replaces what the last one still says
 FRESH_FOR = timedelta(minutes=2)  # a repeating warning lapses when it is not confirmed for this long
 SAY_LOST_FOR = timedelta(minutes=10)  # a meter that stays away is not news any more after this
 AFTER = timedelta(hours=6)  # how long a finished fill is still watched while its water runs
@@ -310,13 +311,13 @@ async def deliver(session: AsyncSession, registry, notices: list, now: datetime)
                 for k in n.kinds:
                     await service.resolve(session, f"water:fill:{n.fill}:{k}", now=now)
                 if "progress" in n.kinds:
-                    await service.resolve(session, f"water:fill:{n.fill}", "The fill was cancelled.", now=now)
+                    await service.resolve(session, GROUP, "The fill was cancelled.", now=now)
             else:
                 sent = await service.notify(session, registry, service.Notice(
                     module=MODULE, event_id=n.event_id, key=n.key if n.kind != "progress" else f"{n.key}:{n.event_id}:{int(now.timestamp())}",
                     severity=n.severity, title=n.title, text=n.text, values=n.values, written=n.written, person=n.person,
                     expires_at=n.expires_at or now + timedelta(minutes=10), repeat_seconds=n.repeat_seconds, ack_stops=False,
-                    category="water", group=f"water:fill:{n.fill}", url="/water"), now=now)
+                    category="water", group=GROUP, url="/water"), now=now)
                 if sent == "off":  # turned off there: the speakers still get it, as before that service existed
                     left.append(n)
         await session.commit()

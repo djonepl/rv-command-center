@@ -196,6 +196,10 @@ async def test_through_the_real_service(admin, app, fill_rig):  # noqa: F811
     await admin.post("/api/water/fill/stop")
     end = (await items())[-1]
     assert end.event_id == "water.fill_complete" and end.state == "active"
+    r.clock["now"] += timedelta(minutes=5)
+    await admin.post("/api/water/fill/start", json={"target_gallons": 10})
+    now = await items()
+    assert now[-1].event_id == "water.fill_started" and [i.id for i in now if i.state == "active"] == [now[-1].id]
 
 
 async def test_notifications_turned_off_leaves_the_speakers(admin, app, fill_rig, speakers):  # noqa: F811
