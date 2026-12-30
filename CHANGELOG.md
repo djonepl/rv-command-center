@@ -4,7 +4,7 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
-## [0.52.0] - 2026-12-30
+## [0.53.0] - 2026-12-30
 Equipment: the truck, truck and RV hitched together, and scale weighings. Set-up: [docs/EQUIPMENT.md](docs/EQUIPMENT.md).
 
 ### Added
@@ -22,6 +22,16 @@ Equipment: the truck, truck and RV hitched together, and scale weighings. Set-up
 
 ### Fixed
 - Dates in Atlas's written answers, such as "December 28th", no longer read "December 20eighth".
+
+## [0.52.0] - 2026-12-30
+Supervised awning controls, prepared and tried out with simulated awnings. **Real motors stay off:** RVCC has no code that could send them a command.
+
+### Added
+- **Awnings › Practice controls** (administrators): press and hold to retract the front or rear awning, a large STOP button, what the motor is doing, and the state of the connection. Everything on the page is simulated.
+- **The server watches every press.** It stops the motor when it hears nothing from the button for 1.2 seconds, when contact to the motor is lost, or when the motor does not react or runs the wrong way. A press that has ended can never move anything again.
+- **Practice failures:** a motor that does not react, a lost connection, and a motor that does not stop.
+- **Command log** of every command, also refused ones, with who and how it ended. It is never deleted. Requests for a real awning are refused and logged.
+- No migration.
 
 ## [0.51.0] - 2026-12-30
 Awning calibration out of all sessions. Still monitoring only.

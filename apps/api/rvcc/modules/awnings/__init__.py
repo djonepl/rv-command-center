@@ -40,7 +40,7 @@ from rvcc.modules.homeassistant import MODULE as HA
 from rvcc.modules.homeassistant import NotSetUp, connection_info, history_points
 from rvcc.modules.homeassistant import cache as ha_cache
 
-from . import control, engine, protect
+from . import control, control_api, engine, protect
 from .models import AwningCycle, AwningEvent, AwningMovement, AwningProfile, AwningState
 
 log = logging.getLogger("rvcc.awnings")
@@ -657,6 +657,7 @@ checklist.before_travel(_gate)
 
 # ---- API -----------------------------------------------------------------------------------------------------------
 router = APIRouter(prefix="/api/awnings", tags=["awnings"])
+router.include_router(control_api.router)  # practice only, see control.py
 Key = Literal["front", "rear"]
 Adult = Depends(require_role(Role.adult))  # these answers decide about warnings and travel readiness
 

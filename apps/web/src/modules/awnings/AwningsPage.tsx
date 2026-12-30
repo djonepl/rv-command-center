@@ -93,7 +93,7 @@ export function AwningsPage() {
   const now = useAwningClock(!!d?.awnings.some((a) => a.status === "moving"));
   return (
     <section className="aw-page">
-      <PageHeader title="Awnings">{me && atLeast(me.role, "admin") && <SettingsButton to="/settings/modules#awnings" />}</PageHeader>
+      <PageHeader title="Awnings">{me && atLeast(me.role, "admin") && <><Link to="/awnings/control" className="button-link">Practice controls</Link><SettingsButton to="/settings/modules#awnings" /></>}</PageHeader>
       {!d ? <p className="muted">{q.isError ? errorMessage(q.error) : "Loading…"}</p> : (
         <>
           {d.awnings.length === 0 && <p className="tile muted">No awning is set up yet. Choose the sensors in the settings.</p>}
