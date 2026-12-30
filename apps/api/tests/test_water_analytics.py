@@ -10,7 +10,7 @@ import pytest
 
 from rvcc.db import db
 from rvcc.modules.atlas.models import FamilyMember
-from rvcc.modules.water import analytics
+from rvcc.modules.water import analytics, report
 from rvcc.modules.water.models import WaterDay, WaterFill, WaterHour, WaterIntake, WaterSession, WaterState
 
 from .test_water import START, rig  # noqa: F401  (rig is a fixture)
@@ -77,6 +77,14 @@ async def test_averages_leave_incomplete_days_out(admin, history):
     d = await get(admin, days=30, with_fills=True)
     assert d["highest_day"] == {"day": "2026-12-27", "gallons": 40}
     assert (await admin.get("/api/water/current")).json()["totals"]["avg_7d"] == {"gallons": 16, "days": 5}
+
+
+def test_the_latest_of_equal_days_is_the_highest():
+    """Whatever order the database returns the days in."""
+    days = [(date(2026, 12, d), 40.0 + (1e-9 if d == 6 else 0)) for d in (6, 13, 20, 27)] + [(date(2026, 12, 28), 10.0)]
+    for order in (days, days[::-1], days[2:] + days[:2]):
+        assert report.highest(dict(order)) == (date(2026, 12, 27), 40.0)
+    assert report.highest({}) is None
 
 
 async def test_categories_sessions_and_per_person(admin, history):

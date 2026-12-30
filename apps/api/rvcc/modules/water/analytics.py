@@ -105,7 +105,7 @@ async def analytics(session: AsyncSession, now: datetime, tz: ZoneInfo, since: d
     done = [x for x in done if with_fills or x.category != fills.FILL]
     known = [x for x in done if x.start_known and x.end_known]
     shown = {d: v for d, v in daily.items() if first <= d <= today}
-    top = max(shown.items(), key=lambda x: x[1], default=None)
+    top = report.highest(shown)
     base, n = average(today, (today - first).days)
     return {
         "days": days, "from": first, "to": today, "timezone": tz.key, "with_fills": with_fills,
@@ -113,7 +113,7 @@ async def analytics(session: AsyncSession, now: datetime, tz: ZoneInfo, since: d
         "compare": _compare(ledger, daily, now, tz, first_day, with_fills),
         "daily": series,
         **{f"avg_{k}d": {"gallons": report.r1(average(today, k)[0]), "days": average(today, k)[1]} for k in (7, 30)},
-        "categories": [{"category": c, "gallons": report.r1(g)} for c, g in sorted(cats.items(), key=lambda x: -x[1]) if g > 1e-6],
+        "categories": [{"category": c, "gallons": report.r1(g)} for c, g in sorted(cats.items(), key=lambda x: (-x[1], x[0])) if g > 1e-6],
         "highest_day": {"day": top[0], "gallons": report.r1(top[1])} if top and top[1] > 0 else None,
         "sessions": {"count": len(done), "avg_gallons": report.r1(sum(x.gallons for x in done) / len(done)) if done else None,
                      "avg_seconds": round(sum((x.ended_at - x.started_at).total_seconds() for x in known) / len(known)) if known else None},

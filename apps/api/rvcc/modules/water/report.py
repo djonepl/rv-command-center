@@ -225,12 +225,17 @@ def session_out(s: WaterSession) -> dict:
             "check": crosscheck(s), "category": s.category or "general", "classified": s.category is not None, "note": s.note, "fill_id": s.fill_id}
 
 
+def highest(days: dict[date, float]) -> tuple[date, float] | None:
+    """The day with the most water; of days that show the same gallons, the latest."""
+    return max(days.items(), key=lambda x: (r1(x[1]) or 0.0, x[0]), default=None)
+
+
 async def records(session: AsyncSession, start: datetime) -> dict:
     """Peak flow, and the longest and the largest session, since `start`."""
     done = select(WaterSession).where(WaterSession.ended_at.is_not(None), WaterSession.started_at >= start)
 
     async def first(order):
-        s = (await session.execute(done.order_by(order.desc().nulls_last()).limit(1))).scalars().first()
+        s = (await session.execute(done.order_by(order.desc().nulls_last(), WaterSession.started_at.desc()).limit(1))).scalars().first()
         return session_out(s) if s else None
 
     count = await session.scalar(select(func.count()).select_from(done.subquery()))
