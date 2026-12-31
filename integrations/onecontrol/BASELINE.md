@@ -82,26 +82,34 @@ Each series compared with the middle of its later runs:
 - **It matters in daily use,** where nearly every movement is a first one. [docs/AWNINGS.md](../../docs/AWNINGS.md#the-first-run-after-a-rest) says what RVCC does about it.
 
 ## Motor load, short stops and a silent gateway (A15)
-Read by rvcc10 on December 31, 2026, all movements with the factory switch. **These are the figures Luke read from the diagnostics.** The file itself has not been analyzed here yet, so what lies between them is not known.
+Recorded by rvcc10 on December 31, 2026, 19:11 to 19:15 UTC, all movements with the factory switch, read-only. Analyzed from the diagnostics file itself. Every figure Luke read is confirmed. All ten runs with every report are kept in [measurements/2026-12-31-a15.json](measurements/2026-12-31-a15.json), and the tests of both parts replay them.
 
-| Retraction to the end | Highest value | Before *stopped* |
-|---|---|---|
-| Front, 1 | 16.17 A | 0.279 s |
-| Front, 2 | 15.55 A | 0.238 s |
-| Rear, 1 | 17.19 A | 0.270 s |
-| Rear, 2 | 16.74 A | 0.240 s |
+| Retraction to the end | Highest value | Before *stopped* | The last four reports |
+|---|---|---|---|
+| Front, 1 | 16.17 A | 0.279 s | 4.38, 10.06, 16.17, stopped 2.62 A |
+| Front, 2 | 15.55 A | 0.238 s | 4.17, 8.92, 15.55, stopped 5.62 A |
+| Rear, 1 (second part) | 17.19 A | 0.270 s | 9.02, 16.36, 17.19, stopped 1.16 A |
+| Rear, 2 (second part) | 16.74 A | 0.240 s | 4.12, 13.12, 16.74, stopped 0.68 A |
 
 | Rear, switch let go by accident | Ran | Stood still | Ran on | Last value before |
 |---|---|---|---|---|
-| First | 13.113 s | 0.274 s | 17.696 s | 5.12 A |
-| Second | 0.987 s | 0.426 s | 28.407 s | 5.21 A |
+| First | 13.113 s | 0.274 s | 17.696 s | 5.12 A, 0.751 s before |
+| Second | 0.987 s | 0.426 s | 28.407 s | 5.21 A, 0.687 s before |
+
+| The load along the way | Start | Middle | Lowest | End |
+|---|---|---|---|---|
+| Retracting | about 6 A | 5, falling to 4 A | 3.0 A, 2 to 5 s before the end | 15.6 to 17.2 A |
+| Extending | 4 to 5.5 A for a moment | 2, falling to 1.5 A | 1 to 1.8 A | no rise in any of the four |
 
 | | |
 |---|---|
 | Voltage of the RV while running | 13.75 to 14.125 V |
+| Lowest voltage at all | 13.375 V, the last reading before 19:14:08, after the high load of 19:14:07 |
 | Longest time between two reports of a running motor | 4.652 s. The longest so far stays 4.781 s |
-| **Longest silence of the whole gateway while a motor ran** | **2.366 s** |
-| Motor reports, lost connections, motor commands sent | 156, 0, 0 |
+| **Longest silence of the whole gateway while a motor ran** | **2.366 s, front awning, first retraction, 20.7 to 23.07 s into the run** (19:11:53 to 19:11:55 UTC) |
+| Longest silence at rest | 5.817 s |
+| Motor reports, fault codes, lost connections, motor commands sent | 156, all 0, 0, 0 |
+| The value at rest | 0 in 770 of 775 reports of the awnings, at most 0.21 A in the other five |
 
 What follows from it is in [CONTROLLER.md](CONTROLLER.md#what-a15-showed) and [VALIDATION.md](VALIDATION.md#the-silence-of-2366-seconds).
 

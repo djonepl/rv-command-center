@@ -18,7 +18,8 @@ from . import engine
 
 STATES = {"extending": engine.OPENING, "retracting": engine.CLOSING}
 SETTLED = 1.0  # seconds. What a motor draws right after starting is not its usual load
-RISE = 1.5  # times the usual load. On 2026-12-31 about 5 A while retracting and 15.6 to 17.2 A at the end
+STEP = 0.5  # seconds
+RISE = 1.5  # times the usual load. On 2026-12-31 it was 3.2 to 4.1 times in every full retraction
 AT_END = 1.0  # seconds. An older report says nothing about the end
 SAME_PUSH = timedelta(seconds=5)  # a run in the same direction this soon after: the switch was let go in between
 ENOUGH = 3  # runs on each side for a comparison over time
@@ -78,7 +79,7 @@ def read(attributes: dict | None) -> list[Report]:
 
 @dataclass
 class Load:
-    usual: float | None  # the middle one of the reports while running, without the start and the last one
+    usual: float | None  # the middle one of the reports while running, over the time, without the start and the end
     peak: float | None
     end: float | None  # the last report of the running motor
     end_before: float | None  # how long before the stop that was, in seconds
@@ -90,12 +91,28 @@ def analyze(seconds: float, data: dict) -> Load:
     known = [(t, a) for t, a in data.get("amps") or [] if a is not None]
     seen = data.get("ended_by") == "stopped"
     running = [(t, a) for t, a in known if t < seconds] if seen else known  # the last one is the stop itself
-    volts = [v for _, v in data.get("volts") or []]
-    between = [a for t, a in running[:-1] if t >= SETTLED]
-    usual = statistics.median(between) if len(between) >= 2 else None
+    supply = data.get("volts") or []
+    # A reading from before the start (without a time) can still be low from the run before. On 2026-12-31 one was: 13.375 V.
+    volts = [v for t, v in supply if t is not None] or [v for _, v in supply]
+    usual = _usual(running, seconds - AT_END)
     end, before = (running[-1][1], round(seconds - running[-1][0], 3)) if running and seen else (None, None)
     rise = None if usual is None or end is None or before > AT_END or usual <= 0 else end >= RISE * usual
     return Load(_r(usual), max((a for _, a in running), default=None), end, before, rise, (min(volts), max(volts)) if volts else None)
+
+
+def _usual(reports: list[tuple[float, float]], until: float) -> float | None:
+    """The mean load over the time, not over the reports: those come in bunches. Two much alike retractions of 2026-12-31
+    gave 4.2 and 5.0 A as the middle report, and 4.6 and 4.8 A over the time."""
+    until = min(until, reports[-1][0]) if reports else 0.0
+    if len([t for t, _ in reports if SETTLED <= t]) < 2 or until - SETTLED < 2 * STEP:
+        return None
+    at, i, t = [], 0, SETTLED
+    while t <= until:
+        while reports[i + 1][0] <= t and i + 2 < len(reports):
+            i += 1
+        at.append(reports[i][1])  # a report comes when something changes, so the last one holds until the next
+        t += STEP
+    return statistics.fmean(at)
 
 
 def _r(v: float | None) -> float | None:
@@ -137,11 +154,13 @@ def summarize(runs: list[Run], direction: str) -> Summary:
         if r.direction != direction:
             continue
         out.runs += 1
-        if r.load.usual is not None:
+        paused = went_on(r, runs[i + 1] if i + 1 < len(runs) else None) is not None
+        # The load falls on the way in, from 6 to 3 A. So a part of the way cannot be compared with a whole one.
+        if r.load.usual is not None and not paused and not (i and went_on(runs[i - 1], r) is not None):
             usual.append(r.load.usual)
         if r.load.rise is None:
             continue
-        if went_on(r, runs[i + 1] if i + 1 < len(runs) else None) is not None:
+        if paused:
             out.interrupted, out.interrupted_rise = out.interrupted + 1, out.interrupted_rise + r.load.rise
         else:
             out.others, out.others_rise = out.others + 1, out.others_rise + r.load.rise

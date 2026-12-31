@@ -17,7 +17,8 @@ function Chart({ r, before, tz, now }: { r: LoadRun; before: LoadRun | undefined
   const series = [{ key: "a", name: "This run", color: "var(--series-1)", points: line(r) },
     ...(before ? [{ key: "b", name: `The one before, ${when(before.at, tz, now)}`, color: "var(--series-2)", points: line(before) }] : [])];
   const end = Math.max(r.seconds, before?.seconds ?? 0, 1), top = Math.max(10, ...series.flatMap((s) => s.points.map((p) => p[1])));
-  const volts = r.volts.map(([t, v]): [number, number] => [t ?? 0, v]);
+  const during = r.volts.filter(([t]) => t !== null);  // the reading from before the start can belong to the run before
+  const volts = (during.length ? during : r.volts).map(([t, v]): [number, number] => [t ?? 0, v]);
   const low = Math.floor(Math.min(12, ...volts.map((p) => p[1]))), high = Math.ceil(Math.max(15, ...volts.map((p) => p[1])));
   const time = { start: 0, end, gapMs: NEVER, axis: (x: number) => `${Math.round(x)} s`, tip: (x: number) => `${x.toFixed(1)} s after the start`, dots: true };
   return (

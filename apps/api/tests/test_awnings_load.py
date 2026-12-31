@@ -1,6 +1,8 @@
-"""Motor load: what is read from the sensor, kept and shown. Values of 2026-12-31 (A15) as Luke read them, the rest filled in plainly."""
+"""Motor load: what is read from the sensor, kept and shown. The complete runs of 2026-12-31 (A15), and made-up ones around their figures."""
 
+import json
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -15,9 +17,9 @@ ENDS = [(16.17, 0.279), (15.55, 0.238), (17.19, 0.270), (16.74, 0.240)]
 
 
 def run(at=AT, seconds=30.0, end=16.17, before=0.279, state="retracting", usual=5.1, **kw):
-    samples = [[0.0, 0.4], *([float(t), usual] for t in range(4, int(seconds - before), 4)), [round(seconds - before, 3), end], [seconds, 0.0]]
+    samples = [[0.0, 0.0], [0.3, usual], *([float(t), usual] for t in range(4, int(seconds - before), 4)), [round(seconds - before, 3), end], [seconds, 0.0]]
     return {"at": at.isoformat(), "state": state, "seconds": seconds, "ended_by": "stopped", "start_seen": True, "rested_s": 60.0, "longest_gap_s": 4.6,
-            "longest_silence_s": 2.366, "amps_unverified": samples, "fault_codes_unverified": [], "volts": [[None, 14.125], [12.0, 13.75]], **kw}
+            "longest_silence_s": 2.366, "amps_unverified": samples, "fault_codes_unverified": [], "volts": [[None, 14.0], [2.0, 14.125], [12.0, 13.75]], **kw}
 
 
 def analyzed(x):
@@ -33,6 +35,24 @@ def test_the_load_rose_at_the_end_of_every_retraction(end, before):
 @pytest.mark.parametrize(("seconds", "last"), [(13.113, 5.12), (17.0, 5.21)])
 def test_an_interrupted_one_shows_no_rise(seconds, last):
     assert analyzed(run(seconds=seconds, end=last)).rise is False
+
+
+def real():
+    """Every run of A15 as the sensor would have carried it."""
+    file = Path(__file__).parents[3] / "integrations" / "onecontrol" / "measurements" / "2026-12-31-a15.json"
+    return [{**{k: x[k] for k in ("at", "state", "seconds", "rested_s", "longest_gap_s", "start_seen", "ended_by")}, "device": x["device"], "volts": x["volts"],
+             "amps_unverified": [[t, int(raw[4:8], 16) / 256] for t, raw in x["reports"]]} for x in json.loads(file.read_text())]
+
+
+def test_the_measured_runs():
+    runs = [(x["device"][-1], x["state"], analyzed(x)) for x in real()]
+    assert [(d, s, a.usual, a.rise) for d, s, a in runs] == [
+        ("7", "extending", 1.8, False), ("7", "retracting", 4.55, True), ("7", "extending", 1.57, False), ("7", "retracting", 4.81, True),
+        ("6", "extending", 2.02, None), ("6", "retracting", 5.41, False), ("6", "retracting", 4.24, True), ("6", "extending", 1.62, None),
+        ("6", "retracting", None, None), ("6", "retracting", 4.41, True)]
+    assert [round(a.end, 2) for _, _, a in runs if a.rise] == [16.17, 15.55, 17.19, 16.74]
+    # 13.375 V came before the second rear extension, left from the high load right before it.
+    assert (min(a.volts[0] for _, _, a in runs), max(a.volts[1] for _, _, a in runs)) == (13.75, 14.125)
 
 
 def test_what_cannot_be_told_stays_open():
@@ -67,6 +87,13 @@ def test_a_change_over_time_needs_enough_runs():
     s = load.summarize(series(5, 5, 5, 6, 6, 6), engine.CLOSING)
     assert (s.runs, s.usual, s.before, s.change) == (6, 6, 5, 0.2)
     assert load.summarize(series(5), engine.OPENING) == load.Summary()
+
+
+def test_a_part_of_the_way_is_not_compared_with_a_whole_one():
+    runs = [load.Run(load.STATES[x["state"]], datetime.fromisoformat(x["at"]), x["seconds"], analyzed(x)) for x in real() if x["device"] == "04:06"]
+    s = load.summarize(runs, engine.CLOSING)
+    assert (s.runs, s.interrupted, s.interrupted_rise, s.others, s.others_rise) == (4, 1, 0, 2, 2)  # the one of 0.987 s is too short to say
+    assert s.usual is None  # each of the two retractions was in two parts
 
 
 def test_interrupted_and_other_runs_are_counted_apart():

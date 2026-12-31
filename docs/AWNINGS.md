@@ -49,10 +49,10 @@ RVCC does not use a separate travel time for first runs yet. That needs about th
 ### Motor load
 **Awnings › Motor load** shows what the controller reported about the motor in each run: the load over time, the RV's voltage below it, and the run before in the same direction for comparison. It needs revision rvcc11 or later of the [OneControl test copy](../integrations/onecontrol/README.md) on Argus. RVCC takes the finished runs from the awning sensor and keeps them for good. The sensor carries the last five, so more than five runs of one awning while RVCC is off leave a gap. Runs from before rvcc11 are not there.
 
-- **Usual load:** the middle of the reports, without the first second and the last report.
-- **Load rose at the end:** the last report, at most a second before the stop, was at least 1.5 times the usual load. On December 31, 2026 it was about three times. The 1.5 is a starting value.
+- **Usual load:** the mean over the time, without the first and the last second. Over the time, because reports come in bunches.
+- **Load rose at the end:** the last report, at most a second before the stop, was at least 1.5 times the usual load. On December 31, 2026 it was 3.2 to 4.1 times in every full retraction. The 1.5 is a starting value.
 - **Went on after:** the motor ran on in the same direction within 5 seconds, so the switch was let go in between. Those runs are counted apart.
-- **Usual load lately** compares the latest three runs with those before, once there are three of each. It sends no alert.
+- **Usual load lately** compares the latest three runs with those before, once there are three of each. Interrupted runs and what followed them are left out: the load falls from about 6 to 3 A on the way in, so a part cannot be compared with the whole. It sends no alert.
 
 The values are very likely amps, but not checked with a meter. **A rise at the end never confirms that an awning is in.** An obstacle or wind can do the same, so no position, confidence, travel time or travel check changes because of it, and nothing stops or moves a motor.
 
