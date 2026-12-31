@@ -45,7 +45,7 @@ from . import floorplan as fp
 from . import history as hist
 from . import state as st
 from . import events as ev
-from . import tank_alerts, valves
+from . import stairs, tank_alerts, valves
 from .models import CompassEvent, CompassFloorplan
 from .kinds import (DEFAULT_GATEWAY, DEFAULT_LIGHT_PRESETS, GATEWAY, KINDS, LIGHT_SOURCES, ROLES, SUBMODULES,
                     SUBMODULES_OFF_BY_DEFAULT, TANK_TYPES, default_devices, entity_domain)
@@ -67,6 +67,14 @@ class FloorplanPosition(BaseModel):
 
 class SubmoduleConfig(BaseModel):
     enabled: bool = True
+
+
+class LightStep(BaseModel):
+    """One part of a light that Home Assistant also knows as a light of its own (a step of the stairs)."""
+
+    key: str = Field(min_length=1, max_length=32, pattern=r"^[a-z0-9_-]+$", title="Short id")
+    name: str = Field(min_length=1, max_length=40, title="Name")
+    entity_id: str = Field(max_length=255, pattern=r"^light\.[a-z0-9_]+$", title="Home Assistant entity")
 
 
 class DeviceConfig(BaseModel):
@@ -111,6 +119,13 @@ class DeviceConfig(BaseModel):
                                         description="A relay's power-on behaviour (select, read-only) or a color "
                                                     "light's power-on color temperature (number, admin setting).")
 
+    # Lights that Home Assistant dims by schedule (0.61.0, see stairs.py).
+    steps: list[LightStep] = Field(default_factory=list, max_length=12, title="Parts that can be switched one by one")
+    max_brightness_pct: int | None = Field(None, ge=1, le=100, title="Never brighter than (%)")
+    override_timer: str | None = Field(None, max_length=255, pattern=r"^timer\.[a-z0-9_]+$",
+                                       title="Timer that pauses the schedule in Home Assistant")
+    override_minutes: int = Field(60, ge=1, le=1439, title="Pause the schedule for (minutes)")
+
     @field_validator("entity_id")
     @classmethod
     def _entity(cls, v: str) -> str:
@@ -138,6 +153,13 @@ class DeviceConfig(BaseModel):
                              f"{' or '.join(x + '.…' for x in kind.domains)} entity.")
         if self.control_role not in (None, "none") and not kind.controls:
             raise ValueError(f"{self.name}: {kind.label.lower()} is monitoring only and cannot be controlled.")
+        if kind.submodule != "lighting":
+            self.steps, self.max_brightness_pct, self.override_timer = [], None, None
+        if len({x.key for x in self.steps}) != len(self.steps):
+            raise ValueError(f"{self.name}: each step needs its own short id.")
+        hard = [stairs.BRIGHTNESS_LIMITS[e] for e in self.light_entities if e in stairs.BRIGHTNESS_LIMITS]
+        if hard:
+            self.max_brightness_pct = min([*hard, *([self.max_brightness_pct] if self.max_brightness_pct else [])])
         if self.kind == "holding_tank":
             self.tank_type = self.tank_type or "fresh"
             if self.tank_type == "fresh":
@@ -148,6 +170,10 @@ class DeviceConfig(BaseModel):
         else:
             self.tank_type = self.capacity_gal = self.low_pct = self.approaching_pct = self.full_pct = None
         return self
+
+    @property
+    def light_entities(self) -> list[str]:
+        return [self.entity_id, *(x.entity_id for x in self.steps)]
 
     @property
     def effective_control_role(self) -> str:
@@ -252,9 +278,10 @@ class CompassSettings(BaseModel):
         for d in self.devices:
             if KINDS[d.kind].submodule != "lighting":
                 continue
-            if d.entity_id in seen_lights:
-                raise ValueError(f"{d.entity_id} is already the light {seen_lights[d.entity_id]}.")
-            seen_lights[d.entity_id] = d.name
+            for eid in d.light_entities:
+                if eid in seen_lights:
+                    raise ValueError(f"{eid} is already the light {seen_lights[eid]}.")
+                seen_lights[eid] = d.name
         pkeys = [p.key for p in self.light_presets]
         if len(pkeys) != len(set(pkeys)):
             raise ValueError("Each light preset needs its own short id.")
@@ -287,7 +314,8 @@ class CompassSettings(BaseModel):
 
     def entity_ids(self) -> list[str]:
         on = [d for d in self.devices if d.enabled and self.submodule_on(KINDS[d.kind].submodule)]
-        ids = [d.entity_id for d in on] + [e for d in on for e in (d.firmware_entity, d.power_on_entity) if e]
+        ids = [d.entity_id for d in on] + [e for d in on for e in (d.firmware_entity, d.power_on_entity, d.override_timer) if e]
+        ids += [x.entity_id for d in on for x in d.steps]
         ids += [e for e in self.gateway.values() if e]  # health decides whether commands are allowed
         return sorted(set(ids))
 
@@ -423,7 +451,20 @@ def blocked_reason(s: CompassSettings, d: DeviceConfig, view: dict, role: str, h
         return "gateway_unhealthy", f"Compass gateway: {health['label'].lower()}."
     if not view["available"]:
         return "unavailable", f"{d.name} is unavailable in Home Assistant."
+    if d.override_timer and not view["schedule"]["available"]:
+        return "timer_unavailable", (f"{d.override_timer} is not available in Home Assistant. Without it the automatic schedule "
+                                     f"would undo every change, so {d.name} can't be changed here.")
     return None
+
+
+def _step_view(d: DeviceConfig, x: LightStep, c: st.Cached, timeout: int, at: datetime) -> dict:
+    on = st.on_off(c)
+    pct = st.brightness_pct(c) if on else None
+    if pct is not None:
+        _last_brightness[x.entity_id] = pct
+    view = {"key": f"{d.key}/{x.key}", "name": x.name, "entity_id": x.entity_id, "found": c.found, "available": c.available,
+            "is_on": on, "brightness_pct": pct, "last_brightness_pct": pct if pct is not None else _last_brightness.get(x.entity_id)}
+    return view | {"pending": _reconcile(view, timeout, at), "key": x.key}
 
 
 async def snapshot(session: AsyncSession, registry, role: str, *, include_hidden: bool = False,
@@ -431,7 +472,7 @@ async def snapshot(session: AsyncSession, registry, role: str, *, include_hidden
     s = s or settings_from(registry)
     at = ha_cache.now()
     conn = await connection_info(session, registry)
-    extra = {e for d in s.devices for e in (d.firmware_entity, d.power_on_entity) if e}
+    extra = {e for d in s.devices for e in (d.firmware_entity, d.power_on_entity, d.override_timer, *(x.entity_id for x in d.steps)) if e}
     ids = sorted({d.entity_id for d in s.devices} | {e for e in s.gateway.values() if e} | extra)
     cached = await _cached(session, ids)
     health = st.gateway_health(s.gateway, cached, conn["state"])
@@ -448,6 +489,13 @@ async def snapshot(session: AsyncSession, registry, role: str, *, include_hidden
                                                  d.power_on_entity)
         if view.get("brightness_pct") is not None:
             _last_brightness[d.entity_id] = view["brightness_pct"]
+        if d.max_brightness_pct is not None:
+            view.update(max_brightness_pct=d.max_brightness_pct, effect_list=[])  # an effect could go above the limit
+        if d.override_timer:
+            view["schedule"] = stairs.schedule_view(cached[d.override_timer], d.override_timer, d.override_minutes, at,
+                                                    conn["state"] == "connected")
+        if d.steps:
+            view["steps"] = [_step_view(d, x, cached[x.entity_id], s.command_timeout_seconds, at) for x in d.steps]
         if d.tank_type == "grey":
             mark = marked.get(d.key)
             view["valve_open"] = {"since": mark.opened_at, "ends_at": valve_ends} if mark else None
@@ -494,6 +542,7 @@ class Command(BaseModel):
     hs_color: tuple[float, float] | None = None
     color_temp_kelvin: int | None = Field(None, ge=1000, le=10000)
     transition: float | None = Field(None, ge=0, le=30)
+    step: str | None = Field(None, max_length=32, description="Only this part of the light (a step of the stairs).")
 
     @model_validator(mode="after")
     def _modes(self):
@@ -555,6 +604,83 @@ def _http_error(exc: Exception) -> HTTPException:
     return HTTPException(502, detail={"code": "homeassistant_error", "message": str(exc)})
 
 
+def _forget_pending(d: DeviceConfig, step: str | None) -> None:
+    """A new command replaces what was asked of the same lamps before: the whole light and its steps are the same lamps."""
+    for k in [d.key] if step else [f"{d.key}/{x.key}" for x in d.steps]:
+        _pending.pop(k, None)
+
+
+@ha.command_rule
+async def light_rule(session: AsyncSession, registry, domain: str, service: str, data: dict) -> dict:
+    """The last look at every light command, whoever sends it: the brightness limit, and the timer that must run first.
+
+    Also finds a Home Assistant light group that contains such a light. It can't look into Home Assistant scripts."""
+    if domain != "light":
+        return data
+    ids = [data["entity_id"]] if isinstance(data["entity_id"], str) else list(data["entity_id"])
+    rows = await ha_cache.get_states(session, ids)
+    timers: dict[str, DeviceConfig] = {}
+    limits: list[int] = []
+    others = 0
+    special = {e: d for d in settings_from(registry).devices if d.max_brightness_pct or d.override_timer for e in d.light_entities}
+    for eid in ids:
+        members = ((rows[eid].attributes or {}).get("entity_id") if eid in rows else None) or []
+        lamps = [eid, *(m for m in members if isinstance(m, str))]
+        found = [special[e] for e in lamps if e in special]
+        caps = [d.max_brightness_pct for d in found if d.max_brightness_pct] + [stairs.BRIGHTNESS_LIMITS[e] for e in lamps if e in stairs.BRIGHTNESS_LIMITS]
+        limits += [min(caps)] if caps else []
+        others += not caps
+        timers |= {d.override_timer: d for d in found if d.override_timer}
+    if service == "turn_on" and limits:
+        if others:
+            raise ha.NotAllowed("A light with a brightness limit needs a command of its own.")
+        if data.get("effect"):
+            raise ha.NotAllowed("This light has a brightness limit, so it takes no effects.")
+        if data.get("brightness_pct") != 0:
+            last = max((_last_brightness[e] for e in ids if e in _last_brightness), default=None)
+            data = data | {"brightness_pct": stairs.limited(data.get("brightness_pct"), last, min(limits))}
+    for timer, d in timers.items():
+        await _start_override(session, registry, timer, d)
+    return data
+
+
+async def _start_override(session: AsyncSession, registry, timer: str, d: DeviceConfig) -> None:
+    """Keep the schedule away, always for the full time. When that fails the light is not changed."""
+    row = (await ha_cache.get_states(session, [timer])).get(timer)
+    if row is None or not row.present or (row.state or "").lower() in ha_cache.UNAVAILABLE:
+        raise ha.NotAllowed(f"{timer} is not available in Home Assistant, so {d.name} was not changed.")
+    try:
+        states = await ha.call_service(session, registry, "timer", "start", {"entity_id": timer, "duration": stairs.duration(d.override_minutes)})
+    except AdapterError as exc:
+        raise AdapterError(f"The timer that pauses the schedule did not start, so {d.name} was not changed. {exc}") from exc
+    if any(x.get("entity_id") == timer and x.get("state") != "active" for x in states):
+        raise AdapterError(f"The timer that pauses the schedule did not start, so {d.name} was not changed.")
+
+
+async def resume_schedule(db: AsyncSession, reg, user: User, key: str) -> dict:
+    """Cancel the override timer: Home Assistant's schedule takes the light back. Returns the light as it is now."""
+    s = settings_from(reg)
+    d = s.device(key)
+    if d is None or not d.override_timer:
+        raise HTTPException(404, detail={"code": "not_found", "message": f"{d.name if d else key} has no automatic schedule."})
+    view, health = await _view_for(db, reg, user, key, s)
+    reason = blocked_reason(s, d, view, user.role, health)
+    if reason is not None and reason[0] != "unavailable":  # handing back a light that is away for a moment is fine
+        raise HTTPException(409, detail={"code": reason[0], "message": reason[1]})
+    if not view["schedule"]["available"]:
+        raise HTTPException(409, detail={"code": "timer_unavailable", "message": f"{d.override_timer} is not available in Home Assistant."})
+    if view["schedule"]["mode"] == "automatic":
+        return view
+    audit.record(db, "compass.schedule_resumed", actor_id=user.id, target=d.override_timer, detail={"device": key})
+    await db.commit()
+    try:
+        await ha.call_service(db, reg, "timer", "cancel", {"entity_id": d.override_timer})
+    except (ha.NotAllowed, ha.NotSetUp, AdapterError) as exc:
+        raise _http_error(exc) from exc
+    await _broadcast(ha_cache.now())
+    return (await _view_for(db, reg, user, key))[0] or {}
+
+
 async def _view_for(db: AsyncSession, reg, user: User, key: str, s: CompassSettings | None = None) -> tuple[dict | None, dict]:
     return await _view_for_role(db, reg, user.role, key, s)
 
@@ -573,14 +699,29 @@ async def send_command(db: AsyncSession, reg, user: User, key: str, cmd: Command
     reason = blocked_reason(s, d, view, user.role, health)
     if reason is not None:
         raise HTTPException(409, detail={"code": reason[0], "message": reason[1]})
-    domain, service, data = _service_for(d, cmd, view.get("effect_list"), view)
+    last = view.get("last_brightness_pct")
+    if cmd.step is not None:
+        part = next((x for x in view.get("steps", []) if x["key"] == cmd.step), None)
+        if part is None:
+            raise HTTPException(404, detail={"code": "not_found", "message": f"{d.name} has no step {cmd.step!r}."})
+        if not part["available"]:
+            raise HTTPException(409, detail={"code": "unavailable", "message": f"{d.name}: {part['name']} is unavailable in Home Assistant."})
+        last = part["last_brightness_pct"] or last
+        target = d.model_copy(update={"entity_id": part["entity_id"], "name": f"{d.name}: {part['name']}"})
+        key = f"{d.key}/{cmd.step}"
+    else:
+        target = d
+    if cmd.action == "on" and d.max_brightness_pct is not None and "brightness" in KINDS[d.kind].controls:
+        cmd = cmd.model_copy(update={"brightness_pct": stairs.limited(cmd.brightness_pct, last, d.max_brightness_pct)})
+    domain, service, data = _service_for(target, cmd, view.get("effect_list"), view)
     now_m = time.monotonic()
     if now_m - _last_command.get(key, 0.0) < 0.3:
         raise HTTPException(429, detail={"code": "too_fast", "message": "Commands are coming too fast. Send the final value."})
     _last_command[key] = now_m
+    _forget_pending(d, cmd.step)
     _pending[key] = {"action": cmd.action, "brightness_pct": cmd.brightness_pct, "sent_at": ha_cache.now(),
                      "status": "sent", "error": None, "hs_color": cmd.hs_color, "color_temp_kelvin": cmd.color_temp_kelvin}
-    audit.record(db, "compass.command", actor_id=user.id, target=d.entity_id,
+    audit.record(db, "compass.command", actor_id=user.id, target=target.entity_id,
                  detail={"device": key, "service": f"{domain}.{service}",
                          **{k: v for k, v in data.items() if k != "entity_id"}})
     await db.commit()
@@ -591,7 +732,7 @@ async def send_command(db: AsyncSession, reg, user: User, key: str, cmd: Command
         await _broadcast(ha_cache.now())
         raise _http_error(exc) from exc
     await _broadcast(ha_cache.now())
-    return (await _view_for(db, reg, user, key))[0] or {}
+    return (await _view_for(db, reg, user, d.key))[0] or {}
 
 
 class GroupCommand(BaseModel):
@@ -613,8 +754,9 @@ async def _send_batch(db: AsyncSession, reg, user: User | None, s: CompassSettin
         domain = entity_domain(d.entity_id)
         color = colors.get(d.key) if action == "on" and domain == "light" else None
         key = (domain, action, pct if domain == "light" else None, tuple(sorted((color or {}).items())) or None,
-               d.key if color else None)
+               d.key if color or d.max_brightness_pct or d.override_timer else None)
         groups.setdefault(key, []).append(d)
+        _forget_pending(d, None)
         _pending[d.key] = {"action": action, "brightness_pct": pct, "sent_at": ha_cache.now(), "status": "sent",
                            "error": None, **(color or {})}
     audit.record(db, "compass.command", actor_id=user.id if user else None, target=target,
@@ -663,7 +805,7 @@ async def group_command(db: AsyncSession, reg, user: User, action: Literal["on",
         if d is None or not v["can_control"]:
             skipped.append(_skip(v))
             continue
-        items.append((d, action, None))
+        items.append((d, action, stairs.limited(None, v.get("last_brightness_pct"), d.max_brightness_pct) if action == "on" else None))
     if not items:
         return {"sent": [], "skipped": skipped, "errors": []}
     errors = await _send_batch(db, reg, user, s, items, f"lights:{room or 'all'}")
@@ -710,6 +852,8 @@ async def run_scene(db: AsyncSession, reg, key: str, role: str, user: User | Non
             skipped.append(_skip(v))
             continue
         pct = a.brightness_pct if a.on and "brightness" in KINDS[d.kind].controls else None
+        if a.on and "brightness" in KINDS[d.kind].controls:
+            pct = stairs.limited(pct, v.get("last_brightness_pct"), d.max_brightness_pct)
         color = _scene_color(d, a, v)
         if not a.on and v.get("is_on") is False:
             continue  # already off
@@ -750,6 +894,9 @@ async def automation_command(db: AsyncSession, reg, key: str, cmd: "Command", ac
         cmd = cmd.model_copy(update={"color_temp_kelvin": int(max(lo, min(hi, cmd.color_temp_kelvin)))})
     if cmd.brightness_pct is not None and "brightness" not in KINDS[d.kind].controls:
         cmd = cmd.model_copy(update={"brightness_pct": None})
+    elif cmd.action == "on" and d.max_brightness_pct is not None:
+        cmd = cmd.model_copy(update={"brightness_pct": stairs.limited(cmd.brightness_pct, view.get("last_brightness_pct"), d.max_brightness_pct)})
+    _forget_pending(d, None)
     try:
         domain, service, data = _service_for(d, cmd, view.get("effect_list"), view)
     except HTTPException as exc:
@@ -815,6 +962,12 @@ async def command(key: str, body: Command, request: Request, user: User = Depend
     Turning a dimmable light on without brightness_pct lets the integration restore its previous brightness.
     """
     return await send_command(db, request.app.state.registry, user, key, body)
+
+
+@router.post("/devices/{key}/resume")
+async def resume(key: str, request: Request, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict:
+    """End the manual override of a light with an automatic schedule in Home Assistant (cancels its timer)."""
+    return await resume_schedule(db, request.app.state.registry, user, key)
 
 
 @router.post("/scenes/{key}/activate")
@@ -1355,7 +1508,7 @@ def _new_key(s: CompassSettings, name: str) -> str:
 def _other_uses(s: CompassSettings, reg, entity_id: str, skip_key: str | None = None) -> str | None:
     """Where else this entity is already set up (another Compass device or the Smart Outlets module)."""
     for d in s.devices:
-        if d.entity_id == entity_id and d.key != skip_key:
+        if entity_id in d.light_entities and d.key != skip_key:
             return f"Compass: {d.name}"
     if reg is not None and reg.is_enabled("outlets"):
         for dev in reg.settings_for("outlets").get("devices", []) or []:
@@ -1450,7 +1603,9 @@ async def lighting_add(body: LightIn, request: Request, user: User = Depends(req
     order = body.order if body.order is not None else max([d.order for d in lights] or [0]) + 10
     try:
         d = DeviceConfig(key=key, kind=kind, entity_id=eid, order=order,
-                         **{f: getattr(body, f) for f in LIGHT_FIELDS if f != "order"})
+                         **{f: getattr(body, f) for f in LIGHT_FIELDS if f != "order"},
+                         # Added again after somebody removed them: with their steps and their timer, as shipped.
+                         **({f: stairs.STAIR_LIGHTS[f] for f in ("steps", "override_timer", "override_minutes")} if eid == stairs.MASTER else {}))
     except ValueError as exc:
         raise _bad("invalid", _vmsg(exc)) from exc
     await _save_devices(db, reg, user, [*s.devices, d], None, "added", key)
@@ -1639,7 +1794,7 @@ async def checklist_status(request: Request, user: User = Depends(current_user),
 
 
 manifest = ModuleManifest(
-    id=MODULE, name="Compass Connect", version="0.15.0",
+    id=MODULE, name="Compass Connect", version="0.16.0",
     description="Grand Design Compass Connect (Lippert OneControl) through Home Assistant: lights with dimming, "
                 "scenes and a floorplan, holding tanks with history, alerts and dump/refill tracking, water pump and tank heater, "
                 "slide/awning/leveler status, gateway health and raw diagnostics. Commands only for lights, water pump and tank heater; "

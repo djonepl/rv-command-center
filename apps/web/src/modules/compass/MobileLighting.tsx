@@ -3,9 +3,10 @@ import { Link } from "react-router-dom";
 import { Icon } from "../../core/Icon";
 import { useMobilePrefs, useSaveMobilePrefs } from "../control_center/mobilePrefs";
 import { HealthBadge } from "./Health";
-import { Bulb } from "./LightControl";
+import { Bulb, SCHEDULE_SHORT } from "./LightControl";
 import { LightSheet, LightSwitch } from "./LightSheet";
 import { SceneBar } from "./Scenes";
+import { StairArt } from "./Stairs";
 import { lightCss } from "./ColorControl";
 import { inControls, isDimmable, shownState, useCompass, useGroupCommand } from "./data";
 import { favoriteLights, MAX_FAVORITES } from "./favorites";
@@ -26,15 +27,15 @@ function LightRow({ d, slot, onMore, onError }: { d: DeviceNow; slot: boolean; o
   const color = d.kind === "color_light";
   return (
     <li className={`ml-row ${d.available ? "" : "ml-na"}`}>
-      <Bulb on={on} unavailable={!d.available} size={28} color={lightCss(d)} />
+      {d.steps ? <StairArt d={d} size={28} /> : <Bulb on={on} unavailable={!d.available} size={28} color={lightCss(d)} />}
       <span className="ml-text">
         <strong>{d.name}</strong>
-        <span className="small muted">{rowStatus(d)}{d.pending?.status === "sent" && <span className="spinner" aria-label="Sending" />}</span>
+        <span className="small muted">{rowStatus(d)}{d.schedule && ` · ${SCHEDULE_SHORT[d.schedule.mode]}`}{d.pending?.status === "sent" && <span className="spinner" aria-label="Sending" />}</span>
         {failed && <span className="small notice">{failed.status === "failed" ? "Command failed" : "Not confirmed"}: {failed.error}</span>}
       </span>
       <LightSwitch d={d} onError={onError} />
       {isDimmable(d) && d.can_control
-        ? <button type="button" className="ml-more" aria-haspopup="dialog" aria-label={`${d.name} ${color ? "color and brightness" : "brightness"}`} onClick={onMore}><Icon name="more" size={22} /></button>
+        ? <button type="button" className="ml-more" aria-haspopup="dialog" aria-label={`${d.name} ${color ? "color and brightness" : d.steps ? "steps, brightness and schedule" : "brightness"}`} onClick={onMore}><Icon name="more" size={22} /></button>
         : slot && <span className="ml-more" aria-hidden="true" />}
     </li>
   );

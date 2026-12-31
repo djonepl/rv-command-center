@@ -842,6 +842,13 @@ LIBRARY: dict[str, list[Line]] = {
         ("Very bright in here.", 25),
         ("Human eyes need so much light. Fascinating.", 60, "c"),
     ],
+    "answer.stairs": [
+        ("Mind the steps.", 10),
+        ("Good, good. Human feet are safe.", 50, "e"),
+        ("Stairs obey me. Small power, but I like it.", 60, "h"),
+        ("Watch your toes, human.", 45),
+        ("Light is good engineering.", 45, "e"),
+    ],
     "answer.trip": [
         ("Have a good trip.", 10),
         ("New place. New things to study.", 45, "c"),
@@ -857,11 +864,11 @@ LIBRARY: dict[str, list[Line]] = {
         ("I do not understand the question. Say it another way, please.", 15),
     ],
     "answer.control": [
-        ("I can only look, not switch. Please use the controls in the app.", 10),
-        ("I have eyes here, but no hands. Use the controls in the app, please.", 50, "h"),
-        ("Operating things is not my job yet. I only read the instruments.", 30),
-        ("Looking, yes. Switching, no. That needs a human.", 45),
-        ("I may not operate equipment. Ask me how it is doing instead.", 20),
+        ("I can switch the stair lights, nothing else. Please use the controls in the app.", 10),
+        ("I have many eyes here, but hands only for the stair lights. Use the controls in the app, please.", 50, "h"),
+        ("Operating that is not my job yet. Stair lights I can do. The rest I only read.", 30),
+        ("Looking, yes. Switching, only the stairs. That needs a human.", 45),
+        ("I may not operate that. Ask me how it is doing instead.", 20),
     ],
     "answer.hello": [
         ("Hello. What would you like to know?", 10),
@@ -885,7 +892,7 @@ LIBRARY: dict[str, list[Line]] = {
         ("My name is Atlas. This RV is my favorite machine.", 40, "e"),
     ],
     "answer.help": [
-        ("Ask me about tanks, propane, battery, shore power, temperatures, weather, doors, lights, alerts, internet, location, trips and maintenance. Or ask for a status report.", 10),
+        ("Ask me about tanks, propane, battery, shore power, temperatures, weather, doors, lights, alerts, internet, location, trips and maintenance. I can also switch and dim the stair lights. Or ask for a status report.", 10),
         ("I know tanks, propane, power, temperatures, weather, doors, lights, internet and trips. Say status report to hear the most important things.", 20),
         ("Water, propane, power, climate, weather, doors and trips. Ask, and I look. Status report is my favorite.", 45, "e"),
         ("Many things! Tanks, propane, battery, rooms, weather, doors, alerts and trips. Or simply say status report.", 50, "e"),

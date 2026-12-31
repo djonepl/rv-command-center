@@ -1657,3 +1657,39 @@ body:has(.aw-stop) .ac-fab { display: none; } /* nothing may lie over STOP */
 .pr-history li { display: flex; gap: 14px; padding: 8px 0; border-top: 1px solid var(--border); } .pr-history li:first-child { border-top: 0; } .pr-history li > small { flex: 0 0 110px; } .pr-history li > span { min-width: 0; overflow-wrap: anywhere; }
 .pr-table { width: 100%; border-collapse: collapse; margin: 6px 0 12px; } .pr-table th, .pr-table td { text-align: left; padding: 7px 8px 7px 0; border-bottom: 1px solid var(--border); vertical-align: top; } .pr-table th { color: var(--muted); font-weight: 500; }
 .pr-text { width: min(240px, 50%); } .pr-phone { margin-top: 6px; } .pr-phone p { margin: 4px 0; }
+
+/* ---- stair lights (0.62.0): one light with steps, a brightness limit and Home Assistant's schedule ---- */
+.stairs-art { flex: none; display: block; overflow: visible; }
+.stairs-body { fill: var(--panel-2); }
+.stairs-edge { fill: none; stroke: var(--muted); stroke-width: 2.4; stroke-linejoin: round; stroke-linecap: round; }
+.stairs-lamp { stroke: var(--border); stroke-width: 3.2; stroke-linecap: round; }
+.stairs-glow { fill: var(--lamp); transition: opacity .2s; }
+.stairs-step.on .stairs-lamp { stroke: var(--lamp); filter: drop-shadow(0 0 4px var(--lamp-glow)); transition: opacity .2s; }
+.stairs-step.na .stairs-edge { stroke-dasharray: 3 4; opacity: .6; }
+.stairs { padding: 4px 4px 6px; container-type: inline-size; }
+.stairs-top { display: flex; align-items: center; gap: 16px; margin-bottom: 10px; }
+.stairs-schedule { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.stairs-mode { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; }
+.stairs-mode i { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+.stairs-schedule.automatic .stairs-mode i { background: var(--good); }
+.stairs-schedule.override .stairs-mode i { background: var(--warn); }
+.stairs-left { font-weight: 700; font-variant-numeric: tabular-nums; color: var(--warn); }
+.stairs-note { flex-basis: 100%; }
+.stairs-schedule button { min-height: 44px; font-size: 14px; }
+.stairs-steps { list-style: none; margin: 8px 0 0; padding: 0; border-top: 1px solid var(--border); }
+.stairs-steps li { display: grid; grid-template-columns: 62px 52px minmax(0, 1fr); align-items: center; gap: 4px 10px; min-height: 52px; border-bottom: 1px solid var(--border); }
+.stairs-steps li:last-child { border-bottom: 0; }
+.stairs-steps .dimmer { padding: 0; }
+.stairs-steps .stairs-note { grid-column: 1 / -1; }
+.stairs input[type="range"] { min-width: 0; min-height: 44px; }
+.stairs .dimmer-presets button { min-height: 44px; min-width: 44px; padding: 2px 6px; flex: 1 1 44px; max-width: 72px; }
+.ls .stairs .dimmer-presets { display: flex; }
+.stairs-name { font-weight: 600; }
+.light-stairs.light-compact.light-open { grid-column: 1 / -1; }
+@container (max-width: 330px) { .stairs-top { flex-direction: column; align-items: stretch; gap: 8px; } }
+.fp-light .stairs-body, .fpv-light .stairs-body, .fp-edit-icon .stairs-body { fill: #e3e8ee; }
+.fp-light .stairs-edge, .fpv-light .stairs-edge, .fp-edit-icon .stairs-edge { stroke: #4b5a6b; stroke-width: 5; }
+.fp-light .stairs-lamp, .fpv-light .stairs-lamp, .fp-edit-icon .stairs-lamp { stroke: none; }
+.fp-light .stairs-glow, .fpv-light .stairs-glow { fill: #ffb21f; }
+.fp-compact .fp-light svg.stairs-art { width: 20px; height: 14px; }
+@media (prefers-reduced-motion: reduce) { .stairs-glow, .stairs-step.on .stairs-lamp { transition: none; } }

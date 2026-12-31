@@ -45,6 +45,26 @@ Manage them under **Settings › Lighting** (admins):
 The service is chosen from the entity id: `switch.turn_on/off` for `switch.*`, `light.turn_on/off` (with
 `brightness_pct` when dimmable) for `light.*`. Changes apply at once; no rebuild or restart.
 
+### Stair lights (0.62.0)
+
+`light.stair_lights` is one light with three steps: top (`light.basement_led_controller_light_3`), middle
+(`…_light_2`) and bottom (`…_light_1`). The steps are part of it, so they can't be added a second time.
+
+- **The schedule is Home Assistant's.** RV Central knows nothing about sunset. It reads `timer.stair_manual`: idle is
+  *Automatic schedule active*, active or paused is *Manual override* with the time left.
+- **Before every change** RV Central calls `timer.start` with `01:00:00`, then changes the light. Another change starts
+  a full hour again. This includes scenes, automations, alert rules and All lights off. If the timer is missing or does
+  not start, the light is not changed.
+- **Resume Automatic Schedule** calls `timer.cancel` and sends no light command. What happens next is up to the Home
+  Assistant automation: it should react to the timer becoming `idle` (or to `timer.cancelled` and `timer.finished`),
+  otherwise the lights keep their brightness until its next run.
+- **Never above 50%.** The limit is checked at the last point before Home Assistant, for every sender, and can't be
+  raised in the settings. "On" without a brightness uses the last one RV Central saw, at most 50%. Effects are off.
+  RV Central can't look inside a Home Assistant script it starts, so keep these lights out of such scripts.
+
+API: `POST /api/compass/devices/stair_lights/command` with `{"action": "on", "brightness_pct": 10, "step": "top"}`
+(`step` is optional) and `POST /api/compass/devices/stair_lights/resume`.
+
 API (admin): `GET /api/compass/lighting/registry`, `GET /api/compass/lighting/discover`,
 `POST /api/compass/lighting/lights`, `PATCH /api/compass/lighting/lights/{key}`,
 `DELETE /api/compass/lighting/lights/{key}`.

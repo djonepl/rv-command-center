@@ -177,6 +177,13 @@ function LightRow({ l, rooms, entities, onDone }: { l: RegistryLight; rooms: str
         </span>
       </summary>
       <p className="small muted lr-entity"><code>{l.entity_id}</code> → {l.domain}.turn_on / {l.domain}.turn_off{l.dimmable ? " with brightness" : ""}</p>
+      {l.steps && (
+        <p className="small muted lr-entity">
+          {l.steps.map((s) => <span key={s.key}>{s.name}: <code>{s.entity_id}</code>{s.found ? "" : " (not found)"}<br /></span>)}
+          {l.schedule && <>Override timer: <code>{l.schedule.timer_entity}</code>{l.schedule.available ? "" : " (not available)"}, {l.schedule.minutes} minutes, started before every change<br /></>}
+          {l.max_brightness_pct && <>Never brighter than {l.max_brightness_pct}%</>}
+        </p>
+      )}
       {(fw || po) && (
         <div className="lr-device small">
           {fw && <span><span className="muted">Firmware</span> {!fw.available ? "unavailable" : `${fw.installed_version ?? "?"}${fw.update_available ? ` (update ${fw.latest_version} available in Home Assistant)` : " · up to date"}`}</span>}

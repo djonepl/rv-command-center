@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Icon } from "../../core/Icon";
 import { ColorControls, lightCss } from "./ColorControl";
 import { Bulb, Dimmer, Effects, stateText } from "./LightControl";
+import { StairArt, StairControls } from "./Stairs";
 import { isDimmable, shownState, useCommand, useCompass } from "./data";
 import type { DeviceNow } from "./types";
 
@@ -26,7 +27,7 @@ export function LightControls({ d, onClose, onError }: { d: DeviceNow; onClose: 
   return (
     <div className="ls">
       <header className="ls-head">
-        <Bulb on={on} unavailable={!d.available} color={lightCss(d)} />
+        {d.steps ? <StairArt d={d} size={42} /> : <Bulb on={on} unavailable={!d.available} color={lightCss(d)} />}
         <div className="grow">
           <strong>{d.name}</strong>
           <span className="small muted">{[d.room, stateText(d, on, brightness)].filter(Boolean).join(" · ")}</span>
@@ -34,7 +35,7 @@ export function LightControls({ d, onClose, onError }: { d: DeviceNow; onClose: 
         <LightSwitch d={d} onError={onError} />
         <button type="button" className="ls-close" aria-label="Close" onClick={onClose}><Icon name="close" size={20} /></button>
       </header>
-      {isDimmable(d) && <Dimmer d={d} onError={onError} />}
+      {d.steps ? <StairControls d={d} onError={onError} /> : isDimmable(d) && <Dimmer d={d} onError={onError} />}
       {d.kind === "color_light" && <ColorControls d={d} presets={presets} onError={onError} />}
       {d.can_control && (d.effect_list?.length ?? 0) > 0 && <Effects d={d} onError={onError} />}
       {failed && <p className="small notice">{failed.status === "failed" ? "Command failed" : "Not confirmed"}: {failed.error}</p>}

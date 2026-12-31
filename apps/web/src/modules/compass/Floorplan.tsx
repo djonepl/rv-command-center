@@ -16,6 +16,7 @@ import { SpeakerIcon, SpeakerPopover } from "../sonos/SpeakerMap";
 import { OutletLayer } from "../outlets/OutletMap";
 import { Bulb, Dimmer } from "./LightControl";
 import { ColorControls, lightCss } from "./ColorControl";
+import { StairArt, StairControls } from "./Stairs";
 import { isDimmable, isLight, onPlan, shownState, useCommand } from "./data";
 import { useSmart } from "../smart_devices/data";
 import type { SmartDevice } from "../smart_devices/types";
@@ -82,10 +83,10 @@ function LightIcon({ d, onOpen, onError }: { d: DeviceNow; onOpen: () => void; o
   const press = useLightPress(d, onOpen, onError);
   return (
     <button type="button" className={`fp-light ${on ? "fp-on" : ""} ${d.available ? "" : "fp-na"} ${d.pending?.status === "sent" ? "fp-pending" : ""}`}
-      title={`${d.name}: ${!d.available ? "unavailable" : on ? `on${dimmable && brightness != null ? ` ${brightness}%` : ""}` : "off"}${d.can_control ? `. Tap to switch${dimmable ? `, hold for ${d.kind === "color_light" ? "color and " : ""}brightness` : ""}.` : ` (${d.control_blocked?.message ?? "no control"})`}`}
+      title={`${d.name}: ${!d.available ? "unavailable" : on ? `on${dimmable && brightness != null ? ` ${brightness}%` : ""}` : "off"}${d.can_control ? `. Tap to switch${dimmable ? `, hold for ${d.kind === "color_light" ? "color and " : d.steps ? "steps, schedule and " : ""}brightness` : ""}.` : ` (${d.control_blocked?.message ?? "no control"})`}`}
       aria-label={`${d.name}, ${!d.available ? "unavailable" : on ? "on" : "off"}`} aria-pressed={on ?? undefined}
       disabled={!d.can_control && !dimmable} {...press}>
-      <Bulb on={on} unavailable={!d.available} size={26} color={color} />
+      {d.steps ? <StairArt d={d} size={34} /> : <Bulb on={on} unavailable={!d.available} size={26} color={color} />}
       {!d.available && <span className="fp-badge" aria-hidden="true">!</span>}
       {dimmable && on && brightness != null && <span className="fp-pct">{brightness}%</span>}
     </button>
@@ -94,8 +95,8 @@ function LightIcon({ d, onOpen, onError }: { d: DeviceNow; onOpen: () => void; o
 
 /** Popover for a dimmable light on the plan: name, switch, slider, presets. */
 function LightPopover(props: { d: DeviceNow; pos: Pos; presets?: CompassNow["light_presets"]; onClose: () => void; onError: (m: string) => void }) {
-  // A color light's wheel and presets don't fit inside the plan: they open as a dialog over the page instead.
-  return props.d.kind === "color_light" ? <ColorLightDialog {...props} /> : <PlanPopover {...props} />;
+  // A color light's wheel and the steps of the stairs don't fit inside the plan: they open as a dialog over the page instead.
+  return props.d.kind === "color_light" || props.d.steps ? <ColorLightDialog {...props} /> : <PlanPopover {...props} />;
 }
 
 function ColorLightDialog({ d, presets, onClose, onError }: { d: DeviceNow; presets?: CompassNow["light_presets"]; onClose: () => void; onError: (m: string) => void }) {
@@ -107,8 +108,7 @@ function ColorLightDialog({ d, presets, onClose, onError }: { d: DeviceNow; pres
         <span className="grow small muted">{d.room}</span>
         <button type="button" className={on ? "primary" : ""} disabled={!d.can_control} onClick={() => cmd.mutate({ key: d.key, action: on ? "off" : "on" })}>{on ? "On" : "Off"}</button>
       </div>
-      <Dimmer d={d} onError={onError} />
-      <ColorControls d={d} presets={presets} onError={onError} />
+      {d.steps ? <StairControls d={d} onError={onError} /> : <><Dimmer d={d} onError={onError} /><ColorControls d={d} presets={presets} onError={onError} /></>}
       {!d.can_control && d.control_blocked && <p className="small muted">{d.control_blocked.message}</p>}
     </Modal>
   );
@@ -266,7 +266,7 @@ export function Floorplan({ data, admin = false, compact = false, onError }: {
             <div key={d.key} className="fp-item" style={{ left: `${p.x}%`, top: `${p.y}%` }}
               onPointerDown={(e) => { if (edit) { e.preventDefault(); e.stopPropagation(); setDrag(d.key); (e.target as Element).setPointerCapture?.(e.pointerId); } }}>
               {edit ? (
-                <span className="fp-edit-icon" title={`${d.name}: drag to move`}>{isLight(d) ? <Bulb on={false} size={22} /> : <Marker d={d} />}<span className="fp-label">{d.name}</span></span>
+                <span className="fp-edit-icon" title={`${d.name}: drag to move`}>{d.steps ? <StairArt d={d} size={30} /> : isLight(d) ? <Bulb on={false} size={22} /> : <Marker d={d} />}<span className="fp-label">{d.name}</span></span>
               ) : isLight(d) ? (
                 <LightIcon d={d} onOpen={() => setOpen(d.key)} onError={onError} />
               ) : <Marker d={d} />}
