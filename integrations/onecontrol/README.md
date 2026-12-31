@@ -15,6 +15,7 @@ A patch for the Home Assistant integration [OneControl 1.0.62](https://github.co
 | `argus.sh` | `check`, `install` and `rollback` on Argus |
 | `checks/` | The comparison in a real Home Assistant, and the test of `argus.sh` |
 | [BASELINE.md](BASELINE.md) | The identities of this RV, as recorded on Argus |
+| [CONTROLLER.md](CONTROLLER.md) | The X270D: its outputs, documented protections, and the lamp test at the board |
 | [VALIDATION.md](VALIDATION.md) | What is proven, what is not, and what remains before supervised control |
 
 ## Revisions

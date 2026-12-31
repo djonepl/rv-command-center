@@ -26,6 +26,7 @@ So the "about one second" in the integration's source is neither confirmed nor r
 | Checksums and hardware rows of this RV | Known | Observed on Argus, [BASELINE.md](BASELINE.md) |
 | They stay the same after restarts | Known | Observed on Argus after several restarts. A second connection within one run of Home Assistant is still open, A5 |
 | Address and physical awning belong together | Known | Observed with the factory switches, A6 |
+| Output on the board | Probably 15A Rev 1 (front) and 2 (rear) | Assumed, [CONTROLLER.md](CONTROLLER.md). B0 shows it |
 | Slides, leveling and other motors are refused | Done | Simulated |
 | No restart of a movement after reconnecting | Done | Simulated |
 | STOP is confirmed only after its acknowledgment, also with several at once and after an outage | Done, rvcc5 to rvcc7 | Simulated, with 200 random timings and the measured reporting rate. On the real controller: C |
@@ -36,8 +37,9 @@ So the "about one second" in the integration's source is neither confirmed nor r
 | A motor at rest keeps reporting | Known | Observed: longest silence 5.179 s. So a STOP can take about 6 s to be **confirmed**, longer if a report is missed. The STOP itself is sent at once |
 | The controller answers accepted commands | **Open** | C. The recording may already show it |
 | Factory app repeats and sends STOP on release | Known | Observed: Bluetooth recording |
-| **Output goes off when the sender disappears** | **Open, decisive** | B1, B2 |
-| **Output goes off when the sender stays connected but silent** | **Open, decisive** | B3 |
+| Protection against too much current | Probably | Documented for a related board, not for this one. It does not replace the two points below |
+| **Output goes off when the sender disappears** | **Open, decisive** | Not documented by Lippert. B1, B2 |
+| **Output goes off when the sender stays connected but silent** | **Open, decisive** | Not documented by Lippert. B3 |
 | A wall switch or the panel stops a running awning | **Open** | B4 |
 | End of travel and obstacles | Not detected by any software here | Somebody watches, and lets go |
 
@@ -48,7 +50,7 @@ Nothing here sends a motor command.
 - [ ] **A2** Installed, lights and tanks work, RVCC says *Connected*.
 - [x] **A3** Diagnostics downloaded: **Settings › Devices & services › OneControl › ⋮ › Download diagnostics**. `motor_validation › mode` is `read-only`.
 - [x] **A4** Every entry under `checks` is `pass`, apart from *same identity at every connection*, which needs A5. Any `fail` ends this route until it is explained.
-- [ ] **A5** Several restarts done, all the same. Open: the second connection and the power cycle. `fingerprint` is `b3ecfb645c0f2086` after three restarts of Home Assistant and one power cycle of the gateway. Download the diagnostics before each restart, because it clears the log. The check *same identity at every connection* also starts again then, so it passes only after a second full connection **without** a restart, for example after the power cycle. Reloading OneControl in Home Assistant does not help, because it clears the log too.
+- [ ] **A5** Several restarts done, all the same. Open: the second connection and the power cycle. `fingerprint` is `b3ecfb645c0f2086` after three restarts of Home Assistant and one power cycle of the gateway. Download the diagnostics before each restart, because it clears the log. The check *same identity at every connection* also starts again then, so it passes only after a second full connection **without** a restart, for example after the power cycle. Turning the X270D off and on for the lamp test can serve for that, if Home Assistant keeps running. Reloading OneControl in Home Assistant does not help, because it clears the log too.
 - [x] **A6** Done on December 31, 2026, results in [BASELINE.md](BASELINE.md). With the **factory switch** and somebody watching, move each awning out and in for about ten seconds. Under `observed › runs`, the front one appears as 04:07 and the rear one as 04:06, in the right direction, and nothing else moved. `longest_gap_s` shows how often the gateway reports while a motor runs.
 - [x] **A7** `motor_commands_sent` is 0 in every file. So far it is.
 - [x] **A8** From rvcc5 on: `observed › reports_at_rest` lists both awnings, and `longest_gap_s` shows how long a motor at rest stays silent. A few seconds or less is needed. Found: 5.179 s (front) and 4.931 s (rear).
@@ -63,9 +65,17 @@ The file has no PIN, but it holds the gateway's Bluetooth address. Send it only 
 ## B. Lamp in place of the motor
 This answers the decisive question with the installed controller and the factory app, without Lippert and without any command from Home Assistant.
 
-**Set-up, by somebody qualified for the RV's 12 V system.** Disconnect the motor of one awning, so that nothing can move, and connect a 12 V lamp to that output, fused. A lamp of 21 W or more is safer than an LED, in case the controller treats a very small load as a fault. Film the lamp and the phone together. Turn on the phone's Bluetooth log. Count from the **last command in that log** to the moment the lamp goes out.
+**Set-up at the X270D, by somebody qualified for the RV's 12 V system.** What this board needs and why is in [CONTROLLER.md](CONTROLLER.md#lamp-test-at-the-board).
+1. Bring both awnings fully in and secure the one to be tested. No wind. Download the diagnostics.
+2. Disconnect shore power, solar and the battery. **Measure Batt 1 and Batt 2 against GND: both 0 V.**
+3. Photograph the terminals. Label the EXT and RET wires of that awning, take **both** off, and insulate each by itself.
+4. Connect a 12 V filament lamp of 21 W between EXT and RET, with a 5 A fuse in its own line. Not to ground. Nothing else is touched, above all not the 30 A outputs.
+5. Turn the power on again. The lamp has to stay off. Pulling its fuse ends any test at once.
+6. Film the lamp and the phone together, with the phone's Bluetooth log on. Open only this awning in the app. Count from the **last command in that log** to the moment the lamp goes out. Hold for less than 20 seconds each time.
 
-- [ ] **B0** Hold and release normally, 5 times. The lamp follows. This shows that the set-up works.
+**Afterwards:** power off and measured again, both wires back on the same terminals, power on. Move the awning briefly with the factory switch, with somebody watching: it goes the right way, and the fingerprint is the same.
+
+- [ ] **B0** Hold and release normally, 5 times in each direction. The lamp follows, and the diagnostics name the right awning. This shows that the set-up works, and which output on the board belongs to which awning.
 - [ ] **B1 Phone disappears.** While holding, close the phone in a metal box or carry it out of range. 20 times.
 - [ ] **B2 Phone dies.** While holding, force the phone off. 5 times. Turning Bluetooth off is not the same, because the phone then says goodbye properly.
 - [ ] **B3 Connected but silent.** The app stops sending while the Bluetooth link stays up, as when Home Assistant hangs. 20 times. Freezing the app from a computer (`adb shell am freeze`) may do it. **I have not tried this**, and it counts only if the log shows the link up and no STOP. Otherwise it needs a special build that sends one command and nothing more, and your separate approval.

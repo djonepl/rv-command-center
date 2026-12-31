@@ -34,7 +34,7 @@ Read by rvcc5 on December 31, 2026. Every start was seen, and every run ended wi
 
 The times are between reports. They are not the time the switch was held, and not a position.
 
-**What the rows say.** They differ in one byte, `01` and `02`. The rest, with the address `000000363746`, is the same, so both awnings appear to be outputs 1 and 2 of one controller. This reading of the bytes is an assumption from the format. If it is right, the row recognizes a replaced controller and swapped output numbers. It **cannot** show which physical awning is wired to an output. Only moving each one with the factory switch does (A6 in [VALIDATION.md](VALIDATION.md)).
+**What the rows say.** They differ in one byte, `01` and `02`. The rest, with the address `000000363746`, is the same, so both awnings appear to be outputs 1 and 2 of one controller. This reading of the bytes is an assumption from the format. A second project describes the same layout, see [CONTROLLER.md](CONTROLLER.md). If it is right, the row recognizes a replaced controller and swapped output numbers. It **cannot** show which physical awning is wired to an output. Only moving each one with the factory switch does (A6 in [VALIDATION.md](VALIDATION.md)).
 
 **How it is used.** The values are in `motor_approval.py` as `BASELINE`. That is a record, **not an approval**: movement stays off, and no awning is approved. From rvcc6 on, the diagnostics compare the RV with it, and an approval that differs from it is ignored.
 
