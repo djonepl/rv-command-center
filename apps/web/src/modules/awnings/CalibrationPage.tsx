@@ -1,11 +1,11 @@
-import type { CSSProperties } from "react";
+import { useState, type CSSProperties } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { errorMessage } from "../../core/api";
 import { PageHeader } from "../../core/PageHeader";
 import { useControlCenterLiveSync } from "../control_center/data";
 import { Facts, useAdult, useAwningClock } from "./Views";
-import { basisText, consistencyText, cycleNote, DIRECTION, QUALITY, scaleOf, secs, sessionsOf, useApply, useAwnings, useCalibrations, useChoice, when } from "./data";
-import type { Awning, Calibrations, Cycle, Direction } from "./types";
+import { basisText, consistencyText, cycleNote, DIRECTION, QUALITY, scaleOf, secs, sessionsOf, figuresText, signed, travelText, useAccuracy, useApply, useAwnings, useCalibrations, useChoice, when } from "./data";
+import type { Accuracy, Awning, Calibrations, Cycle, Direction } from "./types";
 
 const place = (p: number) => ({ "--p": `${p}%` }) as CSSProperties;
 const DIRECTIONS: Direction[] = ["extend", "retract"];
@@ -113,6 +113,56 @@ function Used({ data, tz, now }: { data: Calibrations; tz: string; now: number }
   );
 }
 
+const motorTime = (x: Accuracy["items"][number]) =>
+  `${[x.seconds.extend > 0 && `${secs(x.seconds.extend)} out`, x.seconds.retract > 0 && `${secs(x.seconds.retract)} in`].filter(Boolean).join(", ")}${x.movements > 1 ? `, ${x.movements} movements` : ""}`;
+
+/** How good the estimate was each time somebody looked. */
+function AccuracyReport({ a, tz, now }: { a: Awning; tz: string; now: number }) {
+  const q = useAccuracy(a.key), r = q.data, [all, setAll] = useState(false);
+  const p = (v: number | null) => (v === null ? "—" : `${v.toFixed(1)}%`);
+  const note = { calibration: "Part of a calibration", at_end: "Ran to the end of its travel" };
+  return (
+    <section className="tile" id="accuracy">
+      <header className="cc-card-head"><h3>HOW GOOD THE ESTIMATE IS</h3></header>
+      {!r ? <p className="muted">{q.isError ? errorMessage(q.error) : "Loading…"}</p> : (
+        <>
+          <p className="muted small">Each time somebody confirms the position, RVCC compares it with its estimate. Points are percent of the full travel. Above zero, the awning was further in than estimated.</p>
+          <Facts rows={[
+            ["All comparisons", figuresText(r.all)],
+            ...(r.all.count ? [["Within the stated error", `${r.all.within} of ${r.all.count}`] as [string, string]] : []),
+            ["Only extended", figuresText(r.extend)], ["Only retracted", figuresText(r.retract)], ["Both ways", figuresText(r.both)],
+            ["Speed while extending", travelText(r.travel.extend)], ["Speed while retracting", travelText(r.travel.retract)],
+            ...(r.scale > 1 ? [["Stated error", `Widened ${r.scale.toFixed(1)} times, because of these comparisons`] as [string, string]] : []),
+          ]} />
+          {r.items.length > 0 && (
+            <div className="aw-scroll">
+              <table className="aw-table">
+                <thead><tr><th>Seen</th><th>Position</th><th>Estimate</th><th>Off by</th></tr></thead>
+                <tbody>
+                  {(all ? r.items : r.items.slice(0, 8)).map((x) => (
+                    <tr key={x.at} className={x.note ? "muted" : ""}>
+                      <td>{when(x.at, tz, now)}<div className="muted small">{motorTime(x)}{x.by && ` · ${x.by}`}</div></td>
+                      <td>{x.exact ? "" : "≈ "}{p(x.seen)}</td>
+                      <td>{p(x.estimate)}{x.said !== null && Math.abs(x.said - x.estimate) >= 0.1 && <div className="muted small">said {p(x.said)}</div>}</td>
+                      <td><strong>{signed(x.error)}</strong> <span className="muted small nowrap">± {x.margin.toFixed(1)} stated</span>{x.note && <div className="small">{note[x.note]}, not counted</div>}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {r.items.length > 8 && <button type="button" onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${r.items.length}`}</button>}
+          {r.not_seen > 0 && <p className="muted small">{r.not_seen} more could not be compared, because the motor status was missing in between.</p>}
+          <p className="muted small">
+            To check for uneven speed, extend from fully retracted in one push, stop on the way, and confirm what you see. Do the same from fully extended.
+            This report never changes a position or a travel time.
+          </p>
+        </>
+      )}
+    </section>
+  );
+}
+
 /** Every calibration measurement of one awning, which of them count, and what they say together. Nothing here moves an awning. */
 export function CalibrationPage() {
   useControlCenterLiveSync();
@@ -133,6 +183,7 @@ export function CalibrationPage() {
           <p className="muted">Tick the measurements that should count, from any session. By default RVCC uses the ones without a pause and leaves out those far from the rest.</p>
           <div className="aw-cal">{DIRECTIONS.map((x) => <DirectionTile key={`${a.key}-${x}`} d={x} a={a} data={data} tz={d.timezone} now={now} />)}</div>
           {data.cycles.length > 0 && <Sessions a={a} data={data} tz={d.timezone} now={now} />}
+          <AccuracyReport key={a.key} a={a} tz={d.timezone} now={now} />
           <Used data={data} tz={d.timezone} now={now} />
           <p className="muted small">
             These times only turn the motor's running time into an estimated position. They do not show that an awning has reached its end, and they never stop a motor.

@@ -650,7 +650,7 @@ async def test_there_is_no_way_to_move_an_awning(rig):
     paths = rig.app.openapi()["paths"]
     mine = {p: set(m) for p, m in paths.items() if p.startswith("/api/awnings")}
     assert set(mine) == {"/api/awnings/current", "/api/awnings/readiness", "/api/awnings/history", "/api/awnings/places", "/api/awnings/{key}/confirm",
-                         "/api/awnings/{key}/calibration", "/api/awnings/{key}/times", "/api/awnings/{key}/calibrations",
+                         "/api/awnings/{key}/calibration", "/api/awnings/{key}/accuracy", "/api/awnings/{key}/times", "/api/awnings/{key}/calibrations",
                          "/api/awnings/{key}/calibrations/choice", "/api/awnings/{key}/calibrations/apply",
                          # practice with simulated awnings: tests/test_awnings_control.py
                          *(f"/api/awnings/control{x}" for x in ("", "/arm", "/hold", "/renew", "/release", "/stop", "/scenario", "/log"))}
@@ -668,3 +668,82 @@ async def test_settings_are_checked(rig):
     r = await rig.admin.put("/api/awnings/places", json={"front": {"x": 10, "y": 20, "width": 30, "reach": 25, "side": "up"}})
     assert r.status_code == 200 and r.json()["awnings"][0]["place"]["side"] == "up"
     assert r.json()["awnings"][0]["entity_id"] == F
+
+
+# ---- how good the estimate is ---------------------------------------------------------------------------------------------
+async def test_every_look_is_compared_with_the_estimate(rig):
+    await rig.times("front", 24.0, 30.1)
+    await rig.confirm("front")
+    await rig.run(F, "Opening", 0.651)
+    await rig.run(F, "Opening", 4.715)
+    a = await rig.current()
+    assert a["position"] == 22.4 and 2 < a["error"] < 4 and not a["may_be_in"]
+    await rig.run(F, "Closing", 5.757)
+    a = await rig.current()
+    assert a["position"] == 3.2 and a["may_be_in"]
+    assert a["status"] == "partial" and a["exposure"] == "out"  # it may be in, and nobody has said so
+    ready = (await rig.admin.get("/api/awnings/readiness")).json()["items"][0]
+    assert not ready["ok"]
+    r = (await rig.admin.get("/api/awnings/front/accuracy")).json()
+    assert r["items"] == [] and r["all"]["count"] == 0
+
+    await rig.go(30)
+    await rig.confirm("front")
+    r = (await rig.admin.get("/api/awnings/front/accuracy")).json()
+    x = r["items"][0]
+    assert (x["seen"], x["said"], x["estimate"], x["error"], x["movements"], x["note"]) == (0, 3.2, 3.2, 3.2, 3, None)
+    assert x["seconds"] == pytest.approx({"extend": 5.37, "retract": 5.76}, abs=0.011) and x["by"] and x["margin"] > 3.2
+    assert r["both"] == {"count": 1, "bias": 3.2, "typical": 3.2, "worst": 3.2, "within": 1} and r["scale"] == 1
+    assert r["travel"]["extend"]["result"] == "too_few"
+    said = next(i for i in (await rig.admin.get("/api/awnings/history?awning=front")).json()["items"] if i["type"] == "confirmed")
+    assert round(said["estimate"], 1) == 3.2
+    # The other awning has its own, and the report changes nothing.
+    assert (await rig.admin.get("/api/awnings/rear/accuracy")).json()["items"] == []
+    a = await rig.current()
+    assert a["error"] == 0 and a["calibration"]["extend"]["seconds"] == 24.0
+    assert not [q for q in rig.fake.requests if q.method != "GET"]
+
+
+async def test_looks_from_before_the_report_existed(rig):
+    """0.54.0 did not write the estimate down. The movement before the look has it."""
+    await rig.times("front", 24.0, 30.1)
+    for _ in range(2):
+        await rig.go(30)
+        await rig.confirm("front")
+        await rig.run(F, "Opening", 6)
+        await rig.run(F, "Closing", 5.96)
+    await rig.go(30)
+    await rig.confirm("front", "custom", position=0)
+    async with db.session() as s:
+        for e in (await s.execute(select(AwningEvent).where(AwningEvent.kind == "confirmed"))).scalars():
+            e.data = {k: v for k, v in e.data.items() if k != "estimate"}
+        await s.commit()
+    r = (await rig.admin.get("/api/awnings/front/accuracy")).json()
+    assert [(x["said"], x["error"], x["exact"]) for x in r["items"]] == [(5.2, 5.2, False), (5.2, 5.2, True)]
+
+
+async def test_what_was_not_fully_seen_is_not_compared(rig):
+    await rig.times("front")
+    await rig.confirm("front")
+    await rig.run(F, "Opening", 5)
+    await rig.go(5, F, "unavailable")
+    await rig.go(60, F, "Stopped")
+    await rig.go(5)
+    await rig.confirm("front", "custom", position=60)
+    r = (await rig.admin.get("/api/awnings/front/accuracy")).json()
+    assert r["items"] == [] and r["not_seen"] == 1
+
+
+async def test_a_calibration_does_not_prove_itself(rig):
+    async def step(action):
+        assert (await rig.admin.post("/api/awnings/front/calibration", json={"action": action})).status_code == 200
+
+    await step("start")
+    await step("reached")
+    await rig.run(F, "Opening", 20)
+    await step("reached")
+    await rig.run(F, "Closing", 16)
+    await step("reached")
+    await step("finish")
+    r = (await rig.admin.get("/api/awnings/front/accuracy")).json()
+    assert [x["note"] for x in r["items"]] == ["calibration", "calibration"] and r["all"]["count"] == 0

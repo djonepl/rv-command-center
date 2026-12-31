@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from rvcc.modules.awnings import AwningSettings, engine, hardware_position, motor_of, protect, risk
+from rvcc.modules.awnings import AwningSettings, accuracy, engine, hardware_position, motor_of, protect, risk
 from rvcc.modules.awnings.engine import CLOSING, ESTIMATED, OPENING, STOPPED, UNAVAILABLE, UNCERTAIN, UNKNOWN, VISUAL, Config, Moved, Obs, State
 from rvcc.modules.homeassistant import motion_guard
 
@@ -462,3 +462,102 @@ def test_heavy_equipment_is_recognised(entity, name):
 ])
 def test_other_equipment_is_left_alone(entity, name):
     assert not motion_guard.is_heavy(entity, name)
+
+
+# ---- how far off an estimate may be, and how far off it was ----------------------------------------------------------------
+REAL = Config(extend_seconds=24.0, retract_seconds=30.1)  # the front awning on December 31, 2026
+
+
+def test_the_movements_of_the_bluetooth_capture():
+    """Measured on December 31, 2026 with the factory app: 0.651 s and 4.715 s out, 5.757 s in."""
+    r = Rig(REAL)
+    r.run(10, 0.651, OPENING)
+    first = r.view(20)
+    assert (first.position, first.status) == (2.7, "partial") and 0.8 < first.error < 1.2
+    r.run(30, 4.715, OPENING)
+    v = r.view(40)
+    assert v.position == 22.4 and first.error < v.error
+    r.run(50, 5.757, CLOSING)
+    end = r.view(60)
+    assert round(r.st.position, 1) == 3.2 and end.error > v.error
+    # Fully retracted is within the possible error, and still nobody has said so.
+    assert end.position <= end.error and end.status == "partial" and end.exposure == "out" and end.confidence == ESTIMATED
+
+
+def test_the_possible_error_grows_with_every_push_and_a_look_ends_it():
+    few, many = Rig(), Rig()
+    few.run(10, 10, OPENING)
+    for n in range(10):
+        many.run(10 + 5 * n, 1, OPENING)
+    assert few.view(90).position == many.view(90).position == 50 and many.view(90).error > few.view(90).error * 2
+    engine.confirm(many.st, at(100), "custom", 45, "Luke")
+    assert many.view(100).error == 5  # judged by eye
+    engine.confirm(many.st, at(101), "retracted", None, "Luke")
+    assert many.view(101).error == 0
+    many.st.error_scale = 2.0
+    many.run(110, 10, OPENING)
+    assert many.view(130).error == round(few.view(90).error * 2, 1)
+
+
+def test_an_estimate_that_may_be_far_off_becomes_uncertain():
+    r = Rig(Config(extend_seconds=20, retract_seconds=16, max_moves=200))
+    for n in range(4):
+        r.run(10 + 100 * n, 18, OPENING)
+        r.run(60 + 100 * n, 14.4, CLOSING)
+    assert r.st.confidence == UNCERTAIN and r.st.reason == "error_grown" and r.view(900).status == "unknown"
+
+
+def test_better_calibrations_mean_a_smaller_error():
+    good = Config(extend_seconds=20, retract_seconds=16, extend_share=0.03, retract_share=0.03)
+    assert engine.growth(OPENING, 50, good) < engine.growth(OPENING, 50, CFG)
+
+
+def test_a_state_from_before_the_error_was_tracked():
+    r = Rig()
+    r.run(10, 10, OPENING)
+    r.st = State.load({k: v for k, v in r.st.dump().items() if k not in ("error", "error_scale")})
+    assert r.view(30).error == 2.5
+    r.run(40, 2, CLOSING)
+    assert r.view(50).error > 2.5
+
+
+def compared_look(seen, *legs, start=0.0, exact=False, **kw):
+    return accuracy.Look(T0, start, seen, [accuracy.Leg(d, s) for d, s in legs], exact, **kw)
+
+
+def test_the_earlier_mixed_test_shows_in_the_report():
+    """It ended at an estimated 5.2% with the awning physically in."""
+    r = accuracy.report([compared_look(0, (OPENING, 6.0), (CLOSING, 5.96), exact=True)], REAL)
+    c = r.compared[0]
+    assert round(c.error, 1) == 5.2 and c.direction == "both" and r.both.count == 1 and r.extend.count == r.retract.count == 0
+    assert r.scale == 1  # one look is not enough to widen anything
+
+
+def test_runs_that_say_nothing_about_the_estimate_do_not_count():
+    r = accuracy.report([compared_look(100, (OPENING, 30), exact=True), compared_look(100, (OPENING, 19), exact=True, calibration=True), compared_look(50, (OPENING, 11))], CFG)
+    assert [(c.at_end, c.counts) for c in r.compared] == [(True, False), (False, False), (False, True)]
+    assert r.all.count == 1 and round(r.all.bias, 1) == 5.0 and r.extend.count == 1
+    assert accuracy.report([compared_look(0)], CFG).compared == [] and accuracy.report([compared_look(9, (OPENING, 2))], Config()).compared == []
+
+
+def test_larger_errors_than_stated_widen_the_range_but_never_narrow_it():
+    off = [compared_look(0, (OPENING, 10), (CLOSING, 6), exact=True)] * 3  # says 12.5%
+    r = accuracy.report(off, CFG)
+    assert 1 < r.scale <= 3 and r.all.within == 0
+    assert accuracy.report([compared_look(0, (OPENING, 10), (CLOSING, 7.99), exact=True)] * 5, CFG).scale == 1
+    assert accuracy.report([compared_look(0, (OPENING, 18), (CLOSING, 1), exact=True)] * 5, CFG).scale == 3
+
+
+def test_uneven_travel_is_found_but_only_from_enough_looks():
+    def seen(u, c):
+        return 100 * (u + c * u * (1 - u))
+
+    def runs(c, shares):
+        return accuracy.report([compared_look(seen(u, c), (OPENING, 20 * u)) for u in shares], CFG).curves
+    assert runs(0.3, (0.25, 0.5, 0.75))[OPENING].result == "too_few"
+    assert runs(0.3, (0.5, 0.5, 0.52, 0.55))[OPENING].result == "too_few"  # all at the same place
+    found = runs(0.3, (0.2, 0.4, 0.6, 0.8))
+    assert found[OPENING].result == "uneven" and round(found[OPENING].bulge, 1) == 7.5 and found[CLOSING].points == 0
+    assert runs(0.02, (0.2, 0.4, 0.6, 0.8))[OPENING].result == "even"
+    back = accuracy.report([compared_look(100 - seen(u, -0.3), (CLOSING, 16 * u), start=100.0) for u in (0.2, 0.4, 0.6, 0.8)], CFG).curves
+    assert back[CLOSING].result == "uneven" and round(back[CLOSING].bulge, 1) == -7.5

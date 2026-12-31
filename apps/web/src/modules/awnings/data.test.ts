@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { apron, basisText, brief, consistencyText, cycleNote, drawn, eventText, headline, livePosition, percent, scaleOf, sessionsOf, stopwatch, weatherProblem, when } from "./data";
+import { apron, basisText, brief, consistencyText, cycleNote, drawn, errorText, eventText, figuresText, headline, livePosition, percent, scaleOf, sessionsOf, stopwatch, travelText, weatherProblem, when } from "./data";
 import type { Awning, AwningWeather, Cycle, HistoryItem } from "./types";
 
 const T = Date.parse("2026-12-30T18:00:00Z");
@@ -14,6 +14,13 @@ describe("awning positions", () => {
   it("tells an estimated 0% from a confirmed one", () => {
     const est = awning({ position: 0, status: "estimated_retracted" }), sure = awning({ position: 0, status: "confirmed_retracted", confidence: "visual" });
     expect([headline(est), headline(sure), percent(est), percent(sure)]).toEqual(["Probably retracted", "Confirmed retracted", "≈ 0%", "0%"]);
+  });
+  it("says how far off an estimate may be, and never calls it retracted", () => {
+    expect(errorText(awning({ error: 3.4, may_be_in: false }))).toBe("May be off by about 3 points either way.");
+    const near = awning({ position: 3.2, error: 4.6, may_be_in: true });
+    expect(errorText(near)).toContain("only a look can tell");
+    expect(headline(near)).toBe("Partially extended");
+    for (const x of [{ confidence: "visual" }, { confidence: "uncertain" }, { status: "moving" }, { error: null }] as Partial<Awning>[]) expect(errorText(awning({ error: 3, may_be_in: false, ...x }))).toBeNull();
   });
   it("follows the motor between two readings, and stops at the ends", () => {
     expect(livePosition(moving({}), T)).toBe(45);
@@ -52,6 +59,16 @@ describe("awning texts", () => {
     expect(e({ type: "movement", direction: "retract", seconds: null, from: null, to: null })).toBe("Retracted, time not known, ? to ?");
     expect(e({ type: "resumed", seconds: 240 })).toBe("Motor status back after 4 min");
     expect(e({ type: "confirmed", as: "custom", position: 40 })).toBe("Position set to 40%");
+  });
+});
+
+describe("how good the estimate is", () => {
+  it("puts the comparisons into words", () => {
+    expect(figuresText({ count: 0, bias: null, typical: null, worst: null, within: 0 })).toBe("No comparison yet");
+    expect(figuresText({ count: 1, bias: -2, typical: 2, worst: 2, within: 1 })).toBe("Off by −2.0 points, seen once");
+    expect(figuresText({ count: 3, bias: 4.1, typical: 4.1, worst: 5.2, within: 2 })).toBe("Usually off by 4.1 points, at most 5.2, mostly further in");
+    expect(travelText({ points: 1, needed: 4, result: "too_few", bulge: null })).toContain("1 of 4 looks");
+    expect(travelText({ points: 4, needed: 4, result: "uneven", bulge: -7.5 })).toContain("8 points less far");
   });
 });
 
