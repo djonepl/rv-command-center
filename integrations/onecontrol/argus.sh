@@ -5,7 +5,7 @@
 # restarts Home Assistant and never changes an option.  It stops when anything is unexpected.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-version=1.0.62+rvcc5
+version=1.0.62+rvcc6
 C=${HA_CONFIG:-}
 if [ -z "$C" ]; then for d in /config /homeassistant; do [ -d "$d/custom_components" ] && C=$d && break; done; fi
 [ -n "$C" ] && [ -d "$C/custom_components/ha_onecontrol" ] || { echo "STOP: OneControl was not found"; exit 1; }
@@ -13,7 +13,6 @@ live=$C/custom_components/ha_onecontrol
 keep=$C/rvcc-onecontrol          # outside custom_components, or Home Assistant would load it twice
 stock=$here/stock-1.0.62.sha256
 patched=$here/patched-$version.sha256
-earlier=$here/earlier-1.0.62+rvcc4.sha256
 archive=$here/onecontrol-$version.tar.gz
 
 stop() { echo "STOP: $*"; exit 1; }
@@ -28,7 +27,8 @@ matches() {
 which_copy() {
   if matches "$1" "$stock"; then echo stock
   elif matches "$1" "$patched"; then echo patched
-  elif matches "$1" "$earlier"; then echo earlier
+  elif matches "$1" "$here/earlier-1.0.62+rvcc4.sha256"; then echo earlier
+  elif matches "$1" "$here/earlier-1.0.62+rvcc5.sha256"; then echo earlier
   else echo other; fi
 }
 
@@ -62,7 +62,7 @@ check() {
   case $(which_copy "$live") in
     stock) echo "Files:            the published 1.0.62, unchanged" ;;
     patched) echo "Files:            the test copy $version, complete" ;;
-    earlier) echo "Files:            the earlier test copy 1.0.62+rvcc4, complete" ;;
+    earlier) echo "Files:            an earlier test copy, complete" ;;
     other) echo "Files:            NOT 1.0.62 as published and not the test copy" ;;
   esac
   echo "Cover options:    $(options)"

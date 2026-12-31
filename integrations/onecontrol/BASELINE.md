@@ -1,0 +1,25 @@
+# This RV as recorded on December 31, 2026
+
+Read by rvcc5 on Argus, in read-only mode: 21 checks passed, none failed, one still needs several connections. No motor command was sent. The fingerprint was calculated again from the values below and is the same.
+
+| | |
+|---|---|
+| Gateway | Legacy MyRvLink, protocol 6, device table 4 |
+| Device table CRC | 318124920 |
+| Metadata CRC | 2611620657 |
+| **Fingerprint** | `b3ecfb645c0f2086` |
+
+| | Front awning | Rear awning |
+|---|---|---|
+| Address | 04:07 | 04:06 |
+| Function, instance | 379, 0 | 139, 0 |
+| Hardware row | `020a210100e8000000363746` | `020a210200e8000000363746` |
+| Longest silence at rest | 4.062 s | 4.178 s |
+
+Two connections were lost while starting, before the healthy one.
+
+**What the rows say.** They differ in one byte, `01` and `02`. The rest, with the address `000000363746`, is the same, so both awnings appear to be outputs 1 and 2 of one controller. This reading of the bytes is an assumption from the format. If it is right, the row recognizes a replaced controller and swapped output numbers. It **cannot** show which physical awning is wired to an output. Only moving each one with the factory switch does (A6 in [VALIDATION.md](VALIDATION.md)).
+
+**How it is used.** The values are in `motor_approval.py` as `BASELINE`. That is a record, **not an approval**: movement stays off, and no awning is approved. From rvcc6 on, the diagnostics compare the RV with it, and an approval that differs from it is ignored.
+
+After work on the gateway or the controller, a dealer reconfiguration or a rewiring, the values can change. Then the checks fail, and the baseline is recorded again after a review.

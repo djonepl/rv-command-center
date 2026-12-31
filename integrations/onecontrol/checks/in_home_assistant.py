@@ -28,7 +28,8 @@ DOMAIN, T = "ha_onecontrol", 4
 # the function numbers of the slides and the two loads are invented.
 DEVICES = {0x03: (100, 33), 0x04: (98, 33), 0x05: (97, 33), 0x06: (139, 33), 0x07: (379, 33),
            0x08: (49, 20), 0x09: (5, 30), 0x1A: (99, 33)}
-TABLE_CRC, META_CRC = 0x11223344, 0x55667788
+TABLE_CRC, META_CRC = 318124920, 2611620657
+INSTANCE = {0x07: 1, 0x06: 2}  # the rows of the two awnings are as read on Argus
 LIGHT, SWITCH, FRONT = 0x08, 0x09, 0x07
 
 
@@ -48,7 +49,7 @@ class Gateway:
             if metadata:
                 out += [2, 17, function >> 8, function & 255, 0, *([0] * 14)] if device in DEVICES else [0, 0]
             else:
-                out += [2, 10, kind, 0, 0, 163, 1, 2, 3, 4, 5, device] if device in DEVICES else [0, 0]
+                out += [2, 10, kind, INSTANCE.get(device, device + 3), 0, 0xE8, 0, 0, 0, 0x36, 0x37, 0x46] if device in DEVICES else [0, 0]
         return out
 
     async def write_gatt_char(self, _uuid, data, response=False) -> None:

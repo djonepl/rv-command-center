@@ -23,14 +23,14 @@ So the "about one second" in the integration's source is neither confirmed nor r
 | Point | State | Evidence |
 |---|---|---|
 | Addresses and functions of both awnings | Known | Observed: diagnostics, calibration |
-| Checksums and hardware rows of this RV | **Open** | A4 |
-| They stay the same after restarts | **Open** | A5 |
+| Checksums and hardware rows of this RV | Known | Observed on Argus, [BASELINE.md](BASELINE.md) |
+| They stay the same after restarts | **Open**, being checked | A5 |
 | Address and physical awning belong together | Partly | Observed for monitoring. A6 repeats it for this copy |
 | Slides, leveling and other motors are refused | Done | Simulated |
 | No restart of a movement after reconnecting | Done | Simulated |
-| STOP is confirmed only after its acknowledgment, also with several at once and after an outage | Done in rvcc5 | Simulated, with 200 random timings. On the real controller: C |
+| STOP is confirmed only after its acknowledgment, also with several at once and after an outage | Done in rvcc5 and rvcc6 | Simulated, with 200 random timings and the measured reporting rate. On the real controller: C |
 | State reports are never more than 1 second late | **Open** | Longest seen: 0.836 s. The confirmation of STOP depends on it. C2 measures it |
-| A motor at rest keeps reporting | **Open** | A8. Without it a STOP can never be confirmed, and nothing could start again |
+| A motor at rest keeps reporting | Known | Observed: at least every 4.2 s in the first check. So a STOP can take about 5 s to be **confirmed**. The STOP itself is sent at once |
 | The controller answers accepted commands | **Open** | C. The recording may already show it |
 | Factory app repeats and sends STOP on release | Known | Observed: Bluetooth recording |
 | **Output goes off when the sender disappears** | **Open, decisive** | B1, B2 |
@@ -41,14 +41,14 @@ So the "about one second" in the integration's source is neither confirmed nor r
 ## A. Read-only on Argus
 Nothing here sends a motor command.
 
-- [ ] **A1** `sh argus.sh check` says *published 1.0.62, unchanged*, options off.
-- [ ] **A2** Installed, lights and tanks work, RVCC says *Connected*.
-- [ ] **A3** Diagnostics downloaded: **Settings › Devices & services › OneControl › ⋮ › Download diagnostics**. `motor_validation › mode` is `read-only`.
-- [ ] **A4** Every entry under `checks` is `pass`, apart from *same identity at every connection*, which needs A5. Any `fail` ends this route until it is explained.
-- [ ] **A5** `fingerprint` is the same after three restarts of Home Assistant and one power cycle of the gateway. Download the diagnostics before each restart, because it clears the log.
+- [x] **A1** `sh argus.sh check` says *published 1.0.62, unchanged*, options off.
+- [x] **A2** Installed, lights and tanks work, RVCC says *Connected*.
+- [x] **A3** Diagnostics downloaded: **Settings › Devices & services › OneControl › ⋮ › Download diagnostics**. `motor_validation › mode` is `read-only`.
+- [x] **A4** Every entry under `checks` is `pass`, apart from *same identity at every connection*, which needs A5. Any `fail` ends this route until it is explained.
+- [ ] **A5** `fingerprint` is `b3ecfb645c0f2086` after three restarts of Home Assistant and one power cycle of the gateway. Download the diagnostics before each restart, because it clears the log.
 - [ ] **A6** With the **factory switch** and somebody watching, move each awning out and in for about ten seconds. Under `observed › runs`, the front one appears as 04:07 and the rear one as 04:06, in the right direction, and nothing else moved. `longest_gap_s` shows how often the gateway reports while a motor runs.
 - [ ] **A7** `motor_commands_sent` is 0 in every file.
-- [ ] **A8** Only with rvcc5: `observed › reports_at_rest` lists both awnings, and `longest_gap_s` shows how long a motor at rest stays silent. A few seconds or less is needed.
+- [x] **A8** From rvcc5 on: `observed › reports_at_rest` lists both awnings, and `longest_gap_s` shows how long a motor at rest stays silent. A few seconds or less is needed. Found: 4.062 s and 4.178 s.
 
 The file has no PIN, but it holds the gateway's Bluetooth address. Send it only here.
 
@@ -75,7 +75,7 @@ A pass does not cover a welded relay inside the X270D. A battery or fuse disconn
 ## C. This copy with the lamp
 Only after A and B, in a new version, with your separate approval. The motor stays disconnected.
 
-- [ ] **C1** Fill in the approvals from the A4 file, review, turn on `MOVEMENT_BUILD`.
+- [ ] **C1** Fill in the approvals from [BASELINE.md](BASELINE.md), review, turn on `MOVEMENT_BUILD`.
 - [ ] **C2** Hold and release, 20 times. STOP is accepted and confirmed each time. Measure how late the state reports come, compared with the lamp.
 - [ ] **C3** During a hold: stop Home Assistant hard, pull the Bluetooth adapter, cut Argus's power. The lamp goes out within the limit.
 - [ ] **C4** Bring each back. STOP goes out, the lamp stays off.
@@ -85,7 +85,7 @@ Only after A and B, in a new version, with your separate approval. The motor sta
 Only with your explicit approval after C.
 
 - [ ] **D1** A path from RVCC's hold button to this copy. **It does not exist today**, on purpose.
-- [ ] **D2** RVCC refuses when the copy, its version or its checks are missing, for example after a HACS update.
+- [ ] **D2** The page says *STOP sent, waiting for confirmation* during the 5 seconds or so, and never *stopped* before that. RVCC refuses when the copy, its version or its checks are missing, for example after a HACS update.
 - [ ] **D3** First run: retracting only, one awning, calm weather, somebody beside it with the disconnect in reach.
 
 Not in this plan: extending, movement with nobody there, and anything started by Atlas. Each needs its own design and approval.
