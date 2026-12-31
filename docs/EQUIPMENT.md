@@ -6,6 +6,8 @@ Open **Equipment** in the menu. It has four tabs.
 
 The RV's sizes, weights, tanks and notes, as before in *RV info*. They start as Grand Design's published figures. An admin can change all of them with **Edit**. Tick "I read the GVWR and axle rating from the RV's own label" once you have.
 
+**Tires** starts with the tires that were on the RV when it was added, and is changed with **Edit** too. "Pending verification" next to the recommended cold pressure goes away once you tick that you verified it. These are entered figures. What is in the tires right now is not shown yet, see [TPMS.md](TPMS.md).
+
 ## Truck
 
 Tap **Edit** and fill in what you know. An empty field is shown as "Not entered" and is never guessed. Next to every number you can say where it comes from:

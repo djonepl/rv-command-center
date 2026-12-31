@@ -27,3 +27,16 @@ async def test_specs_survive_turning_the_module_off(admin):
     assert (await admin.get("/api/rv-info")).status_code == 403
     await admin.post("/api/modules/rv_info/enable")
     assert (await admin.get("/api/rv-info")).json()["height_in"] == 165
+
+
+async def test_tires_start_with_the_ones_on_the_rv_and_can_be_edited(admin):
+    info = (await admin.get("/api/rv-info")).json()
+    assert (info["tire_make"], info["tire_size"], info["tire_max_load_lb"], info["tire_count"]) == ("Cooper", "215/75R17.5", 4805, 4)
+    assert (info["tire_psi"], info["tire_psi_verified"]) == (123, False)  # still to be verified
+
+    r = await admin.put("/api/modules/rv_info/settings", json={"tire_psi": 115, "tire_psi_verified": True, "tire_wheel_in": None})
+    assert r.status_code == 200, r.text
+    after = (await admin.get("/api/rv-info")).json()
+    assert (after["tire_psi"], after["tire_psi_verified"], after["tire_wheel_in"], after["tire_model"]) == (115, True, None, "Work Series RHT 2")
+    for bad in ({"tire_psi": 0}, {"tire_count": 0}, {"tire_max_load_lb": -1}):
+        assert (await admin.put("/api/modules/rv_info/settings", json=bad)).status_code == 422

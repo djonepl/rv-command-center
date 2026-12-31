@@ -4,6 +4,15 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.56.0] - 2026-12-31
+RV tires on the Equipment page. No migration.
+
+### Added
+- **Tires** on *Equipment › RV*: manufacturer, model, size, load range and index, speed rating, maximum load, cold pressures, number of tires and wheel diameter. Admins change them with *Edit*. The recommended pressure says *Pending verification* until somebody ticks that it was verified.
+
+### Documentation
+- [docs/TPMS.md](docs/TPMS.md): what is known about reading live tire pressures from the Tire Linc PRO, and a read-only check for Argus. RVCC does not show live tire pressures yet.
+
 ## [0.55.0] - 2026-12-31
 Awnings: how far off an estimated position may be, and how good the estimates were. Monitoring only, nothing here can move an awning. No migration.
 

@@ -1284,6 +1284,7 @@ main:has(.cc-board) { max-width: 1680px; }
 .ri-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin-bottom: 14px; } .ri-grid > .tile { margin: 0; }
 .ri-specs { margin: 0; } .ri-specs > div { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; } .ri-specs > div + div { border-top: 1px solid var(--border); }
 .ri-specs dt { color: var(--muted); } .ri-specs dd { margin: 0; font-weight: 600; text-align: right; white-space: nowrap; }
+.ri-tires .ri-specs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(330px, 100%), 1fr)); gap: 0 32px; } .ri-tires .ri-specs > div { border-top: 1px solid var(--border); } .badge.ri-pending { color: var(--warn); border-color: var(--warn); }
 .ri-notes { white-space: pre-wrap; margin: 0; }
 .ri-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 0 18px; }
 .ri-form input:not([type=checkbox]), .ri-form textarea { width: 100%; min-width: 0; }
