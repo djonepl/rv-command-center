@@ -37,9 +37,13 @@ function timeLabel(ms: number, spanMs: number): string {
  * Small time-series line chart with one y axis, a recessive grid, a legend for 2+ series and a
  * crosshair tooltip. Gaps over `gapMs` break the line, so missing data is not drawn as a slope.
  */
-export function LineChart({ series, start, end, yMin, yMax, format, gapMs = 3 * 3600_000, label, height = H }: {
+export function LineChart({ series, start, end, yMin, yMax, format, gapMs = 3 * 3600_000, label, height = H, axis, tip, dots = false }: {
   series: Series[]; start: number; end: number; yMin: number; yMax: number; format: (v: number) => string; gapMs?: number; label: string;
   height?: number;
+  /** For an axis that is not a clock: what stands below it, and what the tooltip starts with. */
+  axis?: (x: number) => string; tip?: (x: number) => string;
+  /** Mark every reading, where they are few and the line between them is only a guess. */
+  dots?: boolean;
 }) {
   const H = height;
   const ref = useRef<SVGSVGElement>(null);
@@ -91,15 +95,16 @@ export function LineChart({ series, start, end, yMin, yMax, format, gapMs = 3 * 
             ))}
             {xTicks.map((t, i) => (
               <text key={t} x={x(t)} y={H - 6} textAnchor={i === 0 ? "start" : i === xTicks.length - 1 ? "end" : "middle"} className="pt-axis">
-                {timeLabel(t, end - start)}
+                {axis ? axis(t) : timeLabel(t, end - start)}
               </text>
             ))}
             {series.map((s) => <path key={s.key} d={path(s.points)} fill="none" stroke={s.color} strokeWidth="2" vectorEffect="non-scaling-stroke" strokeLinejoin="round" />)}
+            {dots && series.map((s) => s.points.map(([t, v]) => <circle key={`${s.key}-${t}`} cx={x(t)} cy={y(v)} r="4" fill={s.color} className="pt-dot" />))}
             {hover != null && hits.length > 0 && <line x1={x(hits[0].p![0])} x2={x(hits[0].p![0])} y1={PAD.t} y2={H - PAD.b} className="pt-cross" />}
           </svg>
           {hover != null && hits.length > 0 && (
             <div className="pt-tip small" style={{ left: `${(x(hits[0].p![0]) / W) * 100}%` }}>
-              <div className="muted">{new Date(hits[0].p![0]).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</div>
+              <div className="muted">{tip ? tip(hits[0].p![0]) : new Date(hits[0].p![0]).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</div>
               {hits.map(({ s, p }) => (
                 <div key={s.key}><i style={{ background: s.color }} />{s.name}: <strong>{format(p![1])}</strong></div>
               ))}

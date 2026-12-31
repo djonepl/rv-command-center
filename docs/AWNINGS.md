@@ -46,6 +46,16 @@ On December 31, 2026 every first run took longer than the ones right after it, b
 
 RVCC does not use a separate travel time for first runs yet. That needs about three of them per direction, on different days.
 
+### Motor load
+**Awnings › Motor load** shows what the controller reported about the motor in each run: the load over time, the RV's voltage below it, and the run before in the same direction for comparison. It needs revision rvcc11 or later of the [OneControl test copy](../integrations/onecontrol/README.md) on Argus. RVCC takes the finished runs from the awning sensor and keeps them for good. The sensor carries the last five, so more than five runs of one awning while RVCC is off leave a gap. Runs from before rvcc11 are not there.
+
+- **Usual load:** the middle of the reports, without the first second and the last report.
+- **Load rose at the end:** the last report, at most a second before the stop, was at least 1.5 times the usual load. On December 31, 2026 it was about three times. The 1.5 is a starting value.
+- **Went on after:** the motor ran on in the same direction within 5 seconds, so the switch was let go in between. Those runs are counted apart.
+- **Usual load lately** compares the latest three runs with those before, once there are three of each. It sends no alert.
+
+The values are very likely amps, but not checked with a meter. **A rise at the end never confirms that an awning is in.** An obstacle or wind can do the same, so no position, confidence, travel time or travel check changes because of it, and nothing stops or moves a motor.
+
 **Replacing older measurements.** After a repair, or when the speed has changed, start a calibration and measure two cycles. When the uninterrupted runs of that calibration agree within 5% in each direction (after a rest measure three, because the slower first one is kept apart), **Use only this calibration** takes the place of all earlier measurements. **Combine with earlier ones** counts them together, as before. The earlier measurements and travel times stay in the lists, marked as replaced, and ticking one counts it again.
 
 | | Shows |
@@ -152,6 +162,12 @@ Not offered: movement started by weather, by voice, by presence, by a single tap
 
 ## Going back
 **Just switch it off:** turn off **Awnings** under **Modules**. The page, messages and the travel check disappear, the history stays. The refusals above stay on.
+
+**Return to 0.60.0.** The motor load history is lost, everything else stays:
+1. Make a database backup.
+2. Revert the 0.61.0 pull request on `main`, but do not update yet.
+3. On the server: `docker exec rvcc-api-1 alembic downgrade 0042`. Do not restart the stack in between.
+4. Run `rvcc-update`.
 
 **Return to 0.59.0.** Revert the 0.60.0 pull request on `main` and run `rvcc-update`. There is nothing to do in the database.
 

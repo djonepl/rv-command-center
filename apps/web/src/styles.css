@@ -294,6 +294,7 @@ button.link { background: none; border: 0; color: var(--accent-2); text-align: l
 .pt-chart-empty { height: 200px; display: grid; place-items: center; margin: 0; }
 .pt-grid { stroke: var(--border); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .pt-axis { fill: var(--muted); font-size: 11px; }
+.pt-dot { stroke: var(--panel); stroke-width: 2; }
 .pt-cross { stroke: var(--muted); stroke-width: 1; vector-effect: non-scaling-stroke; stroke-dasharray: 3 3; }
 .pt-legend { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
 .pt-legend i, .pt-tip i { display: inline-block; width: 12px; height: 3px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }

@@ -87,6 +87,24 @@ Looked for before any hardware is added. **The board very probably reports the c
 - **It is not an endpoint sensor.** A motor report can come more than 4 seconds after the one before, so a short peak at the end can be missed. An obstacle, a gust on the fabric or a cold motor also raise the current.
 - **It does not answer the open question.** A current says what the motor drew when the report was made, not whether the board switches off when commands stop.
 
+### What A15 showed
+The figures are in [BASELINE.md](BASELINE.md#motor-load-short-stops-and-a-silent-gateway-a15).
+
+**Is it the motor current? Very likely, not proven.**
+- *For it:* about 5 A in the middle of a retraction and 15.6 to 17.2 A at the end, in all four. The other project saw about 6 and 14 A for its awning. The value sits where that project reads the current of the same type of output. The lights of this RV fit too. The voltage stayed at 13.75 V or more, so the rise is not a weak supply.
+- *Against calling it proven:* nobody has compared it with a meter. The scale could be off, and the value could be a mean over some time. A clamp meter on one motor wire, once in the middle of a run, settles it.
+
+**The rise at the end**
+- All four retractions to the end show it, about three times the running value. The two that were let go on the way do not: 5.12 and 5.21 A.
+- It fits an awning that has reached its stop. It fits an obstacle, a jammed arm or a gust as well, so it is **no proof of "retracted"**. Four retractions of two awnings on one day are few.
+- **Who stopped the motor is open, and worth knowing.** All four stops came 0.24 to 0.28 s after the high report. That is very regular for a hand on a switch. One explanation is that the board cuts the output itself: for the M Series Lippert documents a limit that can be set from 1 to 15 A, and all four values are above 15. Another is that the gateway always reports shortly before a stop. The raw reports of the two short stops can tell these apart, and so can Luke: was the switch still held when the motor stopped?
+- Even if the board does cut at high load, **that is not the cutoff this project needs.** It says nothing about lost commands or a lost connection.
+
+**Position and maintenance**
+- *Position:* a rise at the end, at about the expected time, is a second sign besides the running time. At most it could one day support the estimate. It must not replace a look, and RVCC changes no position or confidence by it.
+- *Maintenance:* this is where it can help most. A usual load that creeps up points to dry arms, a stiff gearbox or a tired motor. RVCC compares the latest three runs with those before, once there are three on each side. It sends no alert, because the normal spread is not known yet.
+- *Protection by current* is not built, and not planned here.
+
 No decision uses these values. In the diagnostics they stand under `unverified`, next to the report as it came, so that another reading stays possible.
 
 ## Lamp test at the board

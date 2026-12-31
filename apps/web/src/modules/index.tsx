@@ -22,6 +22,7 @@ import { EmailReportsPage } from "./email_reports/EmailReportsPage";
 import { AwningsPage } from "./awnings/AwningsPage";
 import { ControlPage } from "./awnings/ControlPage";
 import { CalibrationPage } from "./awnings/CalibrationPage";
+import { LoadPage } from "./awnings/LoadPage";
 import { WaterPage } from "./water/WaterPage";
 import { PresencePage } from "./presence/PresencePage";
 import { NotificationsPage } from "./notifications/NotificationsPage";
@@ -44,7 +45,7 @@ export const modulePages: Record<string, { path: string; element: ReactNode }[]>
   propane: [{ path: "/propane", element: <PropanePage /> }],
   // /solar is the 0.9.0 address, kept for bookmarks and wall tablets.
   compass: [{ path: "/lighting", element: <LightingPage /> }, { path: "/tanks", element: <TanksPage /> }, { path: "/compass", element: <CompassPage /> }],
-  awnings: [{ path: "/awnings", element: <AwningsPage /> }, { path: "/awnings/calibration", element: <CalibrationPage /> }, { path: "/awnings/control", element: <ControlPage /> }],
+  awnings: [{ path: "/awnings", element: <AwningsPage /> }, { path: "/awnings/calibration", element: <CalibrationPage /> }, { path: "/awnings/load", element: <LoadPage /> }, { path: "/awnings/control", element: <ControlPage /> }],
   water: [{ path: "/water", element: <WaterPage /> }],
   shopping: [{ path: "/shopping", element: <ShoppingPage /> }],
   cameras: [{ path: "/cameras", element: <CamerasPage /> }],

@@ -19,6 +19,15 @@ State: December 31, 2026. Kinds of evidence are kept apart: **documented** by Li
 
 So the "about one second" in the integration's source is neither confirmed nor ruled out for this gateway.
 
+### The silence of 2.366 seconds
+A hold ends when the gateway has said nothing at all for **1.5 seconds** (`ANSWER_S`). That number came from the recording of the factory app, where the longest silence was 0.390 s. With Home Assistant connected and the factory switch, A15 found **2.366 s**.
+
+- **Why they differ is not known.** In the recording the app sent a command every half second, so the gateway had something to do. With the switch nothing is sent to it. A second possibility is that Home Assistant itself was busy, or that Bluetooth handed the messages over late. rvcc10 kept only the longest silence, without its time.
+- **Reproduced in simulation,** for both awnings. With this silence during a hold, movement commands end 1.5 s after the last message, STOP goes out before the gateway is heard again, and nothing starts until that STOP is confirmed. The awning would stay partly out.
+- **A STOP pressed at the start of the silence** is sent at once. Its answer comes only at the end, 0.6 s before the guard reports an error. In a silence of 3.2 s the error comes.
+- **So the present limit is on the safe side, and stays.** What it costs is an early stop now and then. How often is not known.
+- **rvcc11 keeps every silence** from 1 second while a motor runs, and from 3 seconds at rest: when, which motor, which direction, how far into the run, what ended it, and how late Home Assistant itself was. The last one tells a silent gateway from a busy computer. A limit is only worth discussing after that, and best with the lamp and real commands (C2).
+
 ## Where each point stands
 | Point | State | Evidence |
 |---|---|---|
@@ -42,11 +51,12 @@ So the "about one second" in the integration's source is neither confirmed nor r
 | **Output goes off when the sender disappears** | **Open, decisive** | Not documented by Lippert. B1, B2 |
 | **Output goes off when the sender stays connected but silent** | **Open, decisive** | Not documented by Lippert. B3 |
 | A wall switch or the panel stops a running awning | **Open** | B4 |
-| Current of the awning motors | Very probably reported, **not yet seen** | Inference from the lights of this RV and from another project, [CONTROLLER.md](CONTROLLER.md#current-voltage-and-end-of-travel-in-the-existing-reports). A15 shows it |
+| Current of the awning motors | Very likely, not checked with a meter | Observed: about 5 A running, 15.6 to 17.2 A at the end of four retractions, [CONTROLLER.md](CONTROLLER.md#what-a15-showed) |
+| The gateway is never silent for 1.5 s while a motor runs | **No** | Observed: 2.366 s. A hold would end early, [see above](#the-silence-of-2366-seconds) |
 | End of travel and obstacles | Not detected by any software here | Somebody watches, and lets go |
 
 ## What is left, in this order
-1. **On Argus, read-only:** install rvcc10 (A13), a second connection without a restart (A5), one to two days of running (A10), rollback and back (A12), current and voltage in the reports (A15), short pauses with the switch (A9).
+1. **On Argus, read-only:** install rvcc11 (A13), a few runs to find the silences again, a second connection without a restart (A5), one to two days of running (A10), rollback and back (A12), short pauses with the switch (A9).
 2. **Open in the Bluetooth recording:** the points under A11. They can wait for C, where they are measured with the lamp.
 3. **The lamp test, B0 to B7. Decisive.** If the lamp stays on once, or longer than your limit, everything below falls away.
 4. **Your approval for a build that can send commands,** used with the lamp only. That build does not exist. Then C1 to C6.
@@ -66,13 +76,13 @@ Nothing here sends a motor command.
 - [x] **A6** Done on December 31, 2026, results in [BASELINE.md](BASELINE.md). With the **factory switch** and somebody watching, move each awning out and in for about ten seconds. Under `observed › runs`, the front one appears as 04:07 and the rear one as 04:06, in the right direction, and nothing else moved. `longest_gap_s` shows how often the gateway reports while a motor runs.
 - [x] **A7** `motor_commands_sent` is 0 in every file. So far it is.
 - [x] **A8** From rvcc5 on: `observed › reports_at_rest` lists both awnings, and `longest_gap_s` shows how long a motor at rest stays silent. A few seconds or less is needed. Found: 5.179 s (front) and 4.931 s (rear).
-- [ ] **A9 Does the gateway report a short stop?** With the factory switch, run one awning, let go for about half a second, and go on in the same direction. 10 times, with pauses up to about one second, and film it. Then count the *stopped* entries under `observed › changes`. If every pause is there, the recorded 1.207 s gap without a *stopped* is good evidence that the motor ran through it. If some are missing, that gap says nothing.
+- [ ] **A9 Does the gateway report a short stop?** With the factory switch, run one awning, let go for about half a second, and go on in the same direction. 10 times, with pauses up to about one second, and film it. Then count the *stopped* entries under `observed › changes`. If every pause is there, the recorded 1.207 s gap without a *stopped* is good evidence that the motor ran through it. If some are missing, that gap says nothing. **So far 2 of 10:** both accidental releases of A15, 0.274 and 0.426 s, were reported. They count, but they do not replace the test. A missed stop would not have been noticed, because nobody counted the releases. Both were the rear awning retracting, and none was near one second. Two out of two also fits a gateway that misses many: only ten out of ten makes it likely that at least three in four are seen. Still needed: at least eight more, counted and filmed, on both awnings and in both directions, some close to one second.
 - [ ] **A10 A day or two of running.** Leave the copy alone for 24 to 48 hours, then download the diagnostics **before** any restart. It shows the longest silence, lost connections, and whether the identity stays the same after each reconnection.
 - [ ] **A11 The Bluetooth recording once more.** Partly done, see [below](#a11-how-the-gateway-answers).
 - [ ] **A12 The way back.** Once on Argus: `rollback`, restart, `check` says *published 1.0.62, unchanged*, then install again.
-- [ ] **A13 The last reviewed revision, read-only on Argus.** rvcc5 is installed, rvcc10 is the latest. What C uses has to have run there first, with the same results.
+- [ ] **A13 The last reviewed revision, read-only on Argus.** rvcc10 is installed, rvcc11 is the latest. What C uses has to have run there first, with the same results.
 - [x] **A14 Reports during a full run.** Done on December 31, 2026, 16 full runs, results in [BASELINE.md](BASELINE.md). The longest gap was 4.781 s, 0.219 s below the limit. The limit stays, and [README.md](README.md) says what a later report does. With the factory switch and somebody watching, move each awning all the way out and in. `longest_gap_s` under `observed › runs` is compared with 5 seconds, the limit of the guard.
-- [ ] **A15 What the motor reports carry.** With rvcc10 installed and somebody watching, use the factory switch: each awning fully out and in after a long rest, for example overnight, and again within a few minutes. Then download the diagnostics before any restart. `observed › runs` has every report under `as_received`, a current and fault code under `unverified`, the voltage under `supply`, and `rested_s`. **The current counts as confirmed only if** it is near zero at rest, clearly above while running, and near zero again at *stopped*, in every run. Better still, compare once with a clamp meter on the motor's wire. Do not hold the switch at the end of the travel to get a higher value.
+- [ ] **A15 What the motor reports carry.** Measured on December 31, 2026, [BASELINE.md](BASELINE.md#motor-load-short-stops-and-a-silent-gateway-a15). Open: the values at rest from the file, and the clamp meter. With rvcc10 installed and somebody watching, use the factory switch: each awning fully out and in after a long rest, for example overnight, and again within a few minutes. Then download the diagnostics before any restart. `observed › runs` has every report under `as_received`, a current and fault code under `unverified`, the voltage under `supply`, and `rested_s`. **The current counts as confirmed only if** it is near zero at rest, clearly above while running, and near zero again at *stopped*, in every run. Better still, compare once with a clamp meter on the motor's wire. Do not hold the switch at the end of the travel to get a higher value.
 
 The file has no PIN, but it holds the gateway's Bluetooth address. Send it only here.
 
@@ -100,7 +110,7 @@ Recording of the factory app from December 30, 2026, front awning, decoded indep
 - [ ] Why the second movement has no answer: never sent, lost on the way, or lost in the decoding.
 - [ ] How the gateway treats a new id during a run, and whether the repetition with the same id is what keeps the motor on. Repeating looks like a "still there" signal, but that is **no evidence** for a cutoff.
 - [ ] Whether the answer to STOP means *received* or *carried out*. C2 shows it.
-- [x] The longest silence of the gateway while a motor runs: **0.390 s** extending, 0.330 s retracting, from the recording. The limit is 1.5 s. With Home Assistant connected instead of the app, rvcc9 can measure it.
+- [ ] The longest silence of the gateway while a motor runs: **0.390 s** extending, 0.330 s retracting, from the recording. With Home Assistant connected instead of the app it was **2.366 s**, above the limit of 1.5 s, [see above](#the-silence-of-2366-seconds).
 - [ ] Whether repeated commands arrive at all. They are sent without a receipt, and no answer shows it.
 - [ ] The rear awning, and commands sent by Home Assistant instead of the app. Neither is in the recording.
 - [ ] The integration counts its ids in the other byte than the app (`13 00` instead of `00 13`). The gateway should only send them back. Not tried with a motor.

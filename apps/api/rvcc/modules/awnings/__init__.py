@@ -41,8 +41,8 @@ from rvcc.modules.homeassistant import MODULE as HA
 from rvcc.modules.homeassistant import NotSetUp, connection_info, history_points
 from rvcc.modules.homeassistant import cache as ha_cache
 
-from . import accuracy, control, control_api, engine, protect, speed
-from .models import AwningCycle, AwningEvent, AwningMovement, AwningProfile, AwningState
+from . import accuracy, control, control_api, engine, load, protect, speed
+from .models import AwningCycle, AwningEvent, AwningLoad, AwningMovement, AwningProfile, AwningState
 
 log = logging.getLogger("rvcc.awnings")
 
@@ -255,6 +255,7 @@ async def _history(session: AsyncSession, registry, entity_id: str, since: datet
 # ---- following the motors ------------------------------------------------------------------------------------------
 _lock = asyncio.Lock()
 _saved: dict[str, datetime] = {}
+_loads_seen: dict[str, datetime] = {}  # the latest run whose load is written down
 
 
 async def profiles(session: AsyncSession) -> dict[tuple[str, str], AwningProfile]:
@@ -425,6 +426,18 @@ async def _row(session: AsyncSession, key: str) -> AwningState:
     return row
 
 
+async def _keep_loads(session: AsyncSession, key: str, attributes: dict | None, swap: bool) -> bool:
+    """Write down the finished runs the sensor carries, each once. True when there was a new one."""
+    found = {r.at: r for r in load.read(attributes)}
+    if not found or max(found) == _loads_seen.get(key):
+        return False
+    known = set((await session.execute(select(AwningLoad.started_at).where(AwningLoad.awning == key, AwningLoad.started_at.in_(found)))).scalars())
+    new = [r for at, r in found.items() if at not in known]
+    session.add_all(AwningLoad(id=uuid.uuid4(), awning=key, direction=r.direction(swap), started_at=r.at, seconds=r.seconds, data=r.data()) for r in new)
+    _loads_seen[key] = max(found)
+    return bool(new)
+
+
 async def process(session: AsyncSession, registry, now: datetime | None = None) -> bool:
     """Take the motors' states into account. True when something happened. While Home Assistant is not reachable nothing is
     assumed: what happened meanwhile comes from its history afterwards."""
@@ -453,7 +466,9 @@ async def process(session: AsyncSession, registry, now: datetime | None = None) 
             _store(session, key, effects)
             if news or now - _saved.get(key, now - SAVE_EVERY) >= SAVE_EVERY:
                 row.data, _saved[key] = st.dump(), now
-            any_news = any_news or news
+            e = cached.get(s.awning(key).entity_id or "")
+            loads = e is not None and e.present and await _keep_loads(session, key, e.attributes, s.awning(key).swap_directions)
+            any_news = any_news or news or loads
         await session.commit()
         return any_news
 
@@ -1061,6 +1076,23 @@ async def accuracy_report(key: Key, _: User = Depends(current_user), db: AsyncSe
     return {"items": items[:100], "all": _figures_out(r.all), "extend": _figures_out(r.extend), "retract": _figures_out(r.retract), "both": _figures_out(r.both),
             "not_seen": r.not_seen, "scale": round(r.scale, 2),
             "travel": {DIRECTIONS[d]: {"points": c.points, "needed": c.needed, "result": c.result, "bulge": _r(c.bulge)} for d, c in r.curves.items()}}
+
+
+LOADS = 60  # runs that go to the page
+
+
+@router.get("/{key}/loads")
+async def loads(key: Key, _: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict:
+    """The motor load of the latest runs. For looking at only: no position, confidence or travel time follows from it."""
+    rows = (await db.execute(select(AwningLoad).where(AwningLoad.awning == key).order_by(AwningLoad.started_at.desc()).limit(LOADS))).scalars().all()[::-1]
+    runs = [load.Run(x.direction, x.started_at, x.seconds, load.analyze(x.seconds, x.data)) for x in rows]
+    pauses = [load.went_on(r, runs[i + 1] if i + 1 < len(runs) else None) for i, r in enumerate(runs)]
+    items = [{"id": str(x.id), "at": x.started_at, "direction": DIRECTIONS[x.direction], "seconds": x.seconds, "ended_by": x.data.get("ended_by"),
+              "rested_s": x.data.get("rested_s"), "gap_s": x.data.get("gap_s"), "silence_s": x.data.get("silence_s"), "faults": x.data.get("faults") or [],
+              "amps": x.data.get("amps") or [], "volts": x.data.get("volts") or [], "usual": r.load.usual, "peak": r.load.peak, "end": r.load.end,
+              "end_before_s": r.load.end_before, "rise": r.load.rise, "volts_range": r.load.volts, "went_on_after_s": pause}
+             for x, r, pause in zip(rows, runs, pauses, strict=True)][::-1]
+    return {"items": items, "summary": {name: vars(load.summarize(runs, d)) for d, name in DIRECTIONS.items()}, "rise_factor": load.RISE}
 
 
 class Choice(BaseModel):

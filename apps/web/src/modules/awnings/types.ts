@@ -93,3 +93,16 @@ export interface CommandItem {
   id: string; at: string; awning: Key | "both"; action: "arm" | "retract" | "stop"; outcome: string; outcome_text: string | null; by: string | null;
   practice: boolean | null; seconds: number | null; stop_confirmed: boolean | null; why: string | null;
 }
+
+/** One run with what the controller reported about the motor's load. Pairs are [seconds since the start, value]. */
+export interface LoadRun {
+  id: string; at: string; direction: Direction; seconds: number; ended_by: string; rested_s: number | null; gap_s: number | null; silence_s: number | null;
+  faults: number[]; amps: [number, number | null][]; volts: [number | null, number][];
+  usual: number | null; peak: number | null; end: number | null; end_before_s: number | null; volts_range: [number, number] | null;
+  rise: boolean | null; // null: cannot be told
+  went_on_after_s: number | null; // the switch was let go in between
+}
+export interface LoadSummary {
+  runs: number; interrupted: number; interrupted_rise: number; others: number; others_rise: number; usual: number | null; before: number | null; change: number | null;
+}
+export interface Loads { items: LoadRun[]; summary: Record<Direction, LoadSummary>; rise_factor: number }

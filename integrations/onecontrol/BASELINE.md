@@ -81,6 +81,30 @@ Each series compared with the middle of its later runs:
 - **Not known:** why. A cold motor and gearbox, stiff fabric and battery voltage all fit. The later runs are few: three and three in front, one and one in the rear.
 - **It matters in daily use,** where nearly every movement is a first one. [docs/AWNINGS.md](../../docs/AWNINGS.md#the-first-run-after-a-rest) says what RVCC does about it.
 
+## Motor load, short stops and a silent gateway (A15)
+Read by rvcc10 on December 31, 2026, all movements with the factory switch. **These are the figures Luke read from the diagnostics.** The file itself has not been analyzed here yet, so what lies between them is not known.
+
+| Retraction to the end | Highest value | Before *stopped* |
+|---|---|---|
+| Front, 1 | 16.17 A | 0.279 s |
+| Front, 2 | 15.55 A | 0.238 s |
+| Rear, 1 | 17.19 A | 0.270 s |
+| Rear, 2 | 16.74 A | 0.240 s |
+
+| Rear, switch let go by accident | Ran | Stood still | Ran on | Last value before |
+|---|---|---|---|---|
+| First | 13.113 s | 0.274 s | 17.696 s | 5.12 A |
+| Second | 0.987 s | 0.426 s | 28.407 s | 5.21 A |
+
+| | |
+|---|---|
+| Voltage of the RV while running | 13.75 to 14.125 V |
+| Longest time between two reports of a running motor | 4.652 s. The longest so far stays 4.781 s |
+| **Longest silence of the whole gateway while a motor ran** | **2.366 s** |
+| Motor reports, lost connections, motor commands sent | 156, 0, 0 |
+
+What follows from it is in [CONTROLLER.md](CONTROLLER.md#what-a15-showed) and [VALIDATION.md](VALIDATION.md#the-silence-of-2366-seconds).
+
 **What the rows say.** They differ in one byte, `01` and `02`. The rest, with the address `000000363746`, is the same, so both awnings appear to be outputs 1 and 2 of one controller. This reading of the bytes is an assumption from the format. A second project describes the same layout, see [CONTROLLER.md](CONTROLLER.md). If it is right, the row recognizes a replaced controller and swapped output numbers. It **cannot** show which physical awning is wired to an output. Only moving each one with the factory switch does (A6 in [VALIDATION.md](VALIDATION.md)).
 
 **How it is used.** The values are in `motor_approval.py` as `BASELINE`. That is a record, **not an approval**: movement stays off, and no awning is approved. From rvcc6 on, the diagnostics compare the RV with it, and an approval that differs from it is ignored.
