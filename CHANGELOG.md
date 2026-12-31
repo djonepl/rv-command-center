@@ -7,6 +7,15 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 ### Added
 - `integrations/onecontrol`: patch for the OneControl integration on Argus, with installation, rollback and a validation checklist. It only watches the motors and checks the identity of the awnings, and sends no motor command. Revision rvcc5 corrects the STOP confirmation for a later build and the configuration check before installing. Revision rvcc6 records the identities of this RV and waits for its real reporting rate. Revision rvcc7 reports an unacknowledged STOP after a fixed time, however slow Bluetooth is, and keeps sending it until it is confirmed. Revision rvcc8 adds the measurements with the factory switches and ends a hold that no report confirms. Revision rvcc9 no longer waits for answers to movement commands, which the gateway does not give while a motor runs. RVCC itself does not change. Revision rvcc10 records motor reports as received, with voltage and rest time, to find out whether they carry the motor current. Revision rvcc11 keeps each longer silence of the gateway with motor and direction, and gives the awning sensors their last runs.
 
+## [0.63.0] - 2026-12-31
+RV tires on the Equipment page. No migration.
+
+### Added
+- **Tires** on *Equipment › RV*: manufacturer, model, size, load range and index, speed rating, maximum load, cold pressures, number of tires and wheel diameter. Admins change them with *Edit*. The recommended pressure says *Pending verification* until somebody ticks that it was verified.
+
+### Documentation
+- [docs/TPMS.md](docs/TPMS.md): what is known about reading live tire pressures from the Tire Linc PRO, and a read-only check for Argus. RVCC does not show live tire pressures yet.
+
 ## [0.62.0] - 2026-12-31
 The stair lights, in Lighting and for Atlas. Set-up: nothing when `light.stair_lights`, its three lights and `timer.stair_manual` exist in Home Assistant. Place them on the plan with *Lighting › Place icons*. See [docs/COMPASS.md](docs/COMPASS.md#stair-lights-0620). Migration 0043.
 

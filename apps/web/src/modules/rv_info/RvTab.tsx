@@ -2,7 +2,8 @@ import { useState } from "react";
 import { useMe } from "../../core/hooks";
 import { atLeast } from "../../core/types";
 import { useCCSettings } from "../control_center/data";
-import { size, useRvInfo, volume, weight } from "./data";
+import type { Units } from "../control_center/format";
+import { size, useRvInfo, volume, weight, type RvInfo } from "./data";
 import { RvInfoEditor } from "./RvInfoEditor";
 
 type Row = [string, string | null];
@@ -14,6 +15,31 @@ function Specs({ title, rows }: { title: string; rows: Row[] }) {
     <section className="tile">
       <h3>{title}</h3>
       <dl className="ri-specs">{filled.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+    </section>
+  );
+}
+
+const psi = (v: number | null) => (v === null ? null : `${v} PSI`);
+
+/** Every row shows, as on the Truck tab: what is missing says so. */
+function Tires({ info: t, units }: { info: RvInfo; units: Units }) {
+  const rows: Row[] = [
+    ["Manufacturer", t.tire_make], ["Model", t.tire_model], ["Size", t.tire_size], ["Load range", t.tire_load_range], ["Load index", t.tire_load_index],
+    ["Speed rating", t.tire_speed_rating], ["Maximum load per tire (single)", t.tire_max_load_lb === null ? null : weight(t.tire_max_load_lb, units)],
+    ["Maximum cold pressure", psi(t.tire_max_psi)], ["Recommended cold pressure", psi(t.tire_psi)],
+    ["Number of tires", t.tire_count === null ? null : String(t.tire_count)], ["Wheel diameter", t.tire_wheel_in === null ? null : `${t.tire_wheel_in} in`],
+  ];
+  return (
+    <section className="tile ri-tires">
+      <h3>Tires</h3>
+      <dl className="ri-specs eq-specs">
+        {rows.map(([k, v]) => (
+          <div key={k}>
+            <dt>{k}</dt>
+            <dd>{v ? <>{v}{k === "Recommended cold pressure" && !t.tire_psi_verified && <span className="badge eq-src ri-pending">Pending verification</span>}</> : <span className="eq-missing">Not entered</span>}</dd>
+          </div>
+        ))}
+      </dl>
     </section>
   );
 }
@@ -47,6 +73,7 @@ export function RvTab() {
             <Specs title="Tanks" rows={[["Fresh water", volume(info.fresh_gal, units)], ["Gray water", volume(info.gray_gal, units)], ["Black water", volume(info.black_gal, units)], ["Propane", info.propane]]} />
             <Specs title="Inside" rows={[["Interior height", size(info.interior_height_in, units)], ["Slideouts", info.slideouts === null ? null : String(info.slideouts)], ["Sleeps up to", info.sleeps === null ? null : String(info.sleeps)]]} />
           </div>
+          <Tires info={info} units={units} />
           {info.notes && <section className="tile"><h3>Notes</h3><p className="ri-notes">{info.notes}</p></section>}
         </>
       )}

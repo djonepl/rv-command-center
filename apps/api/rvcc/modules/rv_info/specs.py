@@ -51,6 +51,20 @@ class RvInfoSettings(BaseModel):
     sleeps: int | None = Field(9, ge=0, le=50, title="Sleeps up to")
     notes: str = Field("", max_length=2000, title="Notes")
 
+    # The tires on the RV when this was added. Only entered figures: nothing here reads the tire pressure sensors.
+    tire_make: str = text("Tire manufacturer", default="Cooper")
+    tire_model: str = text("Tire model", default="Work Series RHT 2")
+    tire_size: str = text("Tire size", 40, "215/75R17.5")
+    tire_load_range: str = text("Tire load range", 20, "H")
+    tire_load_index: str = text("Tire load index", 20, "135/133L")
+    tire_speed_rating: str = text("Tire speed rating", 40, "L (75 MPH)")
+    tire_max_load_lb: float | None = Field(4805, gt=0, le=20_000, title="Maximum load per tire, single (lb)")
+    tire_max_psi: float | None = Field(123, gt=0, le=200, title="Maximum cold tire pressure (psi)")
+    tire_psi: float | None = Field(123, gt=0, le=200, title="Recommended cold tire pressure (psi)")
+    tire_psi_verified: bool = Field(False, title="The recommended cold pressure was verified")
+    tire_count: int | None = Field(4, ge=1, le=20, title="Number of tires")
+    tire_wheel_in: float | None = Field(17.5, gt=0, le=40, title="Wheel diameter (inches)")
+
 
 Source = Literal["label", "measured", "published"]
 

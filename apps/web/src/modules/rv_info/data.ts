@@ -24,6 +24,19 @@ export interface RvInfo {
   slideouts: number | null;
   sleeps: number | null;
   notes: string;
+  tire_make: string;
+  tire_model: string;
+  tire_size: string;
+  tire_load_range: string;
+  tire_load_index: string;
+  tire_speed_rating: string;
+  tire_max_load_lb: number | null;
+  tire_max_psi: number | null;
+  tire_psi: number | null;
+  /** False = the recommended pressure still has to be checked. */
+  tire_psi_verified: boolean;
+  tire_count: number | null;
+  tire_wheel_in: number | null;
 }
 
 /** Under "cc", so a settings change on one screen refreshes the others. */
