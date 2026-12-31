@@ -1,0 +1,83 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RVCC <rvcc@localhost>
+Date: Thu, 31 Dec 2026 16:05:39 +0000
+Subject: [PATCH] Tests: motor reports disappear while the gateway goes on
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_019aVcQNS34MqYtNGMKgjs8p
+---
+ tests/test_recorded_commands.py | 40 ++++++++++++++++++++++++++++++++-
+ 1 file changed, 39 insertions(+), 1 deletion(-)
+
+diff --git a/tests/test_recorded_commands.py b/tests/test_recorded_commands.py
+index 6e090ef..1590d4a 100644
+--- a/tests/test_recorded_commands.py
++++ b/tests/test_recorded_commands.py
+@@ -24,6 +24,8 @@ RECORDED = {
+     "extension": (0.493, 4.796, 0.049, 0.077, 0.377),
+     "retraction": (0.637, 5.967, None, 0.100, 0.430),
+ }
++# Longest time between any two messages from the gateway in the same recording.
++SILENCE = {"extension": 0.389944, "retraction": 0.329896}
+ 
+ 
+ class Recorded:
+@@ -32,6 +34,7 @@ class Recorded:
+     def __init__(self, rig, name: str) -> None:  # noqa: F811
+         self.rig, self.guard = rig, rig.c.motor_guard
+         self.moving, _held, self.moved, self.taken, self.stopped = RECORDED[name]
++        self.silence = SILENCE[name]
+         self.sent: list[tuple[float, bytes]] = []
+         rig.c._client.write_gatt_char = self.write
+ 
+@@ -56,7 +59,7 @@ class Recorded:
+ 
+     def again(self) -> None:
+         self.guard.on_frame()
+-        asyncio.get_running_loop().call_later(1.0, self.again)
++        asyncio.get_running_loop().call_later(self.silence, self.again)
+ 
+     def moves(self) -> list[bytes]:
+         return [r for _t, r in self.sent if r[5] == 0x83]
+@@ -197,3 +200,38 @@ def test_the_read_only_copy_measures_how_long_the_gateway_is_silent(rig) -> None
+     run(go())
+     assert guard.observer.report()["longest_silence"] == {"at_rest_s": 1.2, "running_s": 0.7}
+     assert rig.writes == []
++
++
++@pytest.mark.parametrize("name", RECORDED)
++def test_the_hold_ends_when_only_the_motor_reports_disappear(rig, monkeypatch, name) -> None:  # noqa: F811
++    """Independent review of rvcc9: the gateway goes on talking, but no longer about the motor.
++
++    The person keeps holding.  STOP was seen at 5.65 s for the retraction: 0.637 s to the only
++    report, MOVING_S, and up to WATCH_S until the next look.
++    """
++    approve(rig, monkeypatch)
++    gateway = Recorded(rig, name)
++    gateway.still = lambda: None
++
++    async def go():
++        clock = asyncio.get_running_loop().time
++        started = clock()
++        with pytest.raises(MotorDenied):
++            await gateway.hold(20.0)
++        first = next(t for t, r in gateway.sent if r[5] == 0x80) - started
++        limit = gateway.moving + mg.MOVING_S
++        assert limit <= first <= limit + 2 * mg.WATCH_S
++        assert max(t for t, r in gateway.sent if r[5] == 0x83) - started <= first
++        assert clock() - rig.c.motor_guard._heard <= gateway.silence  # it was never silent
++        await denied(rig.c.async_cover_hold(T, FRONT, 2, 1.0))
++
++    run(go())
++
++
++def test_the_silence_limit_fits_the_recording() -> None:
++    assert mg.ANSWER_S > 3 * max(SILENCE.values())
++
++
++def test_the_limit_for_motor_reports_is_neither_too_short_nor_too_long() -> None:
++    """Longest measured: 3.604 s while running.  At rest it grew from 4.178 to 5.179 s."""
++    assert 3.604 * 1.25 < mg.MOVING_S <= 5.0
+-- 
+2.43.0
+

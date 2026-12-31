@@ -11,6 +11,7 @@ A patch for the Home Assistant integration [OneControl 1.0.62](https://github.co
 | `patches/0005-…` | Revision rvcc7: fixed deadline for an unacknowledged STOP, with tests |
 | `patches/0006-…` | Revision rvcc8: the factory switch measurements, with tests |
 | `patches/0007-…` | Revision rvcc9: how the gateway answers movement commands, with tests |
+| `patches/0008-…` | Tests only, after the independent review of rvcc9. The installed files stay the same |
 | `stock-1.0.62.sha256`, `patched-….sha256`, `earlier-….sha256` | Checksums of every file: published, this revision, earlier ones |
 | `build.sh` | Gets the published 1.0.62, checks it, applies the patches, makes the file for Argus |
 | `argus.sh` | `check`, `install` and `rollback` on Argus |
@@ -58,7 +59,12 @@ rvcc9 corrects a wrong assumption about answers. rvcc8 expected an answer to eve
 
 **One thing got weaker, and cannot be avoided:** nothing tells the guard any more whether its repeated commands arrive. It sees only what the gateway reports about the motor.
 
-The read-only part now measures the longest time without any message from the gateway, at rest and while a motor runs (`observed › longest_silence`). The 1.5 seconds depend on it.
+The read-only part now measures the longest time without any message from the gateway, at rest and while a motor runs (`observed › longest_silence`). The 1.5 seconds depend on it. In the recording of the factory app it was 0.390 seconds at most.
+
+**Why the limit for motor reports stays at 5 seconds.** When the gateway goes on talking but no longer about the motor, a hold ends 5 seconds after the last *retracting* report: at 5.65 seconds in the independent simulation, now a test.
+- **Not shorter:** reports of a running motor came up to 3.604 seconds apart, in only four runs of 4 to 6 seconds. At rest the longest gap grew from 4.18 to 5.18 seconds with more reports. So 4 seconds would probably end good holds, to gain one second.
+- **Not longer:** that would lengthen the time in which nobody but the person watching knows what the motor does.
+- **It is a backup.** Letting go ends the hold at once. If full-length runs (A14) show gaps near 5 seconds, a hold would stop early, which is the safe side. Then the limit is looked at again.
 
 Every diagnostic build keeps movement off, and `build.sh` refuses to build anything else.
 

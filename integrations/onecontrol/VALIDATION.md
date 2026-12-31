@@ -60,6 +60,7 @@ Nothing here sends a motor command.
 - [ ] **A11 The Bluetooth recording once more.** Partly done, see [below](#a11-how-the-gateway-answers).
 - [ ] **A12 The way back.** Once on Argus: `rollback`, restart, `check` says *published 1.0.62, unchanged*, then install again.
 - [ ] **A13 The last reviewed revision, read-only on Argus.** rvcc5 is installed. What C uses has to have run there first, with the same results.
+- [ ] **A14 Reports during a full run.** With the factory switch and somebody watching, move each awning all the way out and in. `longest_gap_s` under `observed › runs` has to stay clearly below 5 seconds, the limit of the guard. So far 3.604 s, from short runs only.
 
 The file has no PIN, but it holds the gateway's Bluetooth address. Send it only here.
 
@@ -87,7 +88,7 @@ Recording of the factory app from December 30, 2026, front awning, decoded indep
 - [ ] Why the second movement has no answer: never sent, lost on the way, or lost in the decoding.
 - [ ] How the gateway treats a new id during a run, and whether the repetition with the same id is what keeps the motor on. Repeating looks like a "still there" signal, but that is **no evidence** for a cutoff.
 - [ ] Whether the answer to STOP means *received* or *carried out*. C2 shows it.
-- [ ] The longest silence of the gateway while a motor runs. The recording can show it, or rvcc9 with the factory switches.
+- [x] The longest silence of the gateway while a motor runs: **0.390 s** extending, 0.330 s retracting, from the recording. The limit is 1.5 s. With Home Assistant connected instead of the app, rvcc9 can measure it.
 - [ ] Whether repeated commands arrive at all. They are sent without a receipt, and no answer shows it.
 - [ ] The rear awning, and commands sent by Home Assistant instead of the app. Neither is in the recording.
 - [ ] The integration counts its ids in the other byte than the app (`13 00` instead of `00 13`). The gateway should only send them back. Not tried with a motor.
