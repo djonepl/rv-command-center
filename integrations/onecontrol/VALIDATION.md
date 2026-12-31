@@ -42,10 +42,10 @@ So the "about one second" in the integration's source is neither confirmed nor r
 Nothing here sends a motor command.
 
 - [x] **A1** `sh argus.sh check` says *published 1.0.62, unchanged*, options off.
-- [x] **A2** Installed, lights and tanks work, RVCC says *Connected*.
+- [ ] **A2** Installed, lights and tanks work, RVCC says *Connected*.
 - [x] **A3** Diagnostics downloaded: **Settings › Devices & services › OneControl › ⋮ › Download diagnostics**. `motor_validation › mode` is `read-only`.
 - [x] **A4** Every entry under `checks` is `pass`, apart from *same identity at every connection*, which needs A5. Any `fail` ends this route until it is explained.
-- [ ] **A5** `fingerprint` is `b3ecfb645c0f2086` after three restarts of Home Assistant and one power cycle of the gateway. Download the diagnostics before each restart, because it clears the log.
+- [ ] **A5** `fingerprint` is `b3ecfb645c0f2086` after three restarts of Home Assistant and one power cycle of the gateway. Download the diagnostics before each restart, because it clears the log. The check *same identity at every connection* also starts again then, so it passes only after a second full connection **without** a restart, for example after the power cycle.
 - [ ] **A6** With the **factory switch** and somebody watching, move each awning out and in for about ten seconds. Under `observed › runs`, the front one appears as 04:07 and the rear one as 04:06, in the right direction, and nothing else moved. `longest_gap_s` shows how often the gateway reports while a motor runs.
 - [ ] **A7** `motor_commands_sent` is 0 in every file.
 - [x] **A8** From rvcc5 on: `observed › reports_at_rest` lists both awnings, and `longest_gap_s` shows how long a motor at rest stays silent. A few seconds or less is needed. Found: 4.062 s and 4.178 s.
