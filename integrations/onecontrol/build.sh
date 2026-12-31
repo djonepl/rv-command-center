@@ -5,7 +5,7 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 out=${1:-$here/build}
 commit=3d5f3ca124601c2a87a9ecd40dfc66dd64275b92
-version=1.0.62+rvcc7
+version=1.0.62+rvcc8
 name=onecontrol-$version
 
 mkdir -p "$out"; out=$(cd "$out" && pwd)

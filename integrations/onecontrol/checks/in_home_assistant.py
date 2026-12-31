@@ -65,7 +65,8 @@ class Gateway:
         self.is_connected = False
 
 
-async def main(tree: Path, mode: str, out: Path) -> None:
+async def main(tree: Path, mode: str, out: Path, scenario=None, gateway_type=Gateway) -> None:
+    """With a scenario, that runs instead of the usual look around."""
     config = Path(tempfile.mkdtemp())
     shutil.copytree(tree / "custom_components", config / "custom_components")
     hass = HomeAssistant(str(config))
@@ -85,7 +86,7 @@ async def main(tree: Path, mode: str, out: Path) -> None:
         from custom_components.ha_onecontrol.protocol.cobs import CobsByteDecoder
 
         async def connect(c) -> None:
-            c._client = Gateway(c, CobsByteDecoder())
+            c._client = gateway_type(c, CobsByteDecoder())
             c._connected = c._authenticated = True
             c._process_frame(bytes([1, 6, 0, len(DEVICES), T]) + TABLE_CRC.to_bytes(4, "big") + META_CRC.to_bytes(4, "big"))
             await c._send_get_devices_request(T)
@@ -113,6 +114,9 @@ async def main(tree: Path, mode: str, out: Path) -> None:
         assert entry.state is ConfigEntryState.LOADED, (entry.state, entry.reason)
         c = hass.data[DOMAIN][entry.entry_id]
         gateway = c._client
+        if scenario is not None:
+            await scenario(hass, entry)
+            return
 
         # The factory app extends the front awning; the integration only watches.
         c._process_frame(bytes([0x0D, T, FRONT, 0xC2, 0xFF]))

@@ -13,7 +13,7 @@ State: December 31, 2026. Kinds of evidence are kept apart: **documented** by Li
 | 20:27:18.587 | Next extend command, 1.207 s after the first |
 
 - **Supported:** if that report was current, one command keeps the output on for at least 0.836 s.
-- **Not shown:** that the motor ran until 18.587. An output that went off after, say, one second would have been off for the last 0.2 s. The gateway may not report so short a stop. A6 below measures how often it reports.
+- **Not shown:** that the motor ran until 18.587. An output that went off after, say, one second would have been off for the last 0.2 s. **The gateway may not report so short a stop:** with the factory switches, reports of a running motor came up to 3.604 s apart. So the missing *stopped* in this gap proves nothing until A9 is done.
 - **Not shown:** that it ever goes off by itself. The gap fits a controller that expires after 1.3 seconds and one that never does.
 - If 17.380 was the first command of that press, the late report could also be a late start, and then the gap says less.
 
@@ -25,13 +25,15 @@ So the "about one second" in the integration's source is neither confirmed nor r
 | Addresses and functions of both awnings | Known | Observed: diagnostics, calibration |
 | Checksums and hardware rows of this RV | Known | Observed on Argus, [BASELINE.md](BASELINE.md) |
 | They stay the same after restarts | Known | Observed on Argus after several restarts. A second connection within one run of Home Assistant is still open, A5 |
-| Address and physical awning belong together | Partly | Observed for monitoring. A6 repeats it for this copy |
+| Address and physical awning belong together | Known | Observed with the factory switches, A6 |
 | Slides, leveling and other motors are refused | Done | Simulated |
 | No restart of a movement after reconnecting | Done | Simulated |
 | STOP is confirmed only after its acknowledgment, also with several at once and after an outage | Done, rvcc5 to rvcc7 | Simulated, with 200 random timings and the measured reporting rate. On the real controller: C |
 | An unacknowledged STOP is reported after 3 s, however slow Bluetooth is, goes on in the background, and blocks every start | Done in rvcc7 | Simulated: writes of 0 to 2 s, stuck writes, missed acknowledgments, lost connection. On the real controller: C6 |
+| A hold ends without *retracting* reports, at a *stopped* report, and when another motor starts | Done in rvcc8 | Simulated, with the four measured runs. The software sees these as late as the next report, up to 3.604 s so far |
+| Services, a lost connection, reloading and shutting down Home Assistant all end with STOP, and nothing resumes | Done | Simulated motors in Home Assistant 2026.12.3 (`checks/simulated_movement.py`) |
 | State reports are never more than 1 second late | **Open** | Longest seen: 0.836 s. The confirmation of STOP depends on it. C2 measures it |
-| A motor at rest keeps reporting | Known | Observed: longest silence 4.931 s in 315 reports. So a STOP can take about 6 s to be **confirmed**, longer if a report is missed. The STOP itself is sent at once |
+| A motor at rest keeps reporting | Known | Observed: longest silence 5.179 s. So a STOP can take about 6 s to be **confirmed**, longer if a report is missed. The STOP itself is sent at once |
 | The controller answers accepted commands | **Open** | C. The recording may already show it |
 | Factory app repeats and sends STOP on release | Known | Observed: Bluetooth recording |
 | **Output goes off when the sender disappears** | **Open, decisive** | B1, B2 |
@@ -46,10 +48,15 @@ Nothing here sends a motor command.
 - [ ] **A2** Installed, lights and tanks work, RVCC says *Connected*.
 - [x] **A3** Diagnostics downloaded: **Settings › Devices & services › OneControl › ⋮ › Download diagnostics**. `motor_validation › mode` is `read-only`.
 - [x] **A4** Every entry under `checks` is `pass`, apart from *same identity at every connection*, which needs A5. Any `fail` ends this route until it is explained.
-- [ ] **A5** Several restarts done, all the same. Open: the second connection and the power cycle. `fingerprint` is `b3ecfb645c0f2086` after three restarts of Home Assistant and one power cycle of the gateway. Download the diagnostics before each restart, because it clears the log. The check *same identity at every connection* also starts again then, so it passes only after a second full connection **without** a restart, for example after the power cycle.
-- [ ] **A6** With the **factory switch** and somebody watching, move each awning out and in for about ten seconds. Under `observed › runs`, the front one appears as 04:07 and the rear one as 04:06, in the right direction, and nothing else moved. `longest_gap_s` shows how often the gateway reports while a motor runs.
-- [ ] **A7** `motor_commands_sent` is 0 in every file.
-- [x] **A8** From rvcc5 on: `observed › reports_at_rest` lists both awnings, and `longest_gap_s` shows how long a motor at rest stays silent. A few seconds or less is needed. Found: 4.550 s (front) and 4.931 s (rear) in 315 reports each.
+- [ ] **A5** Several restarts done, all the same. Open: the second connection and the power cycle. `fingerprint` is `b3ecfb645c0f2086` after three restarts of Home Assistant and one power cycle of the gateway. Download the diagnostics before each restart, because it clears the log. The check *same identity at every connection* also starts again then, so it passes only after a second full connection **without** a restart, for example after the power cycle. Reloading OneControl in Home Assistant does not help, because it clears the log too.
+- [x] **A6** Done on December 31, 2026, results in [BASELINE.md](BASELINE.md). With the **factory switch** and somebody watching, move each awning out and in for about ten seconds. Under `observed › runs`, the front one appears as 04:07 and the rear one as 04:06, in the right direction, and nothing else moved. `longest_gap_s` shows how often the gateway reports while a motor runs.
+- [x] **A7** `motor_commands_sent` is 0 in every file. So far it is.
+- [x] **A8** From rvcc5 on: `observed › reports_at_rest` lists both awnings, and `longest_gap_s` shows how long a motor at rest stays silent. A few seconds or less is needed. Found: 5.179 s (front) and 4.931 s (rear).
+- [ ] **A9 Does the gateway report a short stop?** With the factory switch, run one awning, let go for about half a second, and go on in the same direction. 10 times, with pauses up to about one second, and film it. Then count the *stopped* entries under `observed › changes`. If every pause is there, the recorded 1.207 s gap without a *stopped* is good evidence that the motor ran through it. If some are missing, that gap says nothing.
+- [ ] **A10 A day or two of running.** Leave the copy alone for 24 to 48 hours, then download the diagnostics **before** any restart. It shows the longest silence, lost connections, and whether the identity stays the same after each reconnection.
+- [ ] **A11 The Bluetooth recording once more.** It exists already, so nothing has to move. It can show whether the gateway answers every movement and STOP command with *accepted*, how fast, and how long after STOP the *stopped* report comes. The guard depends on all three. Without that answer it would end every hold after 1.5 seconds.
+- [ ] **A12 The way back.** Once on Argus: `rollback`, restart, `check` says *published 1.0.62, unchanged*, then install again.
+- [ ] **A13 The last reviewed revision, read-only on Argus.** rvcc5 is installed. What C uses has to have run there first, with the same results.
 
 The file has no PIN, but it holds the gateway's Bluetooth address. Send it only here.
 
