@@ -1,0 +1,531 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RVCC <rvcc@localhost>
+Date: Thu, 31 Dec 2026 15:46:51 +0000
+Subject: [PATCH] Movement commands: one id for a hold, and no answer expected
+ before it ends
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_019aVcQNS34MqYtNGMKgjs8p
+---
+ .../ha_onecontrol/coordinator.py              |   1 +
+ custom_components/ha_onecontrol/manifest.json |   2 +-
+ .../ha_onecontrol/motor_guard.py              |  45 ++--
+ .../ha_onecontrol/motor_validation.py         |  12 ++
+ tests/test_awning_replay.py                   |  13 ++
+ tests/test_factory_switches.py                |  19 +-
+ tests/test_motor_guard.py                     |   3 +-
+ tests/test_recorded_commands.py               | 199 ++++++++++++++++++
+ 8 files changed, 272 insertions(+), 22 deletions(-)
+ create mode 100644 tests/test_recorded_commands.py
+
+diff --git a/custom_components/ha_onecontrol/coordinator.py b/custom_components/ha_onecontrol/coordinator.py
+index e746fb1..233bb61 100755
+--- a/custom_components/ha_onecontrol/coordinator.py
++++ b/custom_components/ha_onecontrol/coordinator.py
+@@ -5734,6 +5734,7 @@ class OneControlCoordinator(DataUpdateCoordinator[dict[str, Any]]):
+         # Track data freshness
+         self._last_event_time = time.monotonic()
+         self._last_frame_time = self._last_event_time
++        self.motor_guard.on_frame()
+ 
+         event_type = frame[0]
+ 
+diff --git a/custom_components/ha_onecontrol/manifest.json b/custom_components/ha_onecontrol/manifest.json
+index b4c7d15..a293528 100644
+--- a/custom_components/ha_onecontrol/manifest.json
++++ b/custom_components/ha_onecontrol/manifest.json
+@@ -33,5 +33,5 @@
+     "bleak-retry-connector>=3.1.0",
+     "ha-ble-pinning>=0.1.0,<1"
+   ],
+-  "version": "1.0.62+rvcc8"
++  "version": "1.0.62+rvcc9"
+ }
+diff --git a/custom_components/ha_onecontrol/motor_guard.py b/custom_components/ha_onecontrol/motor_guard.py
+index 08a3aa9..7ee8607 100644
+--- a/custom_components/ha_onecontrol/motor_guard.py
++++ b/custom_components/ha_onecontrol/motor_guard.py
+@@ -78,7 +78,11 @@ CLOSE_S = 8.0  # how long unloading waits for a confirmation
+ # A "stopped" report counts only when it comes more than this after the controller
+ # acknowledged the STOP.  A report sooner than that may be from before it.
+ CONFIRM_S = 1.0
+-ANSWER_S = 1.5  # a hold ends when the controller has answered nothing for this long
++# The gateway answers a movement command only when that command is over, or not at all
++# (recording of the factory app, 2026-12-31).  So an answer is no sign of life during a
++# hold.  Instead, within this time the awning has to be reported as retracting, and from
++# then on the gateway may never be silent for longer.
++ANSWER_S = 1.5
+ 
+ 
+ class MotorDenied(Exception):
+@@ -116,6 +120,7 @@ class MotorGuard:
+         self._last_stop = 0.0
+         self._status: dict[tuple[int, int], tuple[int, float]] = {}
+         self._answers: dict[int, int] = {}
++        self._heard = 0.0  # the last sign of life from the gateway, whatever it said
+         self._last_target: tuple[int, int] | None = None
+         self.last_denied: str | None = None
+         self.refused = self.motor_writes = 0
+@@ -123,6 +128,11 @@ class MotorGuard:
+ 
+     # ── What the gateway tells us ─────────────────────────────────────
+ 
++    def on_frame(self) -> None:
++        """Any complete message from the gateway."""
++        self._heard = time.monotonic()
++        self.observer.on_frame()
++
+     def on_device_rows(self, frame: bytes) -> None:
+         """Keep each GetDevices row as raw bytes, to recognise hardware later.
+ 
+@@ -151,7 +161,7 @@ class MotorGuard:
+ 
+     def on_status(self, table_id: int, device_id: int, status: int) -> None:
+         self.observer.on_status(table_id, device_id, status)
+-        now = time.monotonic()
++        now = self._heard = time.monotonic()
+         self._status[(table_id, device_id)] = (status, now)
+         if status not in STOPPED:
+             # Moving again, or still, well after a STOP was taken: that STOP proves nothing.
+@@ -183,8 +193,9 @@ class MotorGuard:
+                 del self._debts[address]
+ 
+     def on_answer(self, frame: bytes) -> None:
+-        """Remember the gateway's answer (0x81 accepted, 0x82 refused)."""
+-        if len(frame) >= 4 and frame[0] == 0x02 and frame[3] in (0x81, 0x82):
++        """Remember the gateway's answer: 0x81 done, 0x02 and 0x82 failed."""
++        if len(frame) >= 4 and frame[0] == 0x02 and frame[3] in (0x02, 0x81, 0x82):
++            self._heard = time.monotonic()
+             command = frame[1] | (frame[2] << 8)
+             stop = self._stops_sent.pop(command, None)
+             if stop is not None and frame[3] == 0x81:
+@@ -381,13 +392,12 @@ class MotorGuard:
+         ):
+             raise self._deny("a motor is moving or its state is not known")
+ 
+-    async def _write_move(self, address: tuple[int, int]) -> int:
++    async def _write_move(self, address: tuple[int, int], raw: bytes) -> None:
+         """Send one RETRACT. Never waits longer than the hold or WRITE_TIMEOUT_S.
+ 
+         A write that hangs may still land, even after it was cancelled.  Until it has
+         really ended, no STOP counts as confirmed.
+         """
+-        raw = self._c._cmd.build_action_hbridge(*address, 0x02)
+ 
+         def ended(task: asyncio.Task) -> None:
+             self._moving_write -= 1
+@@ -411,7 +421,6 @@ class MotorGuard:
+             task.result()
+         finally:
+             task.cancel()
+-        return raw[0] | (raw[1] << 8)
+ 
+     def _send_stop(self, address: tuple[int, int], since: float, pause: float) -> None:
+         """Start one STOP write if it is time for one. Never waits for it."""
+@@ -447,7 +456,11 @@ class MotorGuard:
+ 
+     async def _repeat(self, address: tuple[int, int]) -> None:
+         now = time.monotonic()
+-        end, sent, answered = now + MAX_RUN_S, [], now
++        end, self._heard = now + MAX_RUN_S, now
++        # One command for the whole hold, repeated with the same id, as the factory app does.
++        raw = self._c._cmd.build_action_hbridge(*address, 0x02)
++        command = raw[0] | (raw[1] << 8)
++        self._answers.pop(command, None)
+         started, moving_at = now, None
+         self._debts[address] = now
+         try:
+@@ -455,7 +468,7 @@ class MotorGuard:
+             while (now := time.monotonic()) < min(self._deadline, end):
+                 if now >= due:
+                     due = now + REPEAT_S
+-                    sent.append(await self._write_move(address))
++                    await self._write_move(address, raw)
+                 await asyncio.sleep(min(WATCH_S, max(0.0, self._deadline - time.monotonic())))
+                 status, at = self._status.get(address, (None, 0.0))
+                 if status == EXTENDING:
+@@ -464,17 +477,19 @@ class MotorGuard:
+                     moving_at = at
+                 elif moving_at is not None:
+                     raise MotorDenied("the awning reports that it has stopped")
++                elif time.monotonic() - started > ANSWER_S:
++                    raise MotorDenied("no report that the awning started")
+                 if time.monotonic() - (moving_at or started) > MOVING_S:
+                     raise MotorDenied("no report that the awning is retracting")
+                 if any(s not in STOPPED for a, (s, _at) in self._status.items() if a != address):
+                     raise MotorDenied("another motor is moving")
+-                answers = [self._answers.get(c) for c in sent]
+-                if 0x82 in answers:
++                answer = self._answers.get(command)
++                if answer == 0x81:
++                    raise MotorDenied("the controller says that the command is over")
++                if answer is not None:
+                     raise MotorDenied("the controller refused the command")
+-                if 0x81 in answers:
+-                    answered, sent = time.monotonic(), []
+-                elif time.monotonic() - answered > ANSWER_S:
+-                    raise MotorDenied("the controller does not answer")
++                if time.monotonic() - self._heard > ANSWER_S:
++                    raise MotorDenied("the gateway has gone silent")
+                 self._role_of(*address)
+         except Exception as exc:  # noqa: BLE001
+             self.last_denied = str(exc)
+diff --git a/custom_components/ha_onecontrol/motor_validation.py b/custom_components/ha_onecontrol/motor_validation.py
+index b5531e8..0f88df9 100644
+--- a/custom_components/ha_onecontrol/motor_validation.py
++++ b/custom_components/ha_onecontrol/motor_validation.py
+@@ -55,10 +55,20 @@ class MotorObserver:
+         self._state: dict[tuple[int, int], tuple[int, float]] = {}
+         self._open: dict[tuple[int, int], dict[str, Any]] = {}
+         self.idle: dict[str, dict[str, Any]] = {}  # reports of a motor that stands still
++        # Longest time without any message from the gateway, at rest and while a motor runs.
++        self.silence = {"at_rest_s": 0.0, "running_s": 0.0}
++        self._frame_at: float | None = None
+         self.links_lost = 0
+         self.fingerprints: dict[str, int] = {}  # value -> connections it was seen on
+         self._seen_now: set[str] = set()
+ 
++    def on_frame(self) -> None:
++        now = time.monotonic()
++        if self._frame_at is not None:
++            kind = "running_s" if self._open else "at_rest_s"
++            self.silence[kind] = max(self.silence[kind], round(now - self._frame_at, 3))
++        self._frame_at = now
++
+     def on_status(self, table_id: int, device_id: int, status: int) -> None:
+         address, now = (table_id, device_id), time.monotonic()
+         before = self._state.get(address)
+@@ -103,6 +113,7 @@ class MotorObserver:
+         for address in list(self._open):
+             self._close(address, "link lost, real end not known", now)
+         self._state.clear()
++        self._frame_at = None
+         self._seen_now.clear()
+ 
+     def report(self) -> dict[str, Any]:
+@@ -111,6 +122,7 @@ class MotorObserver:
+             "identity_fingerprints": dict(self.fingerprints),
+             # A STOP can only be confirmed if a motor at rest keeps reporting.
+             "reports_at_rest": dict(self.idle),
++            "longest_silence": dict(self.silence),
+             "runs": list(self.runs),
+             "changes": list(self.changes),
+         }
+diff --git a/tests/test_awning_replay.py b/tests/test_awning_replay.py
+index cc1286d..2a04982 100644
+--- a/tests/test_awning_replay.py
++++ b/tests/test_awning_replay.py
+@@ -33,6 +33,7 @@ class Gateway:
+         self.rig, self.expiry = rig, expiry
+         self.running: dict[int, float] = {}  # device -> when it was last commanded
+         self.log: list[tuple[float, int, bool]] = []
++        self.moving: bytes | None = None  # id of the movement command that is not over yet
+         rig.c._client.write_gatt_char = self.write
+ 
+     def _report(self, device: int, status: int, delay: float) -> None:
+@@ -64,7 +65,13 @@ class Gateway:
+                 self._report(device, code | 0x40, 0.0)
+                 self._again(device, code, run)
+ 
++        def other() -> None:  # tanks, lights and the rest go on
++            if device in self.running and len(self.log) == run and self.rig.c._connected:
++                self.rig.c.motor_guard.on_frame()
++                asyncio.get_running_loop().call_later(1.0, other)
++
+         asyncio.get_running_loop().call_later(WHILE_RUNNING, tell)
++        asyncio.get_running_loop().call_later(1.0, other)
+ 
+     def _expire(self, device: int, stamp: float) -> None:
+         if self.running.get(device) == stamp:
+@@ -75,6 +82,12 @@ class Gateway:
+         self.rig.writes.append((time.monotonic(), raw))
+         if raw[2] == 0x41:
+             self.command(raw[4], raw[5])
++            if raw[5] != 0x80:
++                self.moving = raw[:2]
++                return
++            if self.moving:  # as in the first recorded movement
++                self.rig.c.motor_guard.on_answer(bytes([2, *self.moving, 0x81]))
++                self.moving = None
+             self.rig.c.motor_guard.on_answer(bytes([2, raw[0], raw[1], 0x81]))
+ 
+     def ran(self, device: int) -> float:
+diff --git a/tests/test_factory_switches.py b/tests/test_factory_switches.py
+index cbd08ee..7ce005a 100644
+--- a/tests/test_factory_switches.py
++++ b/tests/test_factory_switches.py
+@@ -70,7 +70,12 @@ def test_the_diagnostics_show_the_four_runs_as_measured(rig, place) -> None:  #
+ 
+ 
+ class Finger:
+-    """Holds the button. The gateway accepts every command, reports are given by hand."""
++    """Holds the button. The gateway answers STOP only, reports are given by hand.
++
++    Something else is heard from it every second, unless ``quiet``.
++    """
++
++    quiet = False
+ 
+     def __init__(self, rig, motor: int) -> None:  # noqa: F811
+         self.rig, self.motor, self.denied = rig, motor, None
+@@ -79,14 +84,18 @@ class Finger:
+         async def write(_uuid, _data, response=False) -> None:
+             raw = rig.last_raw
+             rig.writes.append((asyncio.get_running_loop().time(), raw))
+-            guard.on_answer(bytes([2, raw[0], raw[1], 0x81]))
++            if raw[5] == 0x80:
++                guard.on_answer(bytes([2, raw[0], raw[1], 0x81]))
+ 
+         rig.c._client.write_gatt_char = write
+ 
+     async def hold(self, seconds: float) -> None:
+         clock = asyncio.get_running_loop().time
+-        end = clock() + seconds
++        end, heard = clock() + seconds, clock()
+         while clock() < end:
++            if not self.quiet and clock() - heard >= 1.0:
++                heard = clock()
++                self.rig.c.motor_guard.on_frame()
+             await self.rig.c.async_cover_hold(T, self.motor, 2, 1.0)
+             await asyncio.sleep(0.2)
+ 
+@@ -126,7 +135,7 @@ def test_a_hold_lasts_through_the_measured_gaps(  # noqa: F811
+ 
+ @pytest.mark.parametrize("before", [None, STOPPED])
+ def test_a_hold_ends_when_no_report_says_retracting(rig, monkeypatch, before) -> None:  # noqa: F811
+-    """The controller accepts every command, but nothing shows that the awning moves."""
++    """The gateway is there, but nothing shows that the awning moves."""
+     approve(rig, monkeypatch)
+     finger = Finger(rig, FRONT)
+ 
+@@ -139,7 +148,7 @@ def test_a_hold_ends_when_no_report_says_retracting(rig, monkeypatch, before) ->
+             if before is not None:
+                 status(rig, FRONT, before)
+         assert held.exception() is not None and rig.moves(0x80)
+-        assert mg.MOVING_S - 0.6 < finger.last(0x83) - started <= mg.MOVING_S + 0.1
++        assert mg.ANSWER_S - 0.6 < finger.last(0x83) - started <= mg.ANSWER_S + 0.1
+ 
+     run(go())
+ 
+diff --git a/tests/test_motor_guard.py b/tests/test_motor_guard.py
+index 51e1344..4c24a55 100644
+--- a/tests/test_motor_guard.py
++++ b/tests/test_motor_guard.py
+@@ -85,7 +85,8 @@ class Rig:
+         if self.silent or raw[2] != 0x41:
+             return
+         g = self.c.motor_guard
+-        g.on_answer(bytes([2, raw[0], raw[1], 0x81]))
++        if raw[5] == 0x80:  # a movement gets no answer while it goes on
++            g.on_answer(bytes([2, raw[0], raw[1], 0x81]))
+         g.on_status(raw[3], raw[4], {0x80: 0xC0, 0x82: 0xC2, 0x83: 0xC3}[raw[5]])
+ 
+     def moves(self, code: int = 0x83) -> list[int]:
+diff --git a/tests/test_recorded_commands.py b/tests/test_recorded_commands.py
+new file mode 100644
+index 0000000..6e090ef
+--- /dev/null
++++ b/tests/test_recorded_commands.py
+@@ -0,0 +1,199 @@
++"""The two movements in the Bluetooth recording of the factory app, decoded on 2026-12-30.
++
++One command id for a whole press.  The answer to the movement came 49 ms after STOP in the
++first one and never in the second.  STOP was answered both times.  In rvcc8 a hold ended after
++1.5 s because it waited for an answer to every movement command.
++Simulated clock and gateway only.
++"""
++
++from __future__ import annotations
++
++import asyncio
++
++import pytest
++
++from custom_components.ha_onecontrol import motor_guard as mg
++from custom_components.ha_onecontrol.motor_guard import MotorDenied
++
++from .test_factory_switches import RETRACT, STOPPED, status
++from .test_motor_guard import FRONT, T, approve, denied, rig, run  # noqa: F401
++
++# Seconds after the first command: moving reported, STOP.
++# Seconds after STOP: movement answered, STOP answered, stopped reported.
++RECORDED = {
++    "extension": (0.493, 4.796, 0.049, 0.077, 0.377),
++    "retraction": (0.637, 5.967, None, 0.100, 0.430),
++}
++
++
++class Recorded:
++    """Answers like the gateway in the recording.  The guard only retracts, so both do."""
++
++    def __init__(self, rig, name: str) -> None:  # noqa: F811
++        self.rig, self.guard = rig, rig.c.motor_guard
++        self.moving, _held, self.moved, self.taken, self.stopped = RECORDED[name]
++        self.sent: list[tuple[float, bytes]] = []
++        rig.c._client.write_gatt_char = self.write
++
++    async def write(self, _uuid, _data, response=False) -> None:
++        loop, raw = asyncio.get_running_loop(), self.rig.last_raw
++        first = not any(r[5] == raw[5] for _t, r in self.sent)
++        self.sent.append((loop.time(), raw))
++        if raw[5] == 0x83 and first:
++            loop.call_later(self.moving, status, self.rig, FRONT, RETRACT)
++            loop.call_later(self.moving + 3.604, self.still)  # the longest gap of the factory switches
++            self.again()
++        if raw[5] == 0x80:
++            loop.call_later(self.taken, self.guard.on_answer, bytes([2, *raw[:2], 0x81]))
++            if first:
++                loop.call_later(self.stopped, status, self.rig, FRONT, STOPPED)
++                if self.moved is not None:
++                    loop.call_later(self.moved, self.guard.on_answer, bytes([2, *self.moves()[-1][:2], 0x81]))
++
++    def still(self) -> None:
++        if not self.stops():
++            status(self.rig, FRONT, RETRACT)
++
++    def again(self) -> None:
++        self.guard.on_frame()
++        asyncio.get_running_loop().call_later(1.0, self.again)
++
++    def moves(self) -> list[bytes]:
++        return [r for _t, r in self.sent if r[5] == 0x83]
++
++    def stops(self) -> list[bytes]:
++        return [r for _t, r in self.sent if r[5] == 0x80]
++
++    async def hold(self, seconds: float) -> None:
++        clock = asyncio.get_running_loop().time
++        end = clock() + seconds
++        while (left := end - clock()) > 0:
++            await self.rig.c.async_cover_hold(T, FRONT, 2, 1.0)
++            await asyncio.sleep(min(0.2, left))
++
++
++@pytest.mark.parametrize("name", RECORDED)
++def test_a_hold_lasts_as_long_as_the_recorded_press(rig, monkeypatch, name) -> None:  # noqa: F811
++    approve(rig, monkeypatch)
++    gateway, held = Recorded(rig, name), RECORDED[name][1]
++
++    async def go():
++        clock = asyncio.get_running_loop().time
++        started = clock()
++        await gateway.hold(held)
++        assert not gateway.stops()  # nothing ended it early
++        times = [t for t, r in gateway.sent]
++        assert all(b - a < 0.61 for a, b in zip(times, times[1:])) and times[-1] - started > held - 0.61
++        assert len(set(gateway.moves())) == 1  # one id for the whole press, like the app
++        stop = asyncio.ensure_future(rig.c.async_cover(T, FRONT, 0))
++        await asyncio.sleep(0.45)
++        assert gateway.stops()[0][:2] != gateway.moves()[0][:2]
++        assert not stop.done()  # "stopped" came too soon after the answer to count
++        await asyncio.sleep(4.0)
++        status(rig, FRONT, STOPPED)
++        await stop
++        assert not rig.c.motor_guard._debts
++
++    run(go())
++
++
++def test_the_next_press_has_a_new_id(rig, monkeypatch) -> None:  # noqa: F811
++    approve(rig, monkeypatch)
++    gateway = Recorded(rig, "extension")
++
++    async def go():
++        for _ in range(2):
++            gateway.sent, before = [], gateway.moves()
++            await gateway.hold(1.0)
++            stop = asyncio.ensure_future(rig.c.async_cover(T, FRONT, 0))
++            await asyncio.sleep(2.0)
++            status(rig, FRONT, STOPPED)
++            await stop
++            await asyncio.sleep(1.1)
++            assert not before or before[0][:2] != gateway.moves()[0][:2]
++
++    run(go())
++
++
++def test_the_answer_to_the_movement_never_confirms_the_stop(rig, monkeypatch) -> None:  # noqa: F811
++    """In the first recorded movement it came after STOP, just before the answer to STOP."""
++    approve(rig, monkeypatch)
++    gateway = Recorded(rig, "extension")
++    gateway.taken = 3600.0  # STOP itself is never answered
++
++    async def go():
++        await gateway.hold(2.0)
++        stop = asyncio.ensure_future(rig.c.async_cover(T, FRONT, 0))
++        for _ in range(8):
++            await asyncio.sleep(0.5)
++            status(rig, FRONT, STOPPED)
++        with pytest.raises(mg.StopUnconfirmed):
++            await stop
++        assert rig.c.motor_guard._debts
++        await denied(rig.c.async_cover_hold(T, FRONT, 2, 1.0))
++
++    run(go())
++
++
++@pytest.mark.parametrize(("code", "reason"), [(0x81, "over"), (0x82, "refused"), (0x02, "refused")])
++def test_an_answer_during_the_hold_ends_it(rig, monkeypatch, code, reason) -> None:  # noqa: F811
++    """Never seen in the recording, so the careful reading: the command no longer runs."""
++    approve(rig, monkeypatch)
++    gateway = Recorded(rig, "retraction")
++
++    async def go():
++        held = asyncio.ensure_future(gateway.hold(5.0))
++        await asyncio.sleep(2.0)
++        rig.c.motor_guard.on_answer(bytes([2, *gateway.moves()[0][:2], code]))
++        count = len(gateway.moves())
++        await asyncio.sleep(0.1)
++        assert reason in rig.c.motor_guard.last_denied and gateway.stops()
++        with pytest.raises(MotorDenied):
++            await held
++        assert len(gateway.moves()) == count
++
++    run(go())
++
++
++@pytest.mark.parametrize("after", [0.0, 2.0])
++def test_a_silent_gateway_still_ends_the_hold_within_the_old_limit(rig, monkeypatch, after) -> None:  # noqa: F811
++    approve(rig, monkeypatch)
++    gateway = Recorded(rig, "retraction")
++    quiet = [False]
++    real = rig.c.motor_guard.on_frame
++    monkeypatch.setattr(rig.c.motor_guard, "on_frame", lambda: None if quiet[0] else real())
++
++    async def go():
++        clock = asyncio.get_running_loop().time
++        if after == 0.0:
++            gateway.moving, quiet[0] = 3600.0, True
++        held = asyncio.ensure_future(gateway.hold(8.0))
++        await asyncio.sleep(after)
++        quiet[0], since = True, clock()
++        with pytest.raises(MotorDenied):
++            await held
++        last = max(t for t, r in gateway.sent if r[5] == 0x83)
++        assert last - since <= mg.ANSWER_S + 0.1 and gateway.stops()
++
++    run(go())
++
++
++def test_the_read_only_copy_measures_how_long_the_gateway_is_silent(rig) -> None:  # noqa: F811
++    guard = rig.c.motor_guard
++
++    async def go():
++        status(rig, FRONT, STOPPED)
++        for gap in (0.0, 0.4, 1.2):
++            await asyncio.sleep(gap)
++            guard.on_frame()
++        status(rig, FRONT, RETRACT)
++        await asyncio.sleep(0.7)
++        guard.on_frame()
++        status(rig, FRONT, STOPPED)
++        guard.on_disconnect()
++        await asyncio.sleep(60)  # an outage is not a silence
++        guard.on_frame()
++
++    run(go())
++    assert guard.observer.report()["longest_silence"] == {"at_rest_s": 1.2, "running_s": 0.7}
++    assert rig.writes == []
+-- 
+2.43.0
+

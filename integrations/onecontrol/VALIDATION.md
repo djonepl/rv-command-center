@@ -33,9 +33,10 @@ So the "about one second" in the integration's source is neither confirmed nor r
 | An unacknowledged STOP is reported after 3 s, however slow Bluetooth is, goes on in the background, and blocks every start | Done in rvcc7 | Simulated: writes of 0 to 2 s, stuck writes, missed acknowledgments, lost connection. On the real controller: C6 |
 | A hold ends without *retracting* reports, at a *stopped* report, and when another motor starts | Done in rvcc8 | Simulated, with the four measured runs. The software sees these as late as the next report, up to 3.604 s so far |
 | Services, a lost connection, reloading and shutting down Home Assistant all end with STOP, and nothing resumes | Done | Simulated motors in Home Assistant 2026.12.3 (`checks/simulated_movement.py`) |
-| State reports are never more than 1 second late | **Open** | Longest seen: 0.836 s. The confirmation of STOP depends on it. C2 measures it |
+| State reports are never more than 1 second late | **Open** | Longest seen: 0.836 s. *Stopped* came 0.38 and 0.43 s after STOP. The confirmation of STOP depends on it. C2 measures it |
 | A motor at rest keeps reporting | Known | Observed: longest silence 5.179 s. So a STOP can take about 6 s to be **confirmed**, longer if a report is missed. The STOP itself is sent at once |
-| The controller answers accepted commands | **Open** | C. The recording may already show it |
+| STOP is answered | Yes, in both recorded movements | Observed in the factory app's recording, A11. From Home Assistant: C |
+| Movement commands are answered | **Not while the motor runs** | Observed, A11. rvcc9 no longer depends on it |
 | Factory app repeats and sends STOP on release | Known | Observed: Bluetooth recording |
 | Protection against too much current | Probably | Documented for a related board, not for this one. It does not replace the two points below |
 | **Output goes off when the sender disappears** | **Open, decisive** | Not documented by Lippert. B1, B2 |
@@ -56,11 +57,42 @@ Nothing here sends a motor command.
 - [x] **A8** From rvcc5 on: `observed › reports_at_rest` lists both awnings, and `longest_gap_s` shows how long a motor at rest stays silent. A few seconds or less is needed. Found: 5.179 s (front) and 4.931 s (rear).
 - [ ] **A9 Does the gateway report a short stop?** With the factory switch, run one awning, let go for about half a second, and go on in the same direction. 10 times, with pauses up to about one second, and film it. Then count the *stopped* entries under `observed › changes`. If every pause is there, the recorded 1.207 s gap without a *stopped* is good evidence that the motor ran through it. If some are missing, that gap says nothing.
 - [ ] **A10 A day or two of running.** Leave the copy alone for 24 to 48 hours, then download the diagnostics **before** any restart. It shows the longest silence, lost connections, and whether the identity stays the same after each reconnection.
-- [ ] **A11 The Bluetooth recording once more.** It exists already, so nothing has to move. It can show whether the gateway answers every movement and STOP command with *accepted*, how fast, and how long after STOP the *stopped* report comes. The guard depends on all three. Without that answer it would end every hold after 1.5 seconds.
+- [ ] **A11 The Bluetooth recording once more.** Partly done, see [below](#a11-how-the-gateway-answers).
 - [ ] **A12 The way back.** Once on Argus: `rollback`, restart, `check` says *published 1.0.62, unchanged*, then install again.
 - [ ] **A13 The last reviewed revision, read-only on Argus.** rvcc5 is installed. What C uses has to have run there first, with the same results.
 
 The file has no PIN, but it holds the gateway's Bluetooth address. Send it only here.
+
+### A11: how the gateway answers
+Recording of the factory app from December 30, 2026, front awning, decoded independently on December 31. I have not seen the recording itself.
+
+| | Extending | Retracting |
+|---|---|---|
+| Id of the movement command, the same in every repetition | `00 13` | `00 25` |
+| First command to *opening* or *closing* | 0.493 s | 0.637 s |
+| First command to STOP | 4.796 s | 5.967 s |
+| Id of STOP | `00 14` | `00 26` |
+| STOP to the answer for the **movement** | 0.049 s | **never** |
+| STOP to the answer for STOP | 0.077 s | 0.100 s |
+| STOP to *stopped* | 0.377 s | 0.430 s |
+
+**What this supports**
+- Neither movement was answered while it ran. So a missing answer means nothing, and a hold must not depend on it.
+- The one answer came right after STOP, so it probably means *this command is over*. The integration's source calls that code, `81`, "success-complete", which fits. That is an assumption from source code and one single example.
+- It is not sent a fixed time after the start: the longer press had none.
+- STOP was answered both times, within 0.1 seconds. The guard can keep relying on that.
+- *Stopped* came 0.30 and 0.33 seconds after the answer to STOP. The guard counts it only after 1 second, so it waits for the next report, up to about 5 seconds. That stays, because two examples do not give an upper limit.
+
+**What stays unverified**
+- [ ] Why the second movement has no answer: never sent, lost on the way, or lost in the decoding.
+- [ ] How the gateway treats a new id during a run, and whether the repetition with the same id is what keeps the motor on. Repeating looks like a "still there" signal, but that is **no evidence** for a cutoff.
+- [ ] Whether the answer to STOP means *received* or *carried out*. C2 shows it.
+- [ ] The longest silence of the gateway while a motor runs. The recording can show it, or rvcc9 with the factory switches.
+- [ ] Whether repeated commands arrive at all. They are sent without a receipt, and no answer shows it.
+- [ ] The rear awning, and commands sent by Home Assistant instead of the app. Neither is in the recording.
+- [ ] The integration counts its ids in the other byte than the app (`13 00` instead of `00 13`). The gateway should only send them back. Not tried with a motor.
+
+**The cutoff when commands or the connection are lost is a separate question. Nothing here answers it.** Only the lamp test does.
 
 ## B. Lamp in place of the motor
 This answers the decisive question with the installed controller and the factory app, without Lippert and without any command from Home Assistant.

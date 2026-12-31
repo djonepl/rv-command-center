@@ -23,7 +23,7 @@ done: list[str] = []
 
 
 class Motors(ha.Gateway):
-    """Answers every command, runs until STOP, and reports every motor once a second."""
+    """Runs until STOP and reports every motor once a second. Answers a movement only at STOP."""
 
     def __init__(self, c, decoder) -> None:
         super().__init__(c, decoder)
@@ -31,6 +31,7 @@ class Motors(ha.Gateway):
         self.motor: list[tuple[int, int]] = []
         self.state = {d: 0xC0 for d, (_f, kind) in ha.DEVICES.items() if kind == 33}
         self.open = True
+        self.moving: bytes | None = None
         self.reporting = asyncio.ensure_future(self.report())
 
     async def report(self) -> None:
@@ -47,7 +48,13 @@ class Motors(ha.Gateway):
             device, code = raw[4], raw[5]
             self.motor.append((device, code))
             self.state[device] = 0xC0 if code == STOP else code | 0x40
-            self.tell(2, raw[0], raw[1], 0x81)
+            if code != STOP:
+                self.moving = raw[:2]
+            else:
+                for one in (self.moving, raw[:2]):
+                    if one:
+                        self.tell(2, *one, 0x81)
+                self.moving = None
             self.tell(0x0D, T, device, self.state[device], 0xFF)
 
     async def disconnect(self) -> None:

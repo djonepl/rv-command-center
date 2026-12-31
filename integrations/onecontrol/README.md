@@ -10,6 +10,7 @@ A patch for the Home Assistant integration [OneControl 1.0.62](https://github.co
 | `patches/0004-…` | Revision rvcc6: baseline of this RV, STOP at its reporting rate, with tests |
 | `patches/0005-…` | Revision rvcc7: fixed deadline for an unacknowledged STOP, with tests |
 | `patches/0006-…` | Revision rvcc8: the factory switch measurements, with tests |
+| `patches/0007-…` | Revision rvcc9: how the gateway answers movement commands, with tests |
 | `stock-1.0.62.sha256`, `patched-….sha256`, `earlier-….sha256` | Checksums of every file: published, this revision, earlier ones |
 | `build.sh` | Gets the published 1.0.62, checks it, applies the patches, makes the file for Argus |
 | `argus.sh` | `check`, `install` and `rollback` on Argus |
@@ -25,7 +26,8 @@ A patch for the Home Assistant integration [OneControl 1.0.62](https://github.co
 | **rvcc5** | Adds patch 3, after an independent review. **Installed on Argus**, read-only |
 | **rvcc6** | Adds patch 4, after the first check on Argus. Also read-only |
 | **rvcc7** | Adds patch 5, after the independent review of rvcc6. Also read-only |
-| **rvcc8** | Adds patch 6, after the factory switch check (A6). Also read-only. No need to install it for the current checks |
+| **rvcc8** | Adds patch 6, after the factory switch check (A6). Also read-only |
+| **rvcc9** | Adds patch 7, after the independent decoding of the Bluetooth recording (A11). Also read-only. It measures one thing more, see below |
 
 rvcc5 corrects how a STOP is confirmed. rvcc4 could take a *stopped* report from **before** the acknowledgment as confirmation. rvcc4 sends no motor command, so the fault has no effect there. rvcc5 also records how often a motor at rest reports, and its `argus.sh` installs only when exactly one valid, enabled OneControl configuration says that all cover options are off. The script of rvcc4 also says *off* when it finds no configuration, so look at the options yourself there.
 
@@ -46,6 +48,17 @@ rvcc8 uses the measurements with the factory switches. A running motor was repor
 - After an acknowledgment, a STOP waits up to 15 seconds for the *stopped* report: two silences of 7 seconds, and the 1 second before a report counts.
 
 So the software can notice a wrong direction or a second motor as late as the next report, about 4 seconds. **Letting go stays the way to stop.**
+
+rvcc9 corrects a wrong assumption about answers. rvcc8 expected an answer to every movement command within 1.5 seconds. The recording of the factory app shows none during a press: one came just after STOP, the other never. **rvcc8 would have ended every hold after about 1.5 seconds.** That is the safe side, but it would not have worked. Now:
+- **One command id for a whole hold,** repeated every 0.5 seconds, as the app does. Before, every repetition had a new one, and nobody has seen how the gateway treats that.
+- **The 1.5 seconds stay, for other signs.** The awning has to be reported as *retracting* within 1.5 seconds (0.49 and 0.64 s in the recording), and after that the gateway may never be silent for longer. Otherwise the hold ends with STOP.
+- **An answer during a hold ends it,** *done* as well as *failed*. That was never seen, so it is taken as "this command no longer runs".
+- The answer to a movement never counts for a STOP, also when it comes after it. That was so before, and is now tested with the recorded times.
+- STOP and its confirmation do not change.
+
+**One thing got weaker, and cannot be avoided:** nothing tells the guard any more whether its repeated commands arrive. It sees only what the gateway reports about the motor.
+
+The read-only part now measures the longest time without any message from the gateway, at rest and while a motor runs (`observed › longest_silence`). The 1.5 seconds depend on it.
 
 Every diagnostic build keeps movement off, and `build.sh` refuses to build anything else.
 
@@ -91,7 +104,7 @@ Home Assistant restarts, so Compass lights, tanks and awning states are missing 
    ```
 6. Check that the lights, tanks and both awning sensors are back, and that **Awnings** in RVCC says *Connected*. Then go on with part A of [VALIDATION.md](VALIDATION.md#a-read-only-on-argus).
 
-**From rvcc4 to rvcc7:** the same steps. `check` then says *an earlier test copy*, and the published version saved the first time stays the way back. Each revision comes with its own `argus.sh`, so unpack it over the old folder.
+**From rvcc4 to rvcc8:** the same steps. `check` then says *an earlier test copy*, and the published version saved the first time stays the way back. Each revision comes with its own `argus.sh`, so unpack it over the old folder.
 
 `install` saves the published version in `/config/rvcc-onecontrol/stock` first. It never restarts Home Assistant, changes an option or touches another integration.
 
