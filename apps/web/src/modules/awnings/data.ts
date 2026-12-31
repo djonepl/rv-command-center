@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, post, put } from "../../core/api";
-import type { Accuracy, Awning, AwningsNow, AwningWeather, Calibrations, Combined, ConfirmBody, Consistency, Cycle, Direction, Figures, HistoryItem, Key, Place, Profile, Quality, Readiness, WizardAction } from "./types";
+import type { Accuracy, Awning, AwningsNow, AwningWeather, Calibrations, Combined, ConfirmBody, Consistency, Cycle, Direction, Figures, HistoryItem, Key, Place, Profile, Quality, Readiness, Speed, WizardAction } from "./types";
 
 /** How far this device's clock is behind the server's. Movements are timed by the server. */
 let skew = 0;
@@ -40,7 +40,8 @@ function useAct<T>(fn: (v: T) => Promise<AwningsNow>) {
   });
 }
 export const useConfirm = (key: Key) => useAct((body: ConfirmBody) => post<AwningsNow>(`/api/awnings/${key}/confirm`, body));
-export const useWizard = (key: Key) => useAct((action: WizardAction) => post<AwningsNow>(`/api/awnings/${key}/calibration`, { action }));
+export const useWizard = (key: Key) =>
+  useAct((v: { action: WizardAction; replace?: boolean }) => post<AwningsNow>(`/api/awnings/${key}/calibration`, v));
 export const useTimes = (key: Key) => useAct((body: { extend_seconds?: number; retract_seconds?: number }) => put<AwningsNow>(`/api/awnings/${key}/times`, body));
 export const useApply = (key: Key) => useAct((body: { extend_seconds?: number; retract_seconds?: number }) => post<AwningsNow>(`/api/awnings/${key}/calibrations/apply`, body));
 export const useCalibrations = (key: Key | null) =>
@@ -63,17 +64,26 @@ export function livePosition(a: Awning, now = serverNow()): number | null {
   return Math.min(100, Math.max(0, a.motor === "opening" ? a.start_position + part : a.start_position - part));
 }
 
+/** The motor still runs although the estimate has reached the end. The estimate is wrong then, or the switch is held at the end. */
+export function pastEnd(a: Awning, now?: number): boolean {
+  const p = livePosition(a, now);
+  return a.status === "moving" && p !== null && (a.motor === "closing" ? p <= 0.5 : p >= 99.5);
+}
+/** Where to draw it: never as retracted while it is still retracting. */
+export const drawnAt = (a: Awning, now?: number) => (pastEnd(a, now) && a.motor === "closing" ? 6 : livePosition(a, now));
+
 export const certain = (a: Awning) => a.confidence === "visual";
 /** "≈ 70%". An estimate is always marked as one, and a position nobody knows is never a number. */
 export function percent(a: Awning, now?: number): string {
   const p = livePosition(a, now);
-  return p === null ? "?" : `${certain(a) && a.status !== "moving" ? "" : "≈ "}${Math.round(p)}%`;
+  return p === null || pastEnd(a, now) ? "?" : `${certain(a) && a.status !== "moving" ? "" : "≈ "}${Math.round(p)}%`;
 }
 
 /** "May be off by about 5 points". Nothing for a position somebody has seen or nobody knows. */
 export function errorText(a: Awning): string | null {
   if (a.status === "moving" || a.confidence !== "estimated" || a.error === null) return null;
   const off = `May be off by about ${Math.max(1, Math.round(a.error))} points either way.`;
+  if (a.doubtful) return `${off} The motor has been slower than its calibration, so the awning may not be all the way in. Please look at it.`;
   return a.may_be_in ? `${off} It may already be fully retracted, but only a look can tell.` : off;
 }
 export const signed = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(1)}`;
@@ -91,10 +101,11 @@ export function travelText(t: Accuracy["travel"]["extend"]): string {
   return `Looks uneven: halfway through the time it is about ${Math.abs(t.bulge!).toFixed(0)} points ${t.bulge! > 0 ? "further" : "less far"} than estimated`;
 }
 
-export function headline(a: Awning): string {
+export function headline(a: Awning, now?: number): string {
+  if (pastEnd(a, now)) return a.motor === "closing" ? "Still retracting" : "Still extending";
   if (a.status === "moving") return a.motor === "closing" ? "Retracting now" : "Extending now";
   if (a.status === "confirmed_retracted") return "Confirmed retracted";
-  if (a.status === "estimated_retracted") return "Probably retracted";
+  if (a.status === "estimated_retracted") return a.doubtful ? "May not be fully retracted" : "Probably retracted";
   if (a.status === "unknown") return a.confidence === "uncertain" ? "Position not certain" : "Position unknown";
   if (a.status === "extended") return certain(a) ? "Extended" : "Probably extended";
   return "Partially extended";
@@ -102,8 +113,9 @@ export function headline(a: Awning): string {
 /** For small places: "Retracted", "≈ 70% out". */
 export function brief(a: Awning, now?: number): string {
   if (a.status === "confirmed_retracted") return "Retracted";
-  if (a.status === "estimated_retracted") return "Probably in";
+  if (a.status === "estimated_retracted") return a.doubtful ? "Please check" : "Probably in";
   if (a.status === "unknown") return "Unknown";
+  if (pastEnd(a, now)) return headline(a, now);
   if (a.status === "moving") { const p = percent(a, now); return `${a.motor === "closing" ? "Retracting" : "Extending"}${p === "?" ? "" : ` ${p}`}`; }
   return `${percent(a, now)} out`;
 }
@@ -112,6 +124,8 @@ export const CONFIDENCE: Record<Awning["confidence"], { label: string; tone: str
   visual: { label: "Visually confirmed", tone: "good" }, estimated: { label: "Estimated", tone: "est" },
   uncertain: { label: "Uncertain", tone: "warn" }, unknown: { label: "Unknown", tone: "off" },
 };
+/** Past the end the estimate says nothing any more. */
+export const confidenceOf = (a: Awning, now?: number) => CONFIDENCE[pastEnd(a, now) ? "uncertain" : a.confidence];
 export const MOTOR: Record<string, string> = {
   opening: "Extending", closing: "Retracting", stopped: "Stopped", unavailable: "Unavailable", unverified: "Code not known", unknown: "Not seen yet",
 };
@@ -141,6 +155,7 @@ export function cycleNote(c: Cycle): { text: string; review: boolean } | null {
   const pct = c.diff_pct === null ? "" : ` (${c.diff_pct > 0 ? "+" : ""}${c.diff_pct}%)`;
   const odd = c.flags.includes("outlier") ? `far from the others${pct}` : c.flags.includes("disagree") ? "the two measurements disagree" : null;
   if (c.choice === "exclude") return { text: "Left out by hand", review: false };
+  if (c.flags.includes("superseded") && !c.used) return { text: "Kept, but a newer calibration took its place", review: false };
   const parts = [odd && `${c.choice === "auto" ? "Please review: " : ""}${odd}`, !c.continuous && !c.used && "not counted, an uninterrupted one is better", c.choice === "use" && "counted by hand"].filter(Boolean).join(", ");
   return parts ? { text: parts[0].toUpperCase() + parts.slice(1), review: !!odd && c.choice === "auto" } : null;
 }
@@ -188,13 +203,20 @@ export function weatherProblem(w: AwningWeather): string | null {
   }
 }
 
+export const slowness = (pct: number) => `${Math.abs(pct).toFixed(1)}% ${pct > 0 ? "longer" : "shorter"}`;
+/** What the latest full runs say about the travel times in use. */
+export function speedText(s: Speed): string | null {
+  if (s.change_pct !== null) return `The last ${s.count} full runs took about ${slowness(s.change_pct)} than the calibrated times.`;
+  return s.widened_pct === null ? null : `A recent full run differed by ${s.widened_pct}% from the calibrated time.`;
+}
+
 export function eventText(e: HistoryItem): string {
   const p = (v: number | null | undefined) => (v == null ? "?" : `${Math.round(v)}%`);
   switch (e.type) {
     case "movement": return `${e.direction === "extend" ? "Extended" : "Retracted"}${e.seconds == null ? ", time not known" : ` for ${e.seconds.toFixed(1)} s`}, ${p(e.from)} to ${p(e.to)}`;
     case "confirmed": return `${e.as === "retracted" ? "Confirmed fully retracted" : e.as === "extended" ? "Confirmed fully extended" : `Position set to ${p(e.position)}`}${e.estimate == null ? "" : `, the estimate was ${p(e.estimate)}`}`;
     case "marked_unknown": return "Position marked as unknown";
-    case "calibrated": return `Travel times saved${e.extend ? `, extend ${secs(e.extend.seconds)}` : ""}${e.retract ? `, retract ${secs(e.retract.seconds)}` : ""}`;
+    case "calibrated": return `Travel times saved${e.extend ? `, extend ${secs(e.extend.seconds)}` : ""}${e.retract ? `, retract ${secs(e.retract.seconds)}` : ""}${e.replaced ? ". Earlier measurements no longer count" : ""}`;
     case "confidence": return e.text || "The position is less certain now.";
     case "interrupted": return "Motor status lost";
     case "resumed": return `Motor status back${e.seconds ? ` after ${e.seconds < 90 ? `${Math.round(e.seconds)} s` : `${Math.round(e.seconds / 60)} min`}` : ""}`;
@@ -207,7 +229,7 @@ export function eventText(e: HistoryItem): string {
 // ---- floor plan ------------------------------------------------------------------------------------------------------------
 /** How much of the fabric to draw, 0 to 1. A position nobody knows is drawn as an empty outline of the whole reach. */
 export function drawn(a: Awning, now?: number): { part: number; outline: boolean } {
-  const p = livePosition(a, now);
+  const p = drawnAt(a, now);
   return p === null ? { part: 1, outline: true } : { part: p / 100, outline: false };
 }
 /** Free space above and below the plan's picture for the fabric, in % of the picture's height. None while both are in. */

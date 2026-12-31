@@ -24,6 +24,8 @@ OPENING, CLOSING, STOPPED, UNAVAILABLE, UNVERIFIED = "opening", "closing", "stop
 MOVING = (OPENING, CLOSING)
 OVERRUN = 25.0  # percent of travel past an end before the estimate is taken to have been wrong
 EDGE = 2.0  # closer than this to an end counts as the end
+AT_END = 0.5  # a running motor this close to an end by the estimate would be shown as being there
+LONG = 5.0  # percent of travel past an end from which the travel time itself is in doubt
 # How far off an estimate may be, in points of the full travel. Every push adds the time the motor takes to start and stop, and
 # every distance adds what the travel time itself may be wrong by. Rules of thumb: accuracy.py checks them against what people see.
 PUSH_SECONDS = 0.2
@@ -41,6 +43,7 @@ class Config:
     max_moves: int = 12  # estimated movements in a row before the position needs a look
     extend_share: float = SHARE_FEW
     retract_share: float = SHARE_FEW
+    slower: bool = False  # it has been taking longer than calibrated, so the estimate is ahead of the awning. See speed.py
 
     def full(self, direction: str) -> float | None:
         return self.extend_seconds if direction == OPENING else self.retract_seconds
@@ -130,11 +133,11 @@ def travelled(st: State, direction: str, seconds: float, cfg: Config) -> tuple[f
     return pos, abs(raw - pos)
 
 
-def growth(direction: str, distance: float, cfg: Config) -> float:
-    """What one movement over this distance (points) adds to the possible error."""
+def growth(direction: str, distance: float, cfg: Config, over: float = 0.0) -> float:
+    """What one movement over this distance (points) adds to the possible error. over: how far it ran past the end."""
     full = cfg.full(direction)
     share = cfg.extend_share if direction == OPENING else cfg.retract_share
-    return (PUSH_SECONDS / full * 100 if full else 0.0) + share * distance
+    return (PUSH_SECONDS / full * 100 if full else 0.0) + max(share * distance, over if over >= LONG else 0.0)
 
 
 def margin(st: State, at: datetime, cfg: Config) -> float | None:
@@ -144,7 +147,8 @@ def margin(st: State, at: datetime, cfg: Config) -> float | None:
         return None
     known = st.error if st.error is not None else st.moves * SHARE_FEW * 50  # an older state: about half a travel each
     if st.motor in MOVING and st.move_started is not None and st.position is not None:
-        known += growth(st.motor, abs(pos - st.position), cfg)
+        over = travelled(st, st.motor, _s(st.move_started, at), cfg)[1]
+        known += growth(st.motor, abs(pos - st.position), cfg, over)
     return min(100.0, known * st.error_scale)
 
 
@@ -293,6 +297,8 @@ class View:
     exposure: str  # safe, probably_in, out, unsure
     contact: bool
     error: float | None = None  # points either way. None where there is no position
+    past_end: bool = False  # still running although the estimate has reached the end: the estimate is wrong, or it is held there
+    doubtful: bool = False  # the estimate says retracted, but the awning has been slower than its calibration
 
 
 def view(st: State, at: datetime, cfg: Config, *, contact: bool) -> View:
@@ -323,8 +329,12 @@ def view(st: State, at: datetime, cfg: Config, *, contact: bool) -> View:
     exposure = ("out" if moving or status in ("extended", "partial") else "safe" if status == "confirmed_retracted"
                 else "probably_in" if status == "estimated_retracted"
                 else "out" if conf == UNCERTAIN and pos is not None and pos > 10 else "unsure")
+    past = moving and pos is not None and (pos <= AT_END if motor == CLOSING else pos >= 100 - AT_END)
+    doubtful = status == "estimated_retracted" and cfg.slower
+    if doubtful:
+        exposure = "unsure"
     error = margin(st, at, cfg) if pos is not None and conf != UNCERTAIN else None
-    return View(motor, None if pos is None else round(pos, 1), conf, why, status, exposure, contact, None if error is None else round(error, 1))
+    return View(motor, None if pos is None else round(pos, 1), conf, why, status, exposure, contact, None if error is None else round(error, 1), past, doubtful)
 
 
 # ---- calibration ---------------------------------------------------------------------------------------------------
@@ -362,6 +372,7 @@ class Sample:
     seconds: float
     parts: int = 1
     choice: str = "auto"
+    old: bool = False  # from before the calibration that took the place of the earlier ones
 
     @property
     def continuous(self) -> bool:
@@ -380,7 +391,7 @@ class Combined:
     consistency: str = "unknown"  # how alike the runs are: unknown (fewer than two), good, fair, poor
     method: str | None = None  # single, average (two runs), median (three and more)
     used: list[str] = field(default_factory=list)
-    flags: dict[str, list[str]] = field(default_factory=dict)  # by sample: excluded, interrupted, outlier, disagree
+    flags: dict[str, list[str]] = field(default_factory=dict)  # by sample: excluded, superseded, interrupted, outlier, disagree
 
 
 def consistency(samples: int, spread: float) -> str:
@@ -392,19 +403,21 @@ def combine(samples: list[Sample]) -> Combined:
     from the rest is flagged and left out unless a person chose to use it. With two runs that disagree nobody can say which one is
     wrong, so both stay and are flagged."""
     out = Combined(flags={s.id: [] for s in samples})
-    left = [s for s in samples if s.choice != "exclude"]
+    left = [s for s in samples if s.choice != "exclude" and (not s.old or s.choice == "use")]
     whole = [s for s in left if s.continuous]
     base = whole or left
     for s in samples:
         if s.choice == "exclude":
             out.flags[s.id].append("excluded")
+        elif s.old:
+            out.flags[s.id].append("superseded")
         if not s.continuous:
             out.flags[s.id].append("interrupted")
     if not left:
         return out
     mid = statistics.median(s.seconds for s in base)
     limit = max(OUTLIER * mid, OUTLIER_MADS * statistics.median(abs(s.seconds - mid) for s in base))
-    odd = {s.id for s in samples if abs(s.seconds - mid) > limit and (s not in base or len(base) >= 3)}
+    odd = {s.id for s in samples if (not s.old or s in left) and abs(s.seconds - mid) > limit and (s not in base or len(base) >= 3)}
     if len(base) == 2 and abs(base[0].seconds - base[1].seconds) > SPREAD_BAD * mid:
         for s in base:
             out.flags[s.id].append("disagree")

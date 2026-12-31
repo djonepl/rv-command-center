@@ -22,7 +22,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator, model_validator
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from rvcc.adapters import AdapterError
@@ -40,7 +40,7 @@ from rvcc.modules.homeassistant import MODULE as HA
 from rvcc.modules.homeassistant import NotSetUp, connection_info, history_points
 from rvcc.modules.homeassistant import cache as ha_cache
 
-from . import accuracy, control, control_api, engine, protect
+from . import accuracy, control, control_api, engine, protect, speed
 from .models import AwningCycle, AwningEvent, AwningMovement, AwningProfile, AwningState
 
 log = logging.getLogger("rvcc.awnings")
@@ -273,8 +273,16 @@ async def cycles_of(session: AsyncSession, key: str | None = None) -> Cycles:
     return out
 
 
-def combined(cycles: list[AwningCycle]) -> engine.Combined:
-    return engine.combine([engine.Sample(str(c.id), c.seconds, c.parts, c.choice) for c in cycles])
+def combined(cycles: list[AwningCycle], p: AwningProfile | None = None) -> engine.Combined:
+    """p: the travel time in use. It knows since when measurements count."""
+    since = _since(p)
+    return engine.combine([engine.Sample(str(c.id), c.seconds, c.parts, c.choice, since is not None and c.at < since) for c in cycles])
+
+
+def _since(p: AwningProfile | None) -> datetime | None:
+    """A calibration may take the place of the earlier ones, after a repair or in the cold. Those stay, but stop counting."""
+    text = p.detail.get("since") if p is not None and p.detail else None
+    return datetime.fromisoformat(text) if text else None
 
 
 def differs(c: engine.Combined, p: AwningProfile | None) -> bool:
@@ -295,10 +303,40 @@ def _share(p: AwningProfile | None) -> float:
     return engine.SHARE_FEW if p is None or p.samples < 3 else max(engine.SHARE, p.spread)
 
 
-def config_for(s: AwningSettings, key: str, prof: dict) -> engine.Config:
-    a, b = prof.get((key, engine.OPENING)), prof.get((key, engine.CLOSING))
+RUNS = 60  # how many movements to look through for the latest ones over the whole travel
+
+
+async def speed_of(session: AsyncSession, s: AwningSettings, key: str, prof: dict) -> speed.Speed:
+    """The latest runs over the whole travel against the travel times in use, whoever moved the awning."""
+    mine = {d: p for d in DIRECTIONS if (p := prof.get((key, d)))}
+    if not mine:
+        return speed.Speed()
+    since = min(p.created_at for p in mine.values())
+    moves = (await session.execute(select(AwningMovement).where(AwningMovement.awning == key, AwningMovement.started_at >= since)
+                                   .order_by(AwningMovement.started_at.desc()).limit(RUNS + 1))).scalars().all()[::-1]
+    if not moves:
+        return speed.Speed()
+    looks = (await session.execute(select(AwningEvent.at, AwningEvent.data).where(
+        AwningEvent.awning == key, AwningEvent.kind.in_(("confirmed", "marked_unknown")),
+        AwningEvent.at >= (moves[0].ended_at if len(moves) > RUNS else since - timedelta(days=1))).order_by(AwningEvent.at))).all()
+    earlier = await session.scalar(select(func.max(AwningMovement.ended_at)).where(AwningMovement.awning == key, AwningMovement.started_at < since))
+    return speed.judge(speed.full_runs(
+        [speed.Move(m.direction, m.started_at, m.ended_at, m.seconds, m.from_position) for m in moves[len(moves) > RUNS:]],
+        [(at, d.get("position")) for at, d in looks if earlier is None or at >= earlier],
+        config_for(s, key, prof), {d: p.created_at for d, p in mine.items()}))
+
+
+def _speed_out(v: speed.Speed) -> dict:
+    most = max(v.shares.values(), default=0.0)
+    return {"change_pct": None if v.change is None else round(v.change * 100, 1), "count": v.count,
+            "widened_pct": round(most * 100, 1) if most else None}
+
+
+def config_for(s: AwningSettings, key: str, prof: dict, v: speed.Speed | None = None) -> engine.Config:
+    a, b, more = prof.get((key, engine.OPENING)), prof.get((key, engine.CLOSING)), v.shares if v else {}
     return engine.Config(a.seconds if a else None, b.seconds if b else None, not any(p and p.quality == "inconsistent" for p in (a, b)),
-                         s.grace_seconds, s.max_moves, _share(a), _share(b))
+                         s.grace_seconds, s.max_moves,
+                         max(_share(a), more.get(engine.OPENING, 0)), max(_share(b), more.get(engine.CLOSING, 0)), v is not None and v.slower)
 
 
 async def _observe(session: AsyncSession, registry, s: AwningSettings, key: str, st: engine.State, cfg: engine.Config,
@@ -380,7 +418,7 @@ async def process(session: AsyncSession, registry, now: datetime | None = None) 
         any_news = False
         for key in KEYS:
             row = await _row(session, key)
-            st, cfg = engine.State.load(row.data), config_for(s, key, prof)
+            st, cfg = engine.State.load(row.data), config_for(s, key, prof, await speed_of(session, s, key, prof))
             before = (st.motor, st.motor_since, st.confidence, st.source)
             effects = await _observe(session, registry, s, key, st, cfg, cached.get(s.awning(key).entity_id or ""), now)
             wiz = engine.Wizard.load(row.wizard)
@@ -445,7 +483,7 @@ REASONS = {
     "missed": "A movement may have been missed.", "start_not_seen": "It was already moving when RVCC started watching.",
     "start_unknown": "It moved from a position that was not known.", "not_calibrated": "Calibrate it to estimate its position.",
     "ran_past_end": "The motor ran longer than the calibration allows.", "calibration_varies": "The calibration cycles differed too much.",
-    "error_grown": "Too many partial movements since somebody last looked. The estimate may be far off.",
+    "error_grown": "The possible error has grown too large since somebody last looked.",
     "many_moves": "Many movements since somebody last looked.", "unverified_code": "The motor reports a code RVCC does not know.",
 }
 
@@ -453,15 +491,15 @@ REASONS = {
 class Picture:
     """Both awnings at one moment, for the screen, the weather, Atlas and the checklist."""
 
-    def __init__(self, s, prof, cycles: Cycles, rows, cached, conn: str, now: datetime):
-        self.s, self.prof, self.cycles, self.now, self.conn = s, prof, cycles, now, conn
+    def __init__(self, s, prof, speeds: dict[str, speed.Speed], cycles: Cycles, rows, cached, conn: str, now: datetime):
+        self.speeds, self.s, self.prof, self.cycles, self.now, self.conn = speeds, s, prof, cycles, now, conn
         self.states, self.views, self.cfgs, self.wizards, self.rows = {}, {}, {}, {}, cached
         for key in KEYS:
             row, c = rows.get(key), s.awning(key)
             st = engine.State.load(row.data if row else None)
             e = cached.get(c.entity_id or "")
             contact = conn == "connected" and e is not None and e.present and motor_of(e.state, e.attributes) != engine.UNAVAILABLE
-            cfg = config_for(s, key, prof)
+            cfg = config_for(s, key, prof, speeds[key])
             self.states[key], self.cfgs[key] = st, cfg
             self.views[key] = engine.view(st, now, cfg, contact=contact)
             w = engine.Wizard.load(row.wizard if row else None)
@@ -487,7 +525,8 @@ async def picture(session: AsyncSession, registry, now: datetime | None = None) 
     s = settings_from(registry)
     rows = {r.key: r for r in (await session.execute(select(AwningState).where(AwningState.key.in_(KEYS)))).scalars()}
     conn = (await connection_info(session, registry))["state"]
-    return Picture(s, await profiles(session), await cycles_of(session), rows, await ha_cache.get_states(session, list(s.entities())), conn, now or ha_cache.now())
+    prof = await profiles(session)
+    return Picture(s, prof, {k: await speed_of(session, s, k, prof) for k in KEYS}, await cycles_of(session), rows, await ha_cache.get_states(session, list(s.entities())), conn, now or ha_cache.now())
 
 
 async def weather_check(session: AsyncSession, registry, now: datetime | None = None) -> protect.Decision | None:
@@ -513,7 +552,7 @@ def awning_out(p: Picture, key: str) -> dict:
                   else "unavailable" if not v.contact else "connected")
     a, b = p.prof.get((key, engine.OPENING)), p.prof.get((key, engine.CLOSING))
     all_runs = {d: p.cycles.get((key, d), []) for d in DIRECTIONS}
-    found = {d: combined(x) for d, x in all_runs.items()}
+    found = {d: combined(x, p.prof.get((key, d))) for d, x in all_runs.items()}
     calibration = "none" if not (a or b) else "partial" if not (a and b) else (
         "inconsistent" if "inconsistent" in (a.quality, b.quality) else "calibrated")
     moving = v.motor in engine.MOVING
@@ -522,6 +561,8 @@ def awning_out(p: Picture, key: str) -> dict:
         "key": key, "name": s.name, "size": s.width_text, "status": v.status, "position": v.position, "confidence": v.confidence,
         # Points either way. may_be_in: fully retracted is within that range, which still is no confirmation.
         "error": v.error, "may_be_in": v.status == "partial" and v.error is not None and v.confidence == engine.ESTIMATED and v.position <= v.error,
+        # past_end: the motor still runs although the estimate has reached the end. doubtful: it may be out although the estimate says in.
+        "past_end": v.past_end, "doubtful": v.doubtful,
         "reason": v.reason, "reason_text": REASONS.get(v.reason, ""), "exposure": v.exposure,
         # The last estimate, for a position that is uncertain. It must not be shown as the position.
         "last_estimate": _r(st.position) if v.confidence == engine.UNCERTAIN else None,
@@ -533,22 +574,39 @@ def awning_out(p: Picture, key: str) -> dict:
         "confirmed": {"position": st.confirmed_position, "kind": st.confirmed_kind, "at": st.confirmed_at, "by": st.confirmed_by,
                       "holds": st.intact and v.confidence == engine.VISUAL} if st.confirmed_at else None,
         "calibration": {"status": calibration, "extend": _profile_out(a), "retract": _profile_out(b),
-                        "measured": sum(len(x) for x in all_runs.values()),
+                        "speed": _speed_out(p.speeds[key]), "measured": sum(len(x) for x in all_runs.values()),
                         "review": sum(_combined_out(found[d], x)["review"] for d, x in all_runs.items()),
                         # Times entered by hand stay until somebody replaces them.
                         "update": any(differs(found[d], q) and not (q and q.quality == "manual") for d, q in ((engine.OPENING, a), (engine.CLOSING, b)))},
         "hardware_position": hardware_position(attrs), "raw_status": attrs.get("raw_status"), "control_disabled": attrs.get("control_disabled"),
-        "entity_id": s.entity_id, "place": s.place.model_dump(), "wizard": _wizard_out(w, {DIRECTIONS[d]: _combined_out(found[d], x) for d, x in all_runs.items()}),
+        "entity_id": s.entity_id, "place": s.place.model_dump(), "wizard": _wizard_out(w, {DIRECTIONS[d]: _combined_out(found[d], x) for d, x in all_runs.items()},
+                                                                                                 {DIRECTIONS[d]: (x, p.prof.get((key, d))) for d, x in all_runs.items()}),
     }
 
 
-def _wizard_out(w: engine.Wizard | None, found: dict[str, dict]) -> dict | None:
-    """result: what will be saved, from this calibration together with the earlier ones."""
+def _alone(w: engine.Wizard, cycles: list[AwningCycle]) -> speed.Session:
+    mine = [c for c in cycles if c.session_id == w.id]
+    return speed.session([c.seconds for c in mine], [c.parts for c in mine])
+
+
+def _wizard_out(w: engine.Wizard | None, found: dict[str, dict], known: dict[str, tuple[list[AwningCycle], AwningProfile | None]]) -> dict | None:
+    """result: what will be saved, from this calibration together with the earlier ones. alone: this calibration on its own, and how
+    far it is from the time in use. replace: it may take the place of the earlier ones."""
     if w is None:
         return None
     runs = {k: found[k] if v else None for k, v in (("extend", w.extend), ("retract", w.retract))}
+    measured = [k for k, v in runs.items() if v]
+    alone = {}
+    for k in runs:
+        cycles, p = known[k]
+        x = _alone(w, cycles)
+        alone[k] = None if x.seconds is None else {
+            "seconds": x.seconds, "samples": x.samples, "valid": x.valid, "change_pct": round((x.seconds / p.seconds - 1) * 100, 1) if p else None,
+            "differs": p is not None and abs(x.seconds / p.seconds - 1) >= speed.SIGNIFICANT}
     return {"id": w.id, "step": w.step, "by": w.by, "started_at": w.started_at, "seconds": w.seconds, "parts": w.parts,
-            "running_since": w.running_since, "problem": w.problem, "cycles": {"extend": w.extend, "retract": w.retract}, "result": runs}
+            "running_since": w.running_since, "problem": w.problem, "cycles": {"extend": w.extend, "retract": w.retract}, "result": runs, "alone": alone,
+            "replace": bool(measured) and all(alone[k]["valid"] for k in measured)
+            and any(c.session_id != w.id and (_since(p) is None or c.at >= _since(p)) for k in measured for c, p in ((c, known[k][1]) for c in known[k][0]))}
 
 
 async def snapshot(session: AsyncSession, registry, now: datetime | None = None) -> dict:
@@ -765,6 +823,7 @@ class WizardStep(BaseModel):
     """start; reached: the awning is where the step wants it; again: measure this step once more; cycle: another round; finish; cancel."""
 
     action: Literal["start", "reached", "again", "cycle", "finish", "cancel"]
+    replace: bool = False  # finish: count only this calibration from now on. The earlier ones stay
 
 
 @router.post("/{key}/calibration")
@@ -795,7 +854,7 @@ async def calibration(key: Key, body: WizardStep, request: Request, user: User =
                 raise _refuse("wrong_step", "Finish this cycle first.")
             w.reset("extend" if st.confidence == engine.VISUAL and st.confirmed_kind == "retracted" and st.intact else "confirm_retracted", now)
         elif body.action == "finish":
-            await _finish(db, key, w, user, now)
+            await _finish(db, key, w, user, now, body.replace)
             w = None
         row.wizard = w.dump() if w else None
         await db.commit()
@@ -829,33 +888,43 @@ async def _reached(db: AsyncSession, key: str, row: AwningState, st: engine.Stat
 
 
 async def _use(db: AsyncSession, key: str, direction: str, seconds: float, samples: int, spread: float, quality: str, user: User, now: datetime,
-               detail: dict | None = None) -> None:
+               detail: dict | None = None, since: datetime | None = None) -> None:
+    """since: only measurements from then on count. Once set it stays, also for a time entered by hand."""
+    since = since or _since((await profiles(db)).get((key, direction)))
     await db.execute(update(AwningProfile).where(AwningProfile.awning == key, AwningProfile.direction == direction, AwningProfile.active.is_(True))
                      .values(active=False))
     db.add(AwningProfile(id=uuid.uuid4(), awning=key, direction=direction, seconds=seconds, samples=samples, spread=spread, quality=quality,
-                         active=True, detail=detail or {}, created_at=now, user_id=user.id))
+                         active=True, detail={**(detail or {}), **({"since": since.isoformat()} if since else {})}, created_at=now, user_id=user.id))
 
 
-async def _use_combined(db: AsyncSession, key: str, found: dict[str, tuple[engine.Combined, list[AwningCycle]]], user: User, now: datetime) -> None:
+async def _use_combined(db: AsyncSession, key: str, found: dict[str, tuple[engine.Combined, list[AwningCycle]]], user: User, now: datetime,
+                        since: datetime | None = None) -> None:
     done = {}
     for direction, (c, cycles) in found.items():
         o = _combined_out(c, cycles)
         await _use(db, key, direction, c.seconds, c.samples, c.spread, c.quality, user, now,
-                   {"cycles": c.used, "method": c.method, "sessions": o["sessions"]})
+                   {"cycles": c.used, "method": c.method, "sessions": o["sessions"]}, since)
         done[DIRECTIONS[direction]] = {k: o[k] for k in ("seconds", "samples", "sessions", "quality", "method")}
+    if since:
+        done["replaced"] = True
     db.add(AwningEvent(id=uuid.uuid4(), at=now, awning=key, kind="calibrated", data=done, user_id=user.id))
     audit.record(db, "awnings.calibrated", actor_id=user.id, target=f"awning:{key}", detail=done)
 
 
-async def _finish(db: AsyncSession, key: str, w: engine.Wizard, user: User, now: datetime) -> None:
-    """The directions measured now, together with every earlier session."""
-    all_runs = await cycles_of(db, key)
-    found = {d: (combined(all_runs.get((key, d), [])), all_runs.get((key, d), []))
+async def _finish(db: AsyncSession, key: str, w: engine.Wizard, user: User, now: datetime, replace_all: bool = False) -> None:
+    """The directions measured now, together with every earlier session. replace_all: without them, from now on."""
+    all_runs, prof = await cycles_of(db, key), await profiles(db)
+    if replace_all:
+        for d, runs in ((engine.OPENING, w.extend), (engine.CLOSING, w.retract)):
+            if runs and not _alone(w, all_runs.get((key, d), [])).valid:
+                raise _refuse("not_validated", "Only a calibration with two alike, uninterrupted runs in each direction can replace the earlier ones.")
+        all_runs = {k: [c for c in x if c.session_id == w.id] for k, x in all_runs.items()}
+    found = {d: (combined(all_runs.get((key, d), []), None if replace_all else prof.get((key, d))), all_runs.get((key, d), []))
              for d, runs in ((engine.OPENING, w.extend), (engine.CLOSING, w.retract)) if runs}
     found = {d: x for d, x in found.items() if x[0].seconds is not None}
     if not found:
         raise _refuse("nothing_measured", "Nothing has been measured yet.")
-    await _use_combined(db, key, found, user, now)
+    await _use_combined(db, key, found, user, now, w.started_at if replace_all else None)
 
 
 class Times(BaseModel):
@@ -883,11 +952,13 @@ async def set_times(key: Key, body: Times, request: Request, user: User = Adult,
 async def _calibrations(db: AsyncSession, key: str) -> dict:
     who = {i: name for i, name in await db.execute(select(User.id, User.display_name))}
     prof, runs = await profiles(db), await cycles_of(db, key)
-    p = (await db.execute(select(AwningProfile).where(AwningProfile.awning == key).order_by(AwningProfile.created_at.desc()).limit(50))).scalars()
+    p = (await db.execute(select(AwningProfile).where(AwningProfile.awning == key).order_by(AwningProfile.created_at.desc()).limit(50))).scalars().all()
+    v = await speed_of(db, settings_from(_registry), key, prof)
+    before = {x.id: next((y for y in p[i + 1:] if y.direction == x.direction), None) for i, x in enumerate(p)}
     result, cycles = {}, []
     for d, name in DIRECTIONS.items():
         mine, active = runs.get((key, d), []), prof.get((key, d))
-        c = combined(mine)
+        c = combined(mine, active)
         result[name] = {**_combined_out(c, mine), "in_use": _profile_out(active), "differs": differs(c, active)}
         in_profile = (active.detail.get("cycles") if active else None) or []
         cycles += [{"id": str(x.id), "session": x.session_id, "direction": name, "seconds": x.seconds, "parts": x.parts, "continuous": x.parts <= 1,
@@ -895,7 +966,15 @@ async def _calibrations(db: AsyncSession, key: str) -> dict:
                     "diff_pct": round((x.seconds / c.seconds - 1) * 100, 1) if c.seconds else None, "at": x.at, "by": who.get(x.user_id)} for x in mine]
     cycles.sort(key=lambda x: x["at"], reverse=True)
     return {"cycles": cycles, "combined": result,
-            "profiles": [{"id": str(x.id), "direction": DIRECTIONS[x.direction], "active": x.active, "by": who.get(x.user_id), **_profile_out(x)} for x in p]}
+            "profiles": [{"id": str(x.id), "direction": DIRECTIONS[x.direction], "active": x.active, "by": who.get(x.user_id), **_profile_out(x),
+                          "change_pct": round((x.seconds / y.seconds - 1) * 100, 1) if (y := before[x.id]) else None, "replaced": _replaced(x, y)} for x in p],
+            "speed": {**_speed_out(v), "runs": [{"at": r.at, "direction": DIRECTIONS[r.direction], "seconds": r.seconds, "confirmed": r.confirmed,
+                                                 "change_pct": round(r.change * 100, 1)} for r in v.runs[:12]]}}
+
+
+def _replaced(p: AwningProfile, before: AwningProfile | None) -> bool:
+    """Whether the earlier measurements stopped counting with this travel time."""
+    return _since(p) is not None and _since(p) != _since(before)
 
 
 @router.get("/{key}/calibrations")
@@ -942,7 +1021,8 @@ UNSEEN = ("lost_while_moving", "contact_lost", "missed", "start_not_seen", "unve
 
 async def _accuracy(db: AsyncSession, key: str) -> accuracy.Report:
     looks, not_seen = await _looks(db, key)
-    return accuracy.report(looks, config_for(settings_from(_registry), key, await profiles(db)), not_seen)
+    s, prof = settings_from(_registry), await profiles(db)
+    return accuracy.report(looks, config_for(s, key, prof, await speed_of(db, s, key, prof)), not_seen)
 
 
 def _figures_out(f: accuracy.Figures) -> dict:
@@ -998,12 +1078,12 @@ async def apply_cycles(key: Key, body: Apply, request: Request, user: User = Adu
     reg = request.app.state.registry
     _, _, now = await _still(db, reg, key)
     async with _lock:
-        runs, found = await cycles_of(db, key), {}
+        runs, prof, found = await cycles_of(db, key), await profiles(db), {}
         for d, seen in ((engine.OPENING, body.extend_seconds), (engine.CLOSING, body.retract_seconds)):
             if seen is None:
                 continue
             mine = runs.get((key, d), [])
-            c = combined(mine)
+            c = combined(mine, prof.get((key, d)))
             if c.seconds is None or abs(c.seconds - seen) > 0.005:
                 raise _refuse("changed", "The measurements have changed. Look at them again.")
             found[d] = (c, mine)

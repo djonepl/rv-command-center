@@ -25,7 +25,7 @@ export function AwningsCard({ kiosk }: CardProps) {
                 <span className="muted small">{a.name}</span>
                 <AwningPicture a={a} now={now} />
                 <strong className="aw-mid">{percent(a, now)}</strong>
-                <span className="small">{headline(a)}</span>
+                <span className="small">{headline(a, now)}</span>
                 <span className={`small ${a.connected ? "muted" : "error"}`}>{!a.connected ? CONNECTION[a.connection] : a.last_moved_at ? `Moved ${when(a.last_moved_at, d.timezone, now).replace(/^(T|Y)/, (c) => c.toLowerCase())}` : "No movement seen"}</span>
               </Link>
             ))}

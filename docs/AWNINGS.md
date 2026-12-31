@@ -25,7 +25,16 @@ Release the switch when the awning reaches its end: the motor status does not sa
 - With three or more runs, one that is more than 10% from the median, and far outside the usual scatter, is an **outlier**: flagged and left out. An interrupted run is compared with the uninterrupted ones in the same way. When only two runs disagree by more than 12%, both are flagged and both count, because nobody can tell which one is wrong.
 - Three or more: the **median**. Two: the average. One: that one.
 
-Tick or untick a measurement to decide yourself, and **Let RVCC decide** to go back. Leaving out never deletes. After a repair or a new fabric, leave out the older sessions. The time in use changes only when an adult presses **Use** there, or saves a new calibration. A travel time saved by 0.50.0 therefore keeps saying *One measurement* until then, although all measurements are there.
+Tick or untick a measurement to decide yourself, and **Let RVCC decide** to go back. Leaving out never deletes. The time in use changes only when an adult presses **Use** there, or saves a new calibration. A travel time saved by 0.50.0 therefore keeps saying *One measurement* until then, although all measurements are there.
+
+### When the motor gets slower or faster
+RVCC compares **every** movement over the whole travel with the travel time in use, also outside a calibration. Both ends count as seen when somebody confirmed them. Without that, a movement counts when it began at an end by the estimate and ran at least the calibrated time.
+
+- **One** run that differs by 5% or more makes the stated error of the estimate larger, for the next three runs in that direction.
+- **Two** in a row that differ in the same way are called a change of speed. The Awnings page says so, and **Compare measurements › Motor speed** lists the runs. When it is slower, an estimated 0% is shown as *May not be fully retracted* and counts as *not certain* for wind warnings, until somebody looks.
+- The travel time in use never changes by itself. A longer run can also mean that the switch was held after the awning had stopped. RVCC cannot tell why a motor is slower.
+
+**Replacing older measurements.** After a repair, or when the speed has changed, start a calibration and measure two cycles. When the uninterrupted runs of that calibration agree within 5% in each direction, **Use only this calibration** takes the place of all earlier measurements. **Combine with earlier ones** counts them together, as before. The earlier measurements and travel times stay in the lists, marked as replaced, and ticking one counts it again.
 
 | | Shows |
 |---|---|
@@ -45,8 +54,9 @@ The motors only report *Opening*, *Closing* or *Stopped*. There is no position s
 | **Uncertain** | A movement may have been missed, the calibration varies, or it moved many times since somebody looked. |
 | **Unknown** | Nobody has confirmed it yet, or contact was lost while it moved. |
 
-**How far off an estimate may be.** Every push adds 0.2 seconds of travel for starting and stopping, and every distance adds 3% of itself (5% with fewer than three measurements or times entered by hand, more when the measurements vary more). These are rules of thumb. A look ends it: 0 when fully retracted or extended, 5 points for a position judged by eye. Above 25 points the position becomes *uncertain*. When fully retracted is within the range, the page says that it may be in and that only a look can tell. The estimate stays what it is, and warnings and travel go on counting the awning as out.
+**How far off an estimate may be.** Every push adds 0.2 seconds of travel for starting and stopping, and every distance adds 3% of itself (5% with fewer than three measurements or times entered by hand, more when the measurements vary more). These are rules of thumb. A look ends it: 0 when fully retracted or extended, 5 points for a position judged by eye. When recent full runs differed from the calibration, that difference is used instead of the 3 or 5%. Above 25 points the position becomes *uncertain*. When fully retracted is within the range, the page says that it may be in and that only a look can tell. The estimate stays what it is, and warnings and travel go on counting the awning as out.
 
+- **Still retracting:** when the estimate has reached 0% and the motor still runs, RVCC shows no number any more, says *Still retracting* and draws the awning as not in yet. The calibrated time never ends a movement.
 - *Stopped* never means retracted. An estimate of 0% is shown as **Probably retracted**, never as confirmed.
 - Every change Home Assistant sends is used at once, also pushes shorter than a second, from whichever switch, with no browser open.
 - After a restart of RVCC, or a gap in the connection, the missed movements are read from Home Assistant's history. If the history cannot tell, the position becomes uncertain.
@@ -126,10 +136,12 @@ Not offered: movement started by weather, by voice, by presence, by a single tap
 ## Deploying
 1. Make a database backup ([DEPLOYMENT.md](DEPLOYMENT.md#backups)).
 2. Run `rvcc-update` on Osiris. Migrations run by themselves and only add tables and columns. There are no new variables or containers.
-3. Check that **Account** shows 0.52.0, then open **Awnings**. Both should say *Connected*.
+3. Check that **Account** shows the new version, then open **Awnings**. Both should say *Connected*.
 
 ## Going back
 **Just switch it off:** turn off **Awnings** under **Modules**. The page, messages and the travel check disappear, the history stays. The refusals above stay on.
+
+**Return to 0.57.0 or 0.58.0.** Revert the 0.59.0 pull request on `main` and run `rvcc-update`. There is nothing to do in the database. Measurements that were replaced count again.
 
 **Return to 0.51.0.** Revert the 0.52.0 pull request on `main` and run `rvcc-update`. There is nothing to do in the database.
 

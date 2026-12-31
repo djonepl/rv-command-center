@@ -4,7 +4,7 @@ import { errorMessage } from "../../core/api";
 import { PageHeader } from "../../core/PageHeader";
 import { useControlCenterLiveSync } from "../control_center/data";
 import { Facts, useAdult, useAwningClock } from "./Views";
-import { basisText, consistencyText, cycleNote, DIRECTION, QUALITY, scaleOf, secs, sessionsOf, figuresText, signed, travelText, useAccuracy, useApply, useAwnings, useCalibrations, useChoice, when } from "./data";
+import { basisText, consistencyText, cycleNote, DIRECTION, QUALITY, scaleOf, secs, sessionsOf, figuresText, signed, speedText, travelText, useAccuracy, useApply, useAwnings, useCalibrations, useChoice, when } from "./data";
 import type { Accuracy, Awning, Calibrations, Cycle, Direction } from "./types";
 
 const place = (p: number) => ({ "--p": `${p}%` }) as CSSProperties;
@@ -104,11 +104,40 @@ function Used({ data, tz, now }: { data: Calibrations; tz: string; now: number }
       <ul className="aw-history">
         {data.profiles.map((p) => (
           <li key={p.id}>
-            <span className="aw-e-main"><strong>{DIRECTION[p.direction]} {secs(p.seconds, 2)}</strong> {basisText(p)}{p.active && <span className="good"> · in use</span>}{p.by && <span className="muted"> · {p.by}</span>}</span>
+            <span className="aw-e-main"><strong>{DIRECTION[p.direction]} {secs(p.seconds, 2)}</strong> {basisText(p)}{p.change_pct ? <span className="muted">, {signed(p.change_pct)}% against the one before</span> : null}{p.replaced && <span className="muted"> · took the place of the earlier measurements</span>}{p.active && <span className="good"> · in use</span>}{p.by && <span className="muted"> · {p.by}</span>}</span>
             <span className="muted small nowrap">{when(p.at, tz, now)}</span>
           </li>
         ))}
       </ul>
+    </section>
+  );
+}
+
+/** Every movement over the whole travel, also outside a calibration, against the time in use. */
+function MotorSpeed({ data, tz, now }: { data: Calibrations; tz: string; now: number }) {
+  const s = data.speed, text = speedText(s);
+  return (
+    <section className="tile" id="speed">
+      <header className="cc-card-head"><h3>MOTOR SPEED</h3>{s.change_pct !== null && <span className="badge aw-c-warn">{s.change_pct > 0 ? "Slower" : "Faster"} than calibrated</span>}</header>
+      {text ? <p className="notice">{text}</p> : <p className="muted">{s.runs.length ? "The latest full runs match the calibrated times." : "No full run has been seen with these travel times yet."}</p>}
+      {s.widened_pct !== null && <p className="small">Because of this, the stated error of the estimate is larger. A calibration with two alike cycles can take the place of the earlier measurements.</p>}
+      {s.runs.length > 0 && (
+        <div className="aw-scroll">
+          <table className="aw-table">
+            <thead><tr><th>Full run</th><th>Time</th><th>Against the time in use</th></tr></thead>
+            <tbody>
+              {s.runs.map((r) => (
+                <tr key={r.at}>
+                  <td>{DIRECTION[r.direction]}<div className="muted small">{when(r.at, tz, now)}</div></td>
+                  <td>{secs(r.seconds, 2)}</td>
+                  <td><strong>{signed(r.change_pct)}%</strong><div className="muted small">{r.confirmed ? "Both ends seen" : "Ends not confirmed"}</div></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <p className="muted small">When nobody confirmed the ends, a longer run can also mean that the switch was held after the awning had stopped. RVCC never changes a travel time by itself.</p>
     </section>
   );
 }
@@ -183,6 +212,7 @@ export function CalibrationPage() {
           <p className="muted">Tick the measurements that should count, from any session. By default RVCC uses the ones without a pause and leaves out those far from the rest.</p>
           <div className="aw-cal">{DIRECTIONS.map((x) => <DirectionTile key={`${a.key}-${x}`} d={x} a={a} data={data} tz={d.timezone} now={now} />)}</div>
           {data.cycles.length > 0 && <Sessions a={a} data={data} tz={d.timezone} now={now} />}
+          <MotorSpeed data={data} tz={d.timezone} now={now} />
           <AccuracyReport key={a.key} a={a} tz={d.timezone} now={now} />
           <Used data={data} tz={d.timezone} now={now} />
           <p className="muted small">

@@ -7,6 +7,22 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 ### Added
 - `integrations/onecontrol`: patch for the OneControl integration on Argus, with installation, rollback and a validation checklist. It only watches the motors and checks the identity of the awnings, and sends no motor command. Revision rvcc5 corrects the STOP confirmation for a later build and the configuration check before installing. Revision rvcc6 records the identities of this RV and waits for its real reporting rate. Revision rvcc7 reports an unacknowledged STOP after a fixed time, however slow Bluetooth is, and keeps sending it until it is confirmed. Revision rvcc8 adds the measurements with the factory switches and ends a hold that no report confirms. Revision rvcc9 no longer waits for answers to movement commands, which the gateway does not give while a motor runs. RVCC itself does not change.
 
+## [0.59.0] - 2026-12-31
+Awnings that run slower or faster than calibrated, after a day on which all four movements took 10 to 12% longer. Set-up: calibrate both awnings again, with two cycles each, see [docs/AWNINGS.md](docs/AWNINGS.md#when-the-motor-gets-slower-or-faster). No migration. Still monitoring only.
+
+### Added
+- RVCC compares every movement over the whole travel with the calibration. Two in a row that differ by 5% or more in the same way are shown as a change of speed, with the runs under *Compare measurements*.
+- *Use only this calibration*: a calibration with two alike cycles can take the place of the earlier measurements. Those stay, and can be counted again.
+- Travel times used so far say how much each differs from the one before.
+
+### Changed
+- While the motor still retracts at an estimated 0%, RVCC and Atlas say *Still retracting* and show no number. The awning is not drawn as retracted.
+- The stated error of the estimate grows with the difference between recent full runs and the calibration.
+- After a slow motor has stopped at an estimated 0%, it says *May not be fully retracted*, and wind warnings ask for a look.
+
+### Fixed
+- A new calibration after a change of speed was left out as an outlier, because the earlier ones outnumbered it.
+
 ## [0.57.0] - 2026-12-31
 Weather along the route on travel days. Set-up: nothing new when the RV has a GPS position and Weather uses Open-Meteo, see [docs/CONTROL-CENTER.md](docs/CONTROL-CENTER.md#weather-along-the-route-on-a-travel-day). No migration.
 
