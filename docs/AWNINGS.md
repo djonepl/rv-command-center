@@ -34,7 +34,19 @@ RVCC compares **every** movement over the whole travel with the travel time in u
 - **Two** in a row that differ in the same way are called a change of speed. The Awnings page says so, and **Compare measurements › Motor speed** lists the runs. When it is slower, an estimated 0% is shown as *May not be fully retracted* and counts as *not certain* for wind warnings, until somebody looks.
 - The travel time in use never changes by itself. A longer run can also mean that the switch was held after the awning had stopped. RVCC cannot tell why a motor is slower.
 
-**Replacing older measurements.** After a repair, or when the speed has changed, start a calibration and measure two cycles. When the uninterrupted runs of that calibration agree within 5% in each direction, **Use only this calibration** takes the place of all earlier measurements. **Combine with earlier ones** counts them together, as before. The earlier measurements and travel times stay in the lists, marked as replaced, and ticking one counts it again.
+### The first run after a rest
+On December 31, 2026 every first run took longer than the ones right after it, by 3 to 15%. Why is not known. So RVCC works out how long the motor had not run in that direction before each movement, also for measurements made before this version, and calls it a *first run* after 20 minutes. That limit is a starting value.
+
+- **Compare measurements** shows the rest before each run, and how much longer first runs took.
+- A first run that differs by more than 5% from at least two repeated ones is **kept apart**: it stays in the list, and does not count for the travel time or its confidence. Ticking it counts it anyway.
+- **The travel time in use does not change by itself.** The page offers the new one with a button.
+- The stated error is at least as large as that difference, because in daily use nearly every movement is a first one. Expect the estimate to be **ahead** of the awning then.
+- First runs are compared with first runs, so that a normal morning is not reported as a slower motor.
+- The rest is only known as far as RVCC saw the movements. Otherwise the run counts as a repeated one.
+
+RVCC does not use a separate travel time for first runs yet. That needs about three of them per direction, on different days.
+
+**Replacing older measurements.** After a repair, or when the speed has changed, start a calibration and measure two cycles. When the uninterrupted runs of that calibration agree within 5% in each direction (after a rest measure three, because the slower first one is kept apart), **Use only this calibration** takes the place of all earlier measurements. **Combine with earlier ones** counts them together, as before. The earlier measurements and travel times stay in the lists, marked as replaced, and ticking one counts it again.
 
 | | Shows |
 |---|---|
@@ -140,6 +152,8 @@ Not offered: movement started by weather, by voice, by presence, by a single tap
 
 ## Going back
 **Just switch it off:** turn off **Awnings** under **Modules**. The page, messages and the travel check disappear, the history stays. The refusals above stay on.
+
+**Return to 0.59.0.** Revert the 0.60.0 pull request on `main` and run `rvcc-update`. There is nothing to do in the database.
 
 **Return to 0.57.0 or 0.58.0.** Revert the 0.59.0 pull request on `main` and run `rvcc-update`. There is nothing to do in the database. Measurements that were replaced count again.
 

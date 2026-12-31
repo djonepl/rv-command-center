@@ -65,6 +65,7 @@ class AwningCycle(Base):
     """One measured full travel from a supervised calibration."""
 
     __tablename__ = "awning_calibration_cycles"
+    rest = None  # timedelta since the last run in this direction. Not stored: cycles_of works it out from the movements
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     awning: Mapped[str] = mapped_column(String(16), index=True)

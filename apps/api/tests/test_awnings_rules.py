@@ -645,7 +645,55 @@ def test_older_measurements_can_be_replaced_but_never_disappear():
     assert of((23.98, True, "use"), (24.1, False, "auto")).used == ["0", "1"]
 
 
+# Luke, 2026-12-31, in this order. The first of each was made after a rest, the others about a minute after the one before.
+SERIES = {"front extension": (26.100, 23.161, 23.522, 23.039), "front retraction": (30.780, 29.909, 30.351, 29.589),
+          "rear extension": (24.375, 23.488), "rear retraction": (30.785, 29.907)}
+
+
+@pytest.mark.parametrize(("name", "seconds", "used", "quality", "first"), [
+    ("front extension", 23.16, 3, "high", 0.127), ("front retraction", 30.13, 4, "high", 0.029),
+    ("rear extension", 23.93, 2, "medium", None), ("rear retraction", 30.35, 2, "medium", None)])
+def test_a_first_run_after_a_rest_is_told_apart(name, seconds, used, quality, first):
+    def of(told):
+        return engine.combine([engine.Sample(str(i), x, first=told and i == 0) for i, x in enumerate(SERIES[name])])
+
+    c = of(True)
+    assert (c.seconds, c.samples, c.quality, c.first) == (seconds, used, quality, first)
+    assert c.flags["0"] == (["after_rest"] if name == "front extension" else []) and len(c.flags) == len(SERIES[name])
+    if name == "front extension":
+        assert of(False).quality == "medium" and of(False).flags["0"] == ["outlier"]  # what it looked like before
+
+
+def test_a_person_can_count_a_first_run_anyway():
+    c = engine.combine([engine.Sample("0", 26.1, 1, "use", first=True), *(engine.Sample(str(i), x) for i, x in enumerate((23.161, 23.522), 1))])
+    assert c.used == ["0", "1", "2"] and "after_rest" not in c.flags["0"] and c.first == 0.118
+
+
+def test_the_rest_before_a_run_is_that_of_its_direction():
+    def move(minute, seconds, direction):
+        return speed.Move(direction, at(minute * 60), at(minute * 60 + (seconds or 30)), seconds)
+
+    moves = [move(0, 26.5, OPENING), move(1, 33.6, CLOSING), move(40, 26.1, OPENING), move(41, 30.8, CLOSING), move(42, 23.2, OPENING),
+             move(60, 5, OPENING), move(70, 23.1, OPENING), move(80, None, OPENING), move(101, 26, OPENING)]
+    rested = speed.rests(moves)
+    assert rested[:2] == [None, None]  # nothing earlier is known, so nothing is claimed
+    assert [speed.is_first(x) for x in rested] == [False, False, True, True, False, False, True, False, True]
+    assert round(rested[6].total_seconds() / 60) == 28  # the push of 5 s in between does not end the rest
+
+
+def test_first_runs_are_compared_with_first_runs():
+    runs = ((0, 23.2, OPENING, 0.0), (3600, 26.1, OPENING, 0.0), (7200, 26.2, OPENING, 0.0))
+    moves = [speed.Move(d, at(t), at(t + x), x, p) for t, x, d, p in runs]
+    cfg = Config(23.2, 30.1)
+    assert speed.judge(speed.full_runs(moves, [], cfg, {})).slower  # every day would look like a slower motor
+    s = speed.judge(speed.full_runs(moves, [], cfg, {}, {OPENING: 0.127}))
+    assert s.change is None and s.shares[OPENING] == 0 and len(s.runs) == 3
+
+
 def test_which_session_may_replace_the_earlier_ones():
+    assert not speed.session([26.1, 23.161, 23.522], [1] * 3).valid
+    assert speed.session([26.1, 23.161, 23.522], [1] * 3, [True, False, False]) == speed.Session(23.34, 2, True)
+    assert not speed.session([26.1, 23.161], [1] * 2, [True, False]).valid
     assert speed.session([26.519, 26.4], [1, 1]) == speed.Session(26.46, 2, True)
     assert not speed.session([26.5], [1]).valid and not speed.session([26.5, 28.5], [1, 1]).valid
     assert not speed.session([26.5, 26.4], [1, 2]).valid and speed.session([26.5], [2]).samples == 0

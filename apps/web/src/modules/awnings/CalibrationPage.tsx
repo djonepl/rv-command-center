@@ -4,7 +4,7 @@ import { errorMessage } from "../../core/api";
 import { PageHeader } from "../../core/PageHeader";
 import { useControlCenterLiveSync } from "../control_center/data";
 import { Facts, useAdult, useAwningClock } from "./Views";
-import { basisText, consistencyText, cycleNote, DIRECTION, QUALITY, scaleOf, secs, sessionsOf, figuresText, signed, speedText, travelText, useAccuracy, useApply, useAwnings, useCalibrations, useChoice, when } from "./data";
+import { basisText, consistencyText, cycleNote, DIRECTION, QUALITY, restText, scaleOf, secs, sessionsOf, figuresText, signed, speedText, travelText, useAccuracy, useApply, useAwnings, useCalibrations, useChoice, when } from "./data";
 import type { Accuracy, Awning, Calibrations, Cycle, Direction } from "./types";
 
 const place = (p: number) => ({ "--p": `${p}%` }) as CSSProperties;
@@ -14,14 +14,14 @@ const DIRECTIONS: Direction[] = ["extend", "retract"];
 function Run({ c, middle, at, session, tz, now, choose }: {
   c: Cycle; middle: number | null; at: (s: number) => number; session: number; tz: string; now: number; choose: ((choice: Cycle["choice"]) => void) | null;
 }) {
-  const note = cycleNote(c);
+  const note = cycleNote(c), rest = restText(c);
   return (
     <li className={`aw-run ${c.used ? "" : "off"} ${note?.review ? "review" : ""}`}>
       <label><input type="checkbox" checked={c.used} disabled={!choose} aria-label={`Count ${secs(c.seconds, 2)} from session ${session}`} onChange={() => choose?.(c.used ? "exclude" : "use")} /></label>
       <strong>{secs(c.seconds, 2)}</strong>
       <div className="aw-track" aria-hidden="true">{middle !== null && <i style={place(at(middle))} />}<b style={place(at(c.seconds))} /></div>
       <div className="aw-run-text small">
-        <span>{c.continuous ? "Continuous" : `Interrupted, ${c.parts} movements`}</span>
+        <span>{c.continuous ? "Continuous" : `Interrupted, ${c.parts} movements`}{rest && ` · ${rest}`}</span>
         <span className="muted">Session {session} · {when(c.at, tz, now)}{c.by && ` · ${c.by}`}</span>
         {note && <span className={note.review ? "notice" : "muted"}>{note.review && "⚠ "}{note.text}</span>}
         {choose && c.choice !== "auto" && <button type="button" className="link" onClick={() => choose("auto")}>Let RVCC decide</button>}
@@ -44,6 +44,7 @@ function DirectionTile({ d, a, data, tz, now }: { d: Direction; a: Awning; data:
           <Facts rows={[
             ["Calibration confidence", <span className={`badge aw-c-${QUALITY[c.quality].tone}`}>{QUALITY[c.quality].label}</span>],
             ["Consistency", consistencyText(c)],
+            ...(c.first_pct !== null ? [["First run after a rest", `${signed(c.first_pct)}% against the repeated ones`] as [string, string]] : []),
             ["In use now", c.in_use ? `${secs(c.in_use.seconds, 2)}. ${basisText(c.in_use)}` : "Nothing yet"],
           ]} />
           {adult && c.differs && c.seconds !== null && (

@@ -1,0 +1,393 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RVCC <rvcc@localhost>
+Date: Thu, 31 Dec 2026 17:15:01 +0000
+Subject: [PATCH] Keep motor reports as received, with voltage and rest time
+ (rvcc10)
+
+Read-only. The state report carries more bytes than the integration reads.
+They are kept with every run and at rest, in the diagnostics only. A current
+and a fault code are read from them as another project does, marked as not
+verified. No decision uses them. Adds the twelve full runs of December 31.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_019aVcQNS34MqYtNGMKgjs8p
+---
+ .../ha_onecontrol/coordinator.py              |   2 +
+ custom_components/ha_onecontrol/manifest.json |   2 +-
+ .../ha_onecontrol/motor_guard.py              |   3 +-
+ .../ha_onecontrol/motor_validation.py         |  70 +++++++++
+ tests/test_factory_switches.py                |  13 ++
+ tests/test_motor_guard.py                     |   2 +-
+ tests/test_motor_reports.py                   | 135 ++++++++++++++++++
+ 7 files changed, 224 insertions(+), 3 deletions(-)
+ create mode 100644 tests/test_motor_reports.py
+
+diff --git a/custom_components/ha_onecontrol/coordinator.py b/custom_components/ha_onecontrol/coordinator.py
+index 233bb61..40704b6 100755
+--- a/custom_components/ha_onecontrol/coordinator.py
++++ b/custom_components/ha_onecontrol/coordinator.py
+@@ -5735,6 +5735,7 @@ class OneControlCoordinator(DataUpdateCoordinator[dict[str, Any]]):
+         self._last_event_time = time.monotonic()
+         self._last_frame_time = self._last_event_time
+         self.motor_guard.on_frame()
++        self.motor_guard.observer.on_report(frame)
+ 
+         event_type = frame[0]
+ 
+@@ -6028,6 +6029,7 @@ class OneControlCoordinator(DataUpdateCoordinator[dict[str, Any]]):
+ 
+         elif isinstance(event, RvStatus):
+             self.rv_status = event
++            self.motor_guard.observer.on_supply(event.voltage, event.temperature)
+             _LOGGER.debug(
+                 "RvStatus: voltage=%s V, temp=%s °F",
+                 f"{event.voltage:.2f}" if event.voltage is not None else "N/A",
+diff --git a/custom_components/ha_onecontrol/manifest.json b/custom_components/ha_onecontrol/manifest.json
+index a293528..ee38272 100644
+--- a/custom_components/ha_onecontrol/manifest.json
++++ b/custom_components/ha_onecontrol/manifest.json
+@@ -33,5 +33,5 @@
+     "bleak-retry-connector>=3.1.0",
+     "ha-ble-pinning>=0.1.0,<1"
+   ],
+-  "version": "1.0.62+rvcc9"
++  "version": "1.0.62+rvcc10"
+ }
+diff --git a/custom_components/ha_onecontrol/motor_guard.py b/custom_components/ha_onecontrol/motor_guard.py
+index 7ee8607..6c7abdf 100644
+--- a/custom_components/ha_onecontrol/motor_guard.py
++++ b/custom_components/ha_onecontrol/motor_guard.py
+@@ -71,7 +71,8 @@ POLL_S = 0.05
+ # At rest this gateway reports a motor only now and then.  The longest silence seen so
+ # far is 5.179 s (2026-12-31), and it grew with every check.
+ AT_REST_S = 7.0
+-# While a motor runs, reports came up to 3.604 s apart (factory switches, 2026-12-31).
++# While a motor runs, reports came up to 4.781 s apart (20 runs with the factory
++# switches, 2026-12-31).  Provisional, and never raised without a decision.
+ # A hold ends when the awning has not been reported as retracting for this long.
+ MOVING_S = 5.0
+ CLOSE_S = 8.0  # how long unloading waits for a confirmation
+diff --git a/custom_components/ha_onecontrol/motor_validation.py b/custom_components/ha_onecontrol/motor_validation.py
+index 0f88df9..571fca4 100644
+--- a/custom_components/ha_onecontrol/motor_validation.py
++++ b/custom_components/ha_onecontrol/motor_validation.py
+@@ -7,6 +7,11 @@ The result is part of the integration's diagnostics download.
+ A run is measured from state reports.  A report says what the gateway believes, not
+ what the motor does, and a short stop between two reports would not be seen: that is
+ why the longest time between two reports is kept with every run.
++
++Each report is also kept as it came.  The integration reads the state and the position in
++it and drops the rest.  Another project reads a current and a fault code from what seems to
++be the same record.  Whether that holds here is not known, so ``unverified`` stands above
++every value read that way, and nothing decides anything by it.
+ """
+ 
+ from __future__ import annotations
+@@ -38,6 +43,22 @@ SLIDE_FUNCTIONS = frozenset(n for n in NEVER_FUNCTIONS if "slide" in FUNCTION_NA
+ _NAMES = {0x00: "stopped", 0xC0: "stopped", 0xC2: "extending", 0xC3: "retracting"}
+ 
+ 
++_REPORTS = (0x0D, 0x0E)  # a motor's state report
++SAMPLES = 80  # reports kept as they came, per run
++_KINDS = 20  # different reports kept per motor at rest
++
++
++def read_unverified(report: bytes) -> dict[str, Any]:
++    """``report`` from the state byte on, read as that other project does. Not confirmed on this RV."""
++    if len(report) < 4:
++        return {"amps": None, "fault_code": None}
++    current = int.from_bytes(report[2:4], "big")
++    return {
++        "amps": None if current == 0xFFFF else round(current / 256, 2),
++        "fault_code": int.from_bytes(report[4:6], "big") if len(report) >= 6 else None,
++    }
++
++
+ def _now() -> str:
+     return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+ 
+@@ -61,6 +82,27 @@ class MotorObserver:
+         self.links_lost = 0
+         self.fingerprints: dict[str, int] = {}  # value -> connections it was seen on
+         self._seen_now: set[str] = set()
++        self._report: dict[tuple[int, int], bytes] = {}  # the latest, from the state byte on
++        self.lengths: dict[str, int] = {}  # type and length of the state reports -> how many
++        self.at_rest: dict[str, dict[str, int]] = {}  # motor -> report as it came -> how many
++        self._stopped_at: dict[tuple[int, int], float] = {}  # end of a run that was seen
++        self._supply: dict[str, float | None] | None = None  # voltage and temperature, latest
++
++    def on_report(self, frame: bytes) -> None:
++        """A state report as it came. Comes just before ``on_status`` for the same one."""
++        if len(frame) < 4 or frame[0] not in _REPORTS:
++            return
++        kind = f"0x{frame[0]:02x}, {len(frame)} bytes"
++        self.lengths[kind] = self.lengths.get(kind, 0) + 1
++        self._report[(frame[1], frame[2])] = bytes(frame[3:])
++
++    def on_supply(self, volts: float | None, temperature: float | None) -> None:
++        """The gateway's own voltage and temperature, which come when they come."""
++        self._supply = {"volts": volts, "temperature_f": temperature}
++        now = time.monotonic()
++        for run in self._open.values():
++            if len(run["supply"]) < SAMPLES:
++                run["supply"].append({"s": round(now - run["_start"], 3), **self._supply})
+ 
+     def on_frame(self) -> None:
+         now = time.monotonic()
+@@ -74,7 +116,9 @@ class MotorObserver:
+         before = self._state.get(address)
+         self._state[address] = (status, now)
+         run = self._open.get(address)
++        report = self._report.pop(address, None)
+         if run is not None:
++            self._sample(run, report, now)
+             run["reports"] += 1
+             run["longest_gap_s"] = max(run["longest_gap_s"], now - run["_last"])
+             run["_last"] = now
+@@ -83,18 +127,33 @@ class MotorObserver:
+                 idle = self.idle.setdefault(_label(address), {"reports": 0, "longest_gap_s": 0.0})
+                 idle["reports"] += 1
+                 idle["longest_gap_s"] = max(idle["longest_gap_s"], round(now - before[1], 3))
++                kinds = self.at_rest.setdefault(_label(address), {})
++                if report is not None and (report.hex() in kinds or len(kinds) < _KINDS):
++                    kinds[report.hex()] = kinds.get(report.hex(), 0) + 1
+             return
+         name = _NAMES.get(status, f"unknown 0x{status:02X}")
+         self.changes.append({"at": _now(), "device": _label(address), "state": name})
+         if run is not None:
+             self._close(address, name, now)
+         if status not in mg.STOPPED:
++            rested = self._stopped_at.pop(address, None)
+             self._open[address] = {
+                 "device": _label(address), "state": name, "at": _now(), "reports": 1,
+                 "longest_gap_s": 0.0, "_start": now, "_last": now,
+                 # Without a "stopped" just before, the start was not seen.
+                 "start_seen": before is not None and before[0] in mg.STOPPED,
++                # Since this motor's last run that ended with "stopped". None: not seen.
++                "rested_s": None if rested is None else round(now - rested, 1),
++                "as_received": [], "supply": [],
+             }
++            if self._supply is not None:  # from before the start, so without a time
++                self._open[address]["supply"].append({"s": None, **self._supply})
++            self._sample(self._open[address], report, now)
++
++    @staticmethod
++    def _sample(run: dict[str, Any], report: bytes | None, now: float) -> None:
++        if report is not None and len(run["as_received"]) < SAMPLES:
++            run["as_received"].append([round(now - run["_start"], 3), report.hex()])
+ 
+     def _close(self, address: tuple[int, int], ended_by: str, now: float) -> None:
+         run = self._open.pop(address)
+@@ -103,6 +162,11 @@ class MotorObserver:
+         run["seconds"] = round(now - start, 3)
+         run["longest_gap_s"] = round(run["longest_gap_s"], 3)
+         run["ended_by"] = ended_by
++        if ended_by == "stopped":
++            self._stopped_at[address] = now
++        run["unverified"] = [
++            [at, *read_unverified(bytes.fromhex(report)).values()] for at, report in run["as_received"]
++        ]
+         self.runs.append(run)
+ 
+     def on_link_lost(self) -> None:
+@@ -113,6 +177,8 @@ class MotorObserver:
+         for address in list(self._open):
+             self._close(address, "link lost, real end not known", now)
+         self._state.clear()
++        self._report.clear()
++        self._stopped_at.clear()  # it may have run meanwhile
+         self._frame_at = None
+         self._seen_now.clear()
+ 
+@@ -123,6 +189,10 @@ class MotorObserver:
+             # A STOP can only be confirmed if a motor at rest keeps reporting.
+             "reports_at_rest": dict(self.idle),
+             "longest_silence": dict(self.silence),
++            "report_lengths": dict(self.lengths),
++            # Everything from the state byte on: state, position, and what nobody has confirmed here.
++            "reports_at_rest_as_received": {motor: dict(kinds) for motor, kinds in self.at_rest.items()},
++            "unverified_columns": ["seconds", "amps", "fault_code"],
+             "runs": list(self.runs),
+             "changes": list(self.changes),
+         }
+diff --git a/tests/test_factory_switches.py b/tests/test_factory_switches.py
+index 11477b0..9b7b6c6 100644
+--- a/tests/test_factory_switches.py
++++ b/tests/test_factory_switches.py
+@@ -28,6 +28,19 @@ FULL_RUNS = [  # the whole travel, later the same day (A14)
+     (FRONT, RETRACT, 33.629, 28, 4.148),
+     (REAR, EXTEND, 26.412, 13, 4.050),
+     (REAR, RETRACT, 33.738, 30, 4.781),
++    # Twelve more, still later that day, in this order per awning and direction.
++    (FRONT, EXTEND, 26.100, 14, 4.049),
++    (FRONT, EXTEND, 23.161, 11, 4.094),
++    (FRONT, EXTEND, 23.522, 13, 4.178),
++    (FRONT, EXTEND, 23.039, 13, 4.109),
++    (FRONT, RETRACT, 30.780, 26, 4.042),
++    (FRONT, RETRACT, 29.909, 33, 4.052),
++    (FRONT, RETRACT, 30.351, 31, 4.078),
++    (FRONT, RETRACT, 29.589, 29, 4.341),
++    (REAR, EXTEND, 24.375, 21, 4.048),
++    (REAR, EXTEND, 23.488, 10, 4.051),
++    (REAR, RETRACT, 30.785, 20, 4.165),
++    (REAR, RETRACT, 29.907, 24, 4.052),
+ ]
+ LONGEST = max(one[4] for one in RUNS + FULL_RUNS)
+ AT_REST = 5.179  # the longest silence of a motor at rest
+diff --git a/tests/test_motor_guard.py b/tests/test_motor_guard.py
+index 4c24a55..b4f1dc7 100644
+--- a/tests/test_motor_guard.py
++++ b/tests/test_motor_guard.py
+@@ -59,7 +59,7 @@ class Rig:
+         c._metadata_loaded_tables, c._identity_tables = {T}, {T}
+         c.covers = {f"{T:02x}:{d:02x}": CoverStatus(T, d, 0xC0) for d in (FRONT, REAR, *SLIDES, MYSTERY)}
+         c.levelers, c._can_device_types = {f"{T:02x}:{LEVELER:02x}": object()}, {}
+-        c._can_commands_queue = []
++        c._can_commands_queue, c._event_callbacks = [], []
+         c.motor_guard = mg.MotorGuard(c)
+         # As on the RV: one controller, so only the instance (byte 3) tells the outputs apart.
+         instance = {FRONT: 1, REAR: 2}
+diff --git a/tests/test_motor_reports.py b/tests/test_motor_reports.py
+new file mode 100644
+index 0000000..0e74cd4
+--- /dev/null
++++ b/tests/test_motor_reports.py
+@@ -0,0 +1,135 @@
++"""What a state report carries beyond the state, kept as it came. Simulated frames only.
++
++The bytes after the position are made up here.  How the real ones look is what this
++revision is meant to find out.
++"""
++
++from __future__ import annotations
++
++import asyncio
++import json
++
++import pytest
++
++from custom_components.ha_onecontrol import motor_validation as mv
++
++from .test_motor_guard import FRONT, REAR, T, denied, rig, run  # noqa: F401
++
++EXTEND, RETRACT, STOPPED = 0xC2, 0xC3, 0xC0
++
++
++@pytest.fixture(autouse=True)
++def quiet(rig, monkeypatch) -> None:  # noqa: F811
++    """Frames go through the real coordinator. Only the entities are left out."""
++    monkeypatch.setattr(type(rig.c), "async_set_updated_data", lambda self, data: None, raising=False)
++    rig.c.rv_status = None
++
++
++def frame(motor: int, state: int, amps: float | None = 0.0, fault: int = 0) -> bytes:
++    current = 0xFFFF if amps is None else round(amps * 256)
++    return bytes([0x0E, T, motor, state, 0xFF]) + current.to_bytes(2, "big") + fault.to_bytes(2, "big")
++
++
++def supply(volts: float) -> bytes:
++    return bytes([0x07]) + round(volts * 256).to_bytes(2, "big") + bytes([72, 0, 0])
++
++
++def report(rig) -> dict:  # noqa: F811
++    out = mv.diagnostics(rig.c)["observed"]
++    json.dumps(out)
++    return out
++
++
++def test_a_run_keeps_every_report_as_it_came(rig) -> None:  # noqa: F811
++    async def go():
++        send = rig.c._process_frame
++        send(supply(13.3))
++        send(frame(FRONT, STOPPED))
++        await asyncio.sleep(4)
++        send(frame(FRONT, STOPPED))
++        send(frame(FRONT, RETRACT, 9.5))
++        await asyncio.sleep(2)
++        send(supply(12.6))
++        send(frame(FRONT, RETRACT, 5.25))
++        await asyncio.sleep(3)
++        send(frame(FRONT, STOPPED, 0.0, 0x1234))
++
++    run(go())
++    out = report(rig)
++    one = out["runs"][0]
++    assert one["as_received"] == [[0.0, "c3ff09800000"], [2.0, "c3ff05400000"], [5.0, "c0ff00001234"]]
++    assert one["unverified"] == [[0.0, 9.5, 0], [2.0, 5.25, 0], [5.0, 0.0, 0x1234]]
++    assert [(x["s"], round(x["volts"], 1)) for x in one["supply"]] == [(None, 13.3), (2.0, 12.6)]
++    assert out["report_lengths"] == {"0x0e, 9 bytes": 5}
++    assert out["reports_at_rest_as_received"] == {f"04:{FRONT:02x}": {"c0ff00000000": 1}}
++    assert rig.writes == []
++
++
++@pytest.mark.parametrize("size", [4, 5, 6, 7, 8, 9, 12])
++def test_shorter_and_longer_reports_change_nothing(rig, size) -> None:  # noqa: F811
++    """Where the bytes are missing nothing is made up, and the state is read as before."""
++
++    async def go():
++        for state, amps in ((STOPPED, 0.0), (EXTEND, 7.0), (STOPPED, 0.0)):
++            rig.c._process_frame((frame(REAR, state, amps) + bytes(3))[:size])
++            await asyncio.sleep(1)
++
++    run(go())
++    one = report(rig)["runs"][0]
++    assert (one["state"], one["reports"], one["ended_by"]) == ("extending", 2, "stopped")
++    first = one["unverified"][0]
++    assert first == [0.0, 7.0 if size >= 7 else None, 0 if size >= 9 else None]
++
++
++def test_no_current_is_not_zero() -> None:
++    assert mv.read_unverified(frame(FRONT, STOPPED, None)[3:])["amps"] is None
++
++
++def test_the_rest_before_a_run(rig) -> None:  # noqa: F811
++    async def go():
++        send = rig.c._process_frame
++        send(frame(FRONT, STOPPED))
++        for rest in (10, 900):
++            send(frame(FRONT, EXTEND))
++            await asyncio.sleep(2)
++            send(frame(FRONT, STOPPED))
++            send(frame(REAR, STOPPED))  # the other motor has a rest of its own
++            await asyncio.sleep(rest)
++        send(frame(FRONT, RETRACT))
++        send(frame(FRONT, STOPPED))
++        rig.c.motor_guard.observer.on_link_lost()
++        send(frame(FRONT, STOPPED))
++        send(frame(FRONT, EXTEND))
++        send(frame(FRONT, STOPPED))
++
++    run(go())
++    # Unknown at the start and after a lost link: it may have run unseen.
++    assert [one["rested_s"] for one in report(rig)["runs"]] == [None, 10.0, 900.0, None]
++
++
++def test_the_store_has_a_limit(rig) -> None:  # noqa: F811
++    async def go():
++        for n in range(mv.SAMPLES * 2):
++            rig.c._process_frame(frame(FRONT, STOPPED, n / 256))
++        for n in range(mv.SAMPLES * 2):
++            rig.c._process_frame(frame(FRONT, EXTEND))
++            rig.c._process_frame(supply(13))
++        rig.c._process_frame(frame(FRONT, STOPPED))
++
++    run(go())
++    out = report(rig)
++    assert len(out["runs"][0]["as_received"]) == len(out["runs"][0]["supply"]) == mv.SAMPLES
++    assert out["runs"][0]["reports"] == mv.SAMPLES * 2 + 1
++    assert len(out["reports_at_rest_as_received"][f"04:{FRONT:02x}"]) == 20
++
++
++@pytest.mark.parametrize("amps", [None, 0.0, 14.0])
++def test_no_decision_follows_from_a_current(rig, amps) -> None:  # noqa: F811
++    """A high or missing current neither allows nor confirms anything."""
++
++    async def go():
++        rig.c._process_frame(frame(FRONT, RETRACT, amps, 0x1234))
++        await denied(rig.c.async_cover_hold(T, FRONT, 2, 1.0))
++
++    run(go())
++    assert rig.writes == []
+-- 
+2.43.0
+

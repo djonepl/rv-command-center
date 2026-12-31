@@ -20,7 +20,7 @@ def load(tree: str, mode: str) -> dict:
 
 
 stock, off, on = load(sys.argv[1], "off"), load(sys.argv[2], "off"), load(sys.argv[2], "hold")
-assert stock["integration"] == "1.0.62" and off["integration"] == "1.0.62+rvcc9"
+assert stock["integration"] == "1.0.62" and off["integration"] == "1.0.62+rvcc10"
 assert len(stock["entities"]) >= 20
 for patched in (off, on):
     # Same entities, same ids, same awning state, same ordinary switch command.

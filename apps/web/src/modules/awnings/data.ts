@@ -156,8 +156,16 @@ export function cycleNote(c: Cycle): { text: string; review: boolean } | null {
   const odd = c.flags.includes("outlier") ? `far from the others${pct}` : c.flags.includes("disagree") ? "the two measurements disagree" : null;
   if (c.choice === "exclude") return { text: "Left out by hand", review: false };
   if (c.flags.includes("superseded") && !c.used) return { text: "Kept, but a newer calibration took its place", review: false };
+  if (c.flags.includes("after_rest") && !c.used) return { text: `First run after a rest, kept apart from the repeated ones${pct}`, review: false };
   const parts = [odd && `${c.choice === "auto" ? "Please review: " : ""}${odd}`, !c.continuous && !c.used && "not counted, an uninterrupted one is better", c.choice === "use" && "counted by hand"].filter(Boolean).join(", ");
   return parts ? { text: parts[0].toUpperCase() + parts.slice(1), review: !!odd && c.choice === "auto" } : null;
+}
+/** How long the motor had rested before a run, in its own direction. */
+export function restText(c: Pick<Cycle, "first" | "rest_minutes">): string | null {
+  const m = c.rest_minutes;
+  if (m === null) return null;
+  const t = m < 1 ? "under 1 min" : m < 90 ? `${Math.round(m)} min` : m < 2880 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} days`;
+  return c.first ? `First run after ${t} of rest` : `${t} after the last one`;
 }
 /** Sessions, newest first, numbered from the oldest. */
 export function sessionsOf(cycles: Cycle[]): { id: string; n: number; at: string; by: string | null; cycles: Cycle[] }[] {

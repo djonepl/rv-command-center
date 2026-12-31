@@ -31,7 +31,7 @@ So the "about one second" in the integration's source is neither confirmed nor r
 | No restart of a movement after reconnecting | Done | Simulated |
 | STOP is confirmed only after its acknowledgment, also with several at once and after an outage | Done, rvcc5 to rvcc7 | Simulated, with 200 random timings and the measured reporting rate. On the real controller: C |
 | An unacknowledged STOP is reported after 3 s, however slow Bluetooth is, goes on in the background, and blocks every start | Done in rvcc7 | Simulated: writes of 0 to 2 s, stuck writes, missed acknowledgments, lost connection. On the real controller: C6 |
-| A hold ends without *retracting* reports, at a *stopped* report, and when another motor starts | Done in rvcc8 | Simulated, with the eight measured runs. The software sees these as late as the next report, up to 4.781 s so far |
+| A hold ends without *retracting* reports, at a *stopped* report, and when another motor starts | Done in rvcc8 | Simulated, with 20 measured runs. The software sees these as late as the next report, up to 4.781 s so far |
 | Services, a lost connection, reloading and shutting down Home Assistant all end with STOP, and nothing resumes | Done | Simulated motors in Home Assistant 2026.12.3 (`checks/simulated_movement.py`) |
 | State reports are never more than 1 second late | **Open** | Longest seen: 0.836 s. *Stopped* came 0.38 and 0.43 s after STOP. The confirmation of STOP depends on it. C2 measures it |
 | A motor at rest keeps reporting | Known | Observed: longest silence 5.179 s. So a STOP can take about 6 s to be **confirmed**, longer if a report is missed. The STOP itself is sent at once |
@@ -42,7 +42,18 @@ So the "about one second" in the integration's source is neither confirmed nor r
 | **Output goes off when the sender disappears** | **Open, decisive** | Not documented by Lippert. B1, B2 |
 | **Output goes off when the sender stays connected but silent** | **Open, decisive** | Not documented by Lippert. B3 |
 | A wall switch or the panel stops a running awning | **Open** | B4 |
+| Current of the awning motors | Very probably reported, **not yet seen** | Inference from the lights of this RV and from another project, [CONTROLLER.md](CONTROLLER.md#current-voltage-and-end-of-travel-in-the-existing-reports). A15 shows it |
 | End of travel and obstacles | Not detected by any software here | Somebody watches, and lets go |
+
+## What is left, in this order
+1. **On Argus, read-only:** install rvcc10 (A13), a second connection without a restart (A5), one to two days of running (A10), rollback and back (A12), current and voltage in the reports (A15), short pauses with the switch (A9).
+2. **Open in the Bluetooth recording:** the points under A11. They can wait for C, where they are measured with the lamp.
+3. **The lamp test, B0 to B7. Decisive.** If the lamp stays on once, or longer than your limit, everything below falls away.
+4. **Your approval for a build that can send commands,** used with the lamp only. That build does not exist. Then C1 to C6.
+5. **RVCC's part, D1 and D2.** It does not exist either: today's hold button moves only a simulated awning.
+6. **Your separate approval for the first supervised retraction,** D3.
+
+Steps 1 to 3 need no movement command from Home Assistant. The current, the calibration and the slow first runs do not hold up any step, and none of them replaces step 3. Slide-outs and leveling are in no step.
 
 ## A. Read-only on Argus
 Nothing here sends a motor command.
@@ -59,8 +70,9 @@ Nothing here sends a motor command.
 - [ ] **A10 A day or two of running.** Leave the copy alone for 24 to 48 hours, then download the diagnostics **before** any restart. It shows the longest silence, lost connections, and whether the identity stays the same after each reconnection.
 - [ ] **A11 The Bluetooth recording once more.** Partly done, see [below](#a11-how-the-gateway-answers).
 - [ ] **A12 The way back.** Once on Argus: `rollback`, restart, `check` says *published 1.0.62, unchanged*, then install again.
-- [ ] **A13 The last reviewed revision, read-only on Argus.** rvcc5 is installed. What C uses has to have run there first, with the same results.
-- [x] **A14 Reports during a full run.** Done on December 31, 2026, results in [BASELINE.md](BASELINE.md). The longest gap was 4.781 s, 0.219 s below the limit. The limit stays, and [README.md](README.md) says what a later report does. With the factory switch and somebody watching, move each awning all the way out and in. `longest_gap_s` under `observed › runs` is compared with 5 seconds, the limit of the guard.
+- [ ] **A13 The last reviewed revision, read-only on Argus.** rvcc5 is installed, rvcc10 is the latest. What C uses has to have run there first, with the same results.
+- [x] **A14 Reports during a full run.** Done on December 31, 2026, 16 full runs, results in [BASELINE.md](BASELINE.md). The longest gap was 4.781 s, 0.219 s below the limit. The limit stays, and [README.md](README.md) says what a later report does. With the factory switch and somebody watching, move each awning all the way out and in. `longest_gap_s` under `observed › runs` is compared with 5 seconds, the limit of the guard.
+- [ ] **A15 What the motor reports carry.** With rvcc10 installed and somebody watching, use the factory switch: each awning fully out and in after a long rest, for example overnight, and again within a few minutes. Then download the diagnostics before any restart. `observed › runs` has every report under `as_received`, a current and fault code under `unverified`, the voltage under `supply`, and `rested_s`. **The current counts as confirmed only if** it is near zero at rest, clearly above while running, and near zero again at *stopped*, in every run. Better still, compare once with a clamp meter on the motor's wire. Do not hold the switch at the end of the travel to get a higher value.
 
 The file has no PIN, but it holds the gateway's Bluetooth address. Send it only here.
 
