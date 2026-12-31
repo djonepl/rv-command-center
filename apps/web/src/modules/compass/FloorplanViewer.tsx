@@ -28,6 +28,7 @@ import { useLightPress } from "./Floorplan";
 import { Bulb } from "./LightControl";
 import { LightControls } from "./LightSheet";
 import { rowStatus } from "./MobileLighting";
+import { StairArt } from "./Stairs";
 import { PlanSurface, type SurfaceHandle } from "./PlanSurface";
 import { isDimmable, isLight, levelLabel, onPlan, pctText, shownState, TANK_TYPE_LABEL } from "./data";
 import { placeMarkers, type Placed, type Size } from "./planView";
@@ -73,7 +74,7 @@ function deviceMark(d: DeviceNow, onError: (m: string) => void): Mark {
     return {
       ...base, layer: "lighting", light: d, tone: `fpv-light ${on ? "fpv-lit" : ""} ${d.available ? "" : "fpv-off"}`,
       lines: [!d.available ? "Unavailable" : on ? (isDimmable(d) && brightness !== null ? `${brightness}%` : "On") : "Off"],
-      face: <Bulb on={on} unavailable={!d.available} size={21} color={lightCss(d)} />,
+      face: d.steps ? <StairArt d={d} size={28} /> : <Bulb on={on} unavailable={!d.available} size={21} color={lightCss(d)} />,
       panel: (close) => <div className="fp-pop tile" role="dialog" aria-label={`${d.name} controls`}><LightControls d={d} onClose={close} onError={onError} /></div>,
     };
   }

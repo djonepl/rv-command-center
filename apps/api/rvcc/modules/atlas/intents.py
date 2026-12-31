@@ -33,7 +33,7 @@ KINDS = {
     "leaks": "Leak sensors", "alerts": "Active alerts", "lights": "Lights that are on", "internet": "Internet",
     "location": "Where the RV is", "trips": "Upcoming trips", "maintenance": "Maintenance",
     "awnings": "Awnings", "departure": "Ready to travel", "rig": "Size and weight of truck and RV",
-    "help": "What Atlas can do", "who": "Who Atlas is", "hello": "Greeting", "thanks": "Thanks", "control": "Operating equipment",
+    "stairs": "Stair lights", "help": "What Atlas can do", "who": "Who Atlas is", "hello": "Greeting", "thanks": "Thanks", "control": "Operating equipment",
 }
 
 # Polish words for places, as the English word that equipment names use. Compared by their beginning, so endings don't matter.
@@ -180,6 +180,10 @@ def understand(text: str, last: list[Intent] | None = None, names: list[str] | N
     t = normalize(text)
     if not t:
         return []
+    from . import stairs  # the one thing Atlas may operate
+
+    if s := stairs.request(t, text):
+        return [s]
     if _CONTROL.search(t) and not re.match(r"open (doors|hatches|windows)\b", t):
         return [Intent("control")]
     words = t.split()

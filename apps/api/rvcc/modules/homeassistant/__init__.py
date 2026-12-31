@@ -10,7 +10,7 @@ Assistant. They only pass services listed in SERVICES (lights, switches, startin
 script, shopping-list todo items, asking a Blink camera for a snapshot, playing a spoken
 announcement on a media player, the Sonos card's playback controls, and notifications to phones), and only after the
 calling module has validated the request against its own settings, and never for slide-outs, leveling, landing gear,
-stabilizers or awnings (motion_guard.py) (compass for lights, alerts for
+stabilizers or awnings (motion_guard.py) (compass for lights and their override timer, alerts for
 admin-made alert actions, shopping for its lists, cameras for its cameras). Everything else stays
 read-only. camera_image() reads a camera's image through Home Assistant's camera proxy.
 
@@ -32,6 +32,7 @@ import asyncio
 import logging
 import re
 import time
+from collections.abc import Awaitable, Callable
 from datetime import timedelta
 from functools import partial
 
@@ -315,6 +316,9 @@ SERVICES: dict[tuple[str, str], tuple[frozenset[str], str | None]] = {
     ("switch", "turn_off"): (frozenset({"entity_id"}), "switch"),
     # Starting a script the household wrote in Home Assistant (alert actions). The script decides what happens.
     ("script", "turn_on"): (frozenset({"entity_id", "variables"}), "script"),
+    # The manual-override timer of lights that Home Assistant dims by schedule (compass module). Values checked.
+    ("timer", "start"): (frozenset({"entity_id", "duration"}), "timer"),
+    ("timer", "cancel"): (frozenset({"entity_id"}), "timer"),
     # Shopping lists (Buy Me a Pie integration, through Home Assistant's todo entities).
     ("todo", "get_items"): (frozenset({"entity_id", "status"}), "todo"),
     ("todo", "add_item"): (frozenset({"entity_id", "item", "description"}), "todo"),
@@ -438,9 +442,16 @@ def _check_number(data: dict) -> None:
         raise NotAllowed("number.set_value needs a numeric value.")
 
 
+def _check_timer(data: dict) -> None:
+    if not isinstance(data.get("entity_id"), str):
+        raise NotAllowed("A timer command takes exactly one timer.")
+    if "duration" in data and not (isinstance(data["duration"], str) and re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d:[0-5]\d", data["duration"])):
+        raise NotAllowed("timer.start: duration must be HH:MM:SS, under 24 hours.")
+
+
 # Services whose values are checked too, not only their field names.
 VALUE_CHECKS = {("media_player", "play_media"): _check_play_media, ("light", "turn_on"): _check_light_on,
-                ("number", "set_value"): _check_number,
+                ("number", "set_value"): _check_number, ("timer", "start"): _check_timer, ("timer", "cancel"): _check_timer,
                 **{("media_player", s): partial(_check_player_control, service=s) for s in (
                     "media_play_pause", "media_next_track", "media_previous_track", *_CONTROL_VALUE)}}
 
@@ -500,6 +511,17 @@ async def refuse_heavy(session: AsyncSession, entity_ids: list[str]) -> None:
         raise NotAllowed(motion_guard.REFUSED)
 
 
+# A module that has rules for its equipment looks at every command here last, whoever sends it (a person, a scene, an
+# automation, an alert rule, Atlas). It returns the data to send, or raises NotAllowed, NotSetUp or AdapterError.
+CommandRule = Callable[[AsyncSession, object, str, str, dict], Awaitable[dict]]
+_command_rules: list[CommandRule] = []
+
+
+def command_rule(fn: CommandRule) -> CommandRule:
+    _command_rules.append(fn)
+    return fn
+
+
 async def _client(session: AsyncSession, registry) -> HAClient:
     if registry is not None and not registry.is_enabled(MODULE):
         raise NotSetUp("the Home Assistant module is turned off")
@@ -526,6 +548,8 @@ async def call_service(session: AsyncSession, registry, domain: str, service: st
     """
     _check_service(domain, service, data)
     await refuse_heavy(session, motion_guard.targets(data))
+    for rule in _command_rules:
+        data = await rule(session, registry, domain, service, data)
     async with await _client(session, registry) as client:
         states = await client.call_service(domain, service, data, timeout=timeout)
     await _apply_changed(session, registry, states)

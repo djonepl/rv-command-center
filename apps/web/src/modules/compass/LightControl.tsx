@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { isDimmable, shownState, useCommand, useCompass } from "./data";
+import { asLight, isDimmable, shownState, useCommand, useCompass } from "./data";
 import { ColorControls, colorText, lightCss } from "./ColorControl";
+import { StairControls, StairArt } from "./Stairs";
 import type { DeviceNow } from "./types";
 
 const PRESETS = [10, 25, 50, 75, 100];
+/** The presets a light may use. One with a low limit gets a few more at the dim end. */
+export const presetsFor = (limit: number): number[] => (limit >= 100 ? PRESETS : [...new Set([5, 10, 20, ...PRESETS, limit])].filter((p) => p <= limit).sort((a, b) => a - b));
 
 /** Outlined light bulb: muted grey when off, warm amber when on, crossed when unavailable. */
 export function Bulb({ on, unavailable, size = 30, color }: { on: boolean | null; unavailable?: boolean; size?: number; color?: string | null }) {
@@ -25,25 +28,28 @@ export function stateText(d: DeviceNow, on: boolean | null, brightness: number |
 }
 
 /** Brightness slider that only sends when you let go (or pause), so dragging doesn't flood the Bluetooth link. */
-export function Dimmer({ d, onError }: { d: DeviceNow; onError: (m: string) => void }) {
+export function Dimmer({ d, presets = true, onError }: { d: DeviceNow; presets?: boolean; onError: (m: string) => void }) {
+  const max = d.max_brightness_pct ?? 100;
   const cmd = useCommand(onError);
   const { on, brightness } = shownState(d);
   const [drag, setDrag] = useState<number | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
-  const value = drag ?? (on ? brightness : d.last_brightness_pct) ?? 50;
+  // Home Assistant itself may have made a limited light brighter: the text says so, the slider ends at the limit.
+  const real = drag ?? (on ? brightness : d.last_brightness_pct) ?? 50;
+  const value = Math.min(max, real);
   const send = (pct: number) => {
     clearTimeout(timer.current);
     setDrag(null);
     if (on && pct === brightness) return;
-    cmd.mutate({ key: d.key, action: "on", brightness_pct: pct });
+    cmd.mutate({ ...asLight(d), action: "on", brightness_pct: pct });
   };
   const commit = () => { if (drag !== null) send(drag); };
   const disabled = !d.can_control;
   return (
     <div className={`dimmer ${on ? "" : "dimmer-off"}`}>
       <div className="row">
-        <input type="range" min={1} max={100} step={1} value={value} disabled={disabled}
+        <input type="range" min={1} max={max} step={1} value={value} disabled={disabled}
           aria-label={`${d.name} brightness`} aria-valuetext={`${value}%`}
           onChange={(e) => {
             const v = Number(e.target.value);
@@ -52,13 +58,13 @@ export function Dimmer({ d, onError }: { d: DeviceNow; onError: (m: string) => v
             timer.current = setTimeout(() => send(v), 700);
           }}
           onPointerUp={commit} onKeyUp={commit} onTouchEnd={commit} />
-        <strong className="dimmer-pct">{drag !== null || on ? `${value}%` : "Off"}</strong>
+        <strong className="dimmer-pct">{drag !== null || on ? `${real}%` : "Off"}</strong>
       </div>
-      <div className="dimmer-presets" role="group" aria-label={`${d.name} presets`}>
-        {PRESETS.map((p) => (
+      {presets && <div className="dimmer-presets" role="group" aria-label={`${d.name} presets`}>
+        {presetsFor(max).map((p) => (
           <button key={p} type="button" disabled={disabled} className={on && brightness === p ? "primary" : ""} onClick={() => send(p)}>{p}%</button>
         ))}
-      </div>
+      </div>}
     </div>
   );
 }
@@ -81,6 +87,8 @@ export function Effects({ d, onError }: { d: DeviceNow; onError: (m: string) => 
   );
 }
 
+export const SCHEDULE_SHORT = { automatic: "Automatic", override: "Overridden", unknown: "Schedule unknown" };
+
 /**
  * One light: tap to toggle. Dimmable lights show a slider and presets (always on the lighting
  * page; behind the ⋯ button on compact dashboard tiles).
@@ -96,22 +104,24 @@ export function LightTile({ d, compact = false, onError }: { d: DeviceNow; compa
   const color = d.kind === "color_light";
   const title = d.can_control ? `${on ? "Turn off" : "Turn on"} ${d.name}` : d.control_blocked?.message ?? undefined;
   return (
-    <div className={`light ${on ? "light-on" : ""} ${d.available ? "" : "light-na"} ${compact ? "light-compact" : ""}`}>
+    <div className={`light ${d.steps ? "light-stairs" : ""} ${open ? "light-open" : ""} ${on ? "light-on" : ""} ${d.available ? "" : "light-na"} ${compact ? "light-compact" : ""}`}>
       <div className="row light-head">
         <button type="button" className="light-toggle grow" disabled={!d.can_control}
           aria-pressed={on ?? undefined} title={title}
           onClick={() => cmd.mutate({ key: d.key, action: on ? "off" : "on" })}>
-          <Bulb on={on} unavailable={!d.available} color={lightCss(d)} />
+          {d.steps ? <StairArt d={d} size={42} /> : <Bulb on={on} unavailable={!d.available} color={lightCss(d)} />}
           <span className="light-text">
             <strong>{d.name}</strong>
             <span className="small muted">{stateText(d, on, brightness)}{pending && <span className="spinner" aria-label="Sending" />}</span>
+            {compact && d.schedule && <span className="small muted">{SCHEDULE_SHORT[d.schedule.mode]}</span>}
           </span>
         </button>
         {compact && dimmable && d.can_control && (
-          <button type="button" className="light-more" aria-expanded={open} aria-label={`${d.name} ${color ? "color and brightness" : "brightness"}`} onClick={() => setOpen(!open)}>⋯</button>
+          <button type="button" className="light-more" aria-expanded={open} aria-label={`${d.name} ${color ? "color and brightness" : d.steps ? "steps, brightness and schedule" : "brightness"}`} onClick={() => setOpen(!open)}>⋯</button>
         )}
       </div>
-      {dimmable && (!compact || open) && <Dimmer d={d} onError={onError} />}
+      {d.steps && (!compact || open) && <StairControls d={d} onError={onError} />}
+      {dimmable && !d.steps && (!compact || open) && <Dimmer d={d} onError={onError} />}
       {color && (!compact || open) && <ColorControls d={d} presets={presets} onError={onError} />}
       {dimmable && !compact && d.can_control && (d.effect_list?.length ?? 0) > 0 && <Effects d={d} onError={onError} />}
       {failed && <p className="small notice light-err">{failed.status === "failed" ? "Command failed" : "Not confirmed"}: {failed.error}</p>}

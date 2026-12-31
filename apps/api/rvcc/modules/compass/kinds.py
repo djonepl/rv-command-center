@@ -166,6 +166,9 @@ def default_devices() -> list[dict]:
     from rvcc.modules.smart_devices.seed import DESK_LAMP
 
     add(**{k: v for k, v in DESK_LAMP.items() if k != "entity_id"}, entity=DESK_LAMP["entity_id"])
+    from .stairs import STAIR_LIGHTS
+
+    add(**STAIR_LIGHTS)
     # Which numbered grey/black tank is which bathroom or kitchen is not known yet. No capacities:
     # individual capacities are unverified and must not be guessed.
     add("fresh", "holding_tank", "sensor.gd_compass_fresh_tank_level", "Fresh Water", tank_type="fresh")

@@ -6,7 +6,7 @@ A question goes through four steps, and a person can stop after each one:
 3. /chat/turns/{id}/audio is that answer in Atlas's voice, for the device that asked.
 4. /chat/turns/{id}/say sends it to a speaker instead, through the Announcements queue like any typed message.
 
-Reading only: nothing in here can operate equipment, and a request to do so is declined.
+Reading only, with one exception: the stair lights (stairs.py). A request to operate anything else is declined.
 
 Privacy: questions, answers and recordings are never logged. A conversation lives in memory for half an hour. It is
 written to the database only when an admin sets how many days to keep it, and only its owner can read or delete it.

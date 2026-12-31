@@ -229,7 +229,7 @@ async def test_doors_lights_and_alerts(admin, app, argus):  # noqa: F811
     await poll(app)
     assert (await said(admin, "Is the outside kitchen hatch closed?")).startswith("Outside kitchen hatch is open")
     assert await said(admin, "Which lights are on?") == \
-        "Four lights on: kitchen ceiling, kitchen accent, porch light and desk lamp. One light is not reporting."
+        "Four lights on: kitchen ceiling, kitchen accent, porch light and desk lamp. Two lights are not reporting."
     assert await said(admin, "Is the porch light on?") == "Porch light is on."
     assert await said(admin, "Any leaks?") == "Two leak sensors are dry."
     assert await said(admin, "Any active alerts?") == "No active alerts."

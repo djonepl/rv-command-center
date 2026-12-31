@@ -12,7 +12,13 @@ Since 0.38.0 there is a golden microphone button on every page. Tap it, ask, and
 >
 > Bunk room is seventy-four degrees. Small humans sleep cooler.
 
-**Atlas only looks. He can't operate anything.** Asked to turn something on, he says so.
+**Atlas only looks, with one exception: the stair lights.** Asked to operate anything else, he says that he can't.
+
+> Dim the stairs to 10 percent.
+>
+> Stair lights on, ten percent. The automatic schedule waits one hour.
+
+"Turn on the stairs", "Turn off the bottom step", "Make the stairs brighter" and "Resume automatic stair lighting" work too, also in Polish. He never goes above 50%, and only people who may control these lights in the app can ask. A request that is unclear, for later ("at sunset"), or also names other equipment changes nothing. See [Stair lights](COMPASS.md#stair-lights-0620).
 
 ## Using it
 
@@ -259,7 +265,7 @@ A key entered in the app is stored like the other device passwords: in the datab
 | Polish | `language` on templates and profiles. The voice speaks English only, so Polish can't be chosen as the primary language yet |
 | Memories | A table of its own with approval per memory. Nothing is remembered about conversations now |
 | Two-way voice, TV | The same engine and the voice providers in `voices.py` |
-| Controlling equipment | Would go through the existing permission checks of each module, with a person's confirmation. Atlas has no such path today |
+| Controlling equipment | Would go through the existing permission checks of each module, with a person's confirmation. Atlas has no such path today, except for the stair lights |
 
 # The voice (Phase 1)
 
