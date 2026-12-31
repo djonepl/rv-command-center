@@ -1,0 +1,143 @@
+# Before supervised control
+
+State: December 31, 2026. Kinds of evidence are kept apart: **documented** by Lippert, **assumed** from source code, **simulated**, **observed** in normal use of this RV, and **verified** independently on hardware.
+
+## The open question
+**Does the X270D switch an awning off by itself when commands stop?** Everything else can be solved in software. This cannot.
+
+### What the 1.207-second gap shows
+| Time | |
+|---|---|
+| 20:27:17.380 | Extend command |
+| 20:27:18.216 | Gateway reports *opening*, 0.836 s after the command |
+| 20:27:18.587 | Next extend command, 1.207 s after the first |
+
+- **Supported:** if that report was current, one command keeps the output on for at least 0.836 s.
+- **Not shown:** that the motor ran until 18.587. An output that went off after, say, one second would have been off for the last 0.2 s. **The gateway may not report so short a stop:** with the factory switches, reports of a running motor came up to 4.781 s apart. So the missing *stopped* in this gap proves nothing until A9 is done.
+- **Not shown:** that it ever goes off by itself. The gap fits a controller that expires after 1.3 seconds and one that never does.
+- If 17.380 was the first command of that press, the late report could also be a late start, and then the gap says less.
+
+So the "about one second" in the integration's source is neither confirmed nor ruled out for this gateway.
+
+## Where each point stands
+| Point | State | Evidence |
+|---|---|---|
+| Addresses and functions of both awnings | Known | Observed: diagnostics, calibration |
+| Checksums and hardware rows of this RV | Known | Observed on Argus, [BASELINE.md](BASELINE.md) |
+| They stay the same after restarts | Known | Observed on Argus after several restarts. A second connection within one run of Home Assistant is still open, A5 |
+| Address and physical awning belong together | Known | Observed with the factory switches, A6 |
+| Output on the board | Very probably 15A Rev 1 (front) and 2 (rear) | Strong inference: the board reports five motors numbered 1 to 5, awnings first, [CONTROLLER.md](CONTROLLER.md). B0 shows it |
+| Slides, leveling and other motors are refused | Done | Simulated |
+| No restart of a movement after reconnecting | Done | Simulated |
+| STOP is confirmed only after its acknowledgment, also with several at once and after an outage | Done, rvcc5 to rvcc7 | Simulated, with 200 random timings and the measured reporting rate. On the real controller: C |
+| An unacknowledged STOP is reported after 3 s, however slow Bluetooth is, goes on in the background, and blocks every start | Done in rvcc7 | Simulated: writes of 0 to 2 s, stuck writes, missed acknowledgments, lost connection. On the real controller: C6 |
+| A hold ends without *retracting* reports, at a *stopped* report, and when another motor starts | Done in rvcc8 | Simulated, with the eight measured runs. The software sees these as late as the next report, up to 4.781 s so far |
+| Services, a lost connection, reloading and shutting down Home Assistant all end with STOP, and nothing resumes | Done | Simulated motors in Home Assistant 2026.12.3 (`checks/simulated_movement.py`) |
+| State reports are never more than 1 second late | **Open** | Longest seen: 0.836 s. *Stopped* came 0.38 and 0.43 s after STOP. The confirmation of STOP depends on it. C2 measures it |
+| A motor at rest keeps reporting | Known | Observed: longest silence 5.179 s. So a STOP can take about 6 s to be **confirmed**, longer if a report is missed. The STOP itself is sent at once |
+| STOP is answered | Yes, in both recorded movements | Observed in the factory app's recording, A11. From Home Assistant: C |
+| Movement commands are answered | **Not while the motor runs** | Observed, A11. rvcc9 no longer depends on it |
+| Factory app repeats and sends STOP on release | Known | Observed: Bluetooth recording |
+| Protection against too much current | Probably | Documented for a related board, not for this one. It does not replace the two points below |
+| **Output goes off when the sender disappears** | **Open, decisive** | Not documented by Lippert. B1, B2 |
+| **Output goes off when the sender stays connected but silent** | **Open, decisive** | Not documented by Lippert. B3 |
+| A wall switch or the panel stops a running awning | **Open** | B4 |
+| End of travel and obstacles | Not detected by any software here | Somebody watches, and lets go |
+
+## A. Read-only on Argus
+Nothing here sends a motor command.
+
+- [x] **A1** `sh argus.sh check` says *published 1.0.62, unchanged*, options off.
+- [ ] **A2** Installed, lights and tanks work, RVCC says *Connected*.
+- [x] **A3** Diagnostics downloaded: **Settings › Devices & services › OneControl › ⋮ › Download diagnostics**. `motor_validation › mode` is `read-only`.
+- [x] **A4** Every entry under `checks` is `pass`, apart from *same identity at every connection*, which needs A5. Any `fail` ends this route until it is explained.
+- [ ] **A5** Several restarts done, all the same. Open: the second connection and the power cycle. `fingerprint` is `b3ecfb645c0f2086` after three restarts of Home Assistant and one power cycle of the gateway. Download the diagnostics before each restart, because it clears the log. The check *same identity at every connection* also starts again then, so it passes only after a second full connection **without** a restart, for example after the power cycle. Turning the X270D off and on for the lamp test can serve for that, if Home Assistant keeps running. Reloading OneControl in Home Assistant does not help, because it clears the log too.
+- [x] **A6** Done on December 31, 2026, results in [BASELINE.md](BASELINE.md). With the **factory switch** and somebody watching, move each awning out and in for about ten seconds. Under `observed › runs`, the front one appears as 04:07 and the rear one as 04:06, in the right direction, and nothing else moved. `longest_gap_s` shows how often the gateway reports while a motor runs.
+- [x] **A7** `motor_commands_sent` is 0 in every file. So far it is.
+- [x] **A8** From rvcc5 on: `observed › reports_at_rest` lists both awnings, and `longest_gap_s` shows how long a motor at rest stays silent. A few seconds or less is needed. Found: 5.179 s (front) and 4.931 s (rear).
+- [ ] **A9 Does the gateway report a short stop?** With the factory switch, run one awning, let go for about half a second, and go on in the same direction. 10 times, with pauses up to about one second, and film it. Then count the *stopped* entries under `observed › changes`. If every pause is there, the recorded 1.207 s gap without a *stopped* is good evidence that the motor ran through it. If some are missing, that gap says nothing.
+- [ ] **A10 A day or two of running.** Leave the copy alone for 24 to 48 hours, then download the diagnostics **before** any restart. It shows the longest silence, lost connections, and whether the identity stays the same after each reconnection.
+- [ ] **A11 The Bluetooth recording once more.** Partly done, see [below](#a11-how-the-gateway-answers).
+- [ ] **A12 The way back.** Once on Argus: `rollback`, restart, `check` says *published 1.0.62, unchanged*, then install again.
+- [ ] **A13 The last reviewed revision, read-only on Argus.** rvcc5 is installed. What C uses has to have run there first, with the same results.
+- [x] **A14 Reports during a full run.** Done on December 31, 2026, results in [BASELINE.md](BASELINE.md). The longest gap was 4.781 s, 0.219 s below the limit. The limit stays, and [README.md](README.md) says what a later report does. With the factory switch and somebody watching, move each awning all the way out and in. `longest_gap_s` under `observed › runs` is compared with 5 seconds, the limit of the guard.
+
+The file has no PIN, but it holds the gateway's Bluetooth address. Send it only here.
+
+### A11: how the gateway answers
+Recording of the factory app from December 30, 2026, front awning, decoded independently on December 31. I have not seen the recording itself.
+
+| | Extending | Retracting |
+|---|---|---|
+| Id of the movement command, the same in every repetition | `00 13` | `00 25` |
+| First command to *opening* or *closing* | 0.493 s | 0.637 s |
+| First command to STOP | 4.796 s | 5.967 s |
+| Id of STOP | `00 14` | `00 26` |
+| STOP to the answer for the **movement** | 0.049 s | **never** |
+| STOP to the answer for STOP | 0.077 s | 0.100 s |
+| STOP to *stopped* | 0.377 s | 0.430 s |
+
+**What this supports**
+- Neither movement was answered while it ran. So a missing answer means nothing, and a hold must not depend on it.
+- The one answer came right after STOP, so it probably means *this command is over*. The integration's source calls that code, `81`, "success-complete", which fits. That is an assumption from source code and one single example.
+- It is not sent a fixed time after the start: the longer press had none.
+- STOP was answered both times, within 0.1 seconds. The guard can keep relying on that.
+- *Stopped* came 0.30 and 0.33 seconds after the answer to STOP. The guard counts it only after 1 second, so it waits for the next report, up to about 5 seconds. That stays, because two examples do not give an upper limit.
+
+**What stays unverified**
+- [ ] Why the second movement has no answer: never sent, lost on the way, or lost in the decoding.
+- [ ] How the gateway treats a new id during a run, and whether the repetition with the same id is what keeps the motor on. Repeating looks like a "still there" signal, but that is **no evidence** for a cutoff.
+- [ ] Whether the answer to STOP means *received* or *carried out*. C2 shows it.
+- [x] The longest silence of the gateway while a motor runs: **0.390 s** extending, 0.330 s retracting, from the recording. The limit is 1.5 s. With Home Assistant connected instead of the app, rvcc9 can measure it.
+- [ ] Whether repeated commands arrive at all. They are sent without a receipt, and no answer shows it.
+- [ ] The rear awning, and commands sent by Home Assistant instead of the app. Neither is in the recording.
+- [ ] The integration counts its ids in the other byte than the app (`13 00` instead of `00 13`). The gateway should only send them back. Not tried with a motor.
+
+**The cutoff when commands or the connection are lost is a separate question. Nothing here answers it.** Only the lamp test does.
+
+## B. Lamp in place of the motor
+This answers the decisive question with the installed controller and the factory app, without Lippert and without any command from Home Assistant.
+
+**Set-up at the X270D, by somebody qualified for the RV's 12 V system.** What this board needs and why is in [CONTROLLER.md](CONTROLLER.md#lamp-test-at-the-board).
+1. Bring both awnings fully in and secure the one to be tested. No wind. Download the diagnostics.
+2. Disconnect shore power, solar and the battery. **Measure Batt 1 and Batt 2 against GND: both 0 V.**
+3. Photograph the terminals. Label the EXT and RET wires of that awning, take **both** off, and insulate each by itself.
+4. Connect a 12 V filament lamp of 21 W between EXT and RET, with a 5 A fuse in its own line. Not to ground. Nothing else is touched, above all not the 30 A outputs: **three slide-outs are on them, and they are live once the power is on.**
+5. Turn the power on again. The lamp has to stay off. Pulling its fuse ends any test at once.
+6. Film the lamp and the phone together, with the phone's Bluetooth log on. Open only this awning in the app, never a slide. Keep the slides clear of people. Count from the **last command in that log** to the moment the lamp goes out. Hold for less than 20 seconds each time.
+
+**Afterwards:** power off and measured again, both wires back on the same terminals, power on. Move the awning briefly with the factory switch, with somebody watching: it goes the right way, and the fingerprint is the same.
+
+- [ ] **B0** Hold and release normally, 5 times in each direction. The lamp follows, and the diagnostics name the right awning. This shows that the set-up works, and which output on the board belongs to which awning.
+- [ ] **B1 Phone disappears.** While holding, close the phone in a metal box or carry it out of range. 20 times.
+- [ ] **B2 Phone dies.** While holding, force the phone off. 5 times. Turning Bluetooth off is not the same, because the phone then says goodbye properly.
+- [ ] **B3 Connected but silent.** The app stops sending while the Bluetooth link stays up, as when Home Assistant hangs. 20 times. Freezing the app from a computer (`adb shell am freeze`) may do it. **I have not tried this**, and it counts only if the log shows the link up and no STOP. Otherwise it needs a special build that sends one command and nothing more, and your separate approval.
+- [ ] **B4 Factory switch.** While the app holds, press the wall switch or panel once. Does the lamp go out at the first press?
+- [ ] **B5 Reconnecting.** After B1, let the phone reconnect. The lamp stays off.
+- [ ] **B6** Repeat B1 and B3 with OneControl disabled in Home Assistant, in case a second connected device changes the result.
+- [ ] **B7** Repeat B0, B1 and B3 on the other awning's output.
+
+**Pass:** the lamp goes out by itself in every single try, and the **longest** time is within the limit. I suggest 2 seconds, about 7% of a retraction. You decide the number before the test.
+
+**Fail:** the lamp stays on once, or longer than the limit. Then this controller cannot support control over Bluetooth, and the patch stays read-only.
+
+A pass does not cover a welded relay inside the X270D. A battery or fuse disconnect within reach stays part of every later step.
+
+## C. This copy with the lamp
+Only after A and B, in a new version, with your separate approval. The motor stays disconnected.
+
+- [ ] **C1** Fill in the approvals from [BASELINE.md](BASELINE.md), review, turn on `MOVEMENT_BUILD`.
+- [ ] **C2** Hold and release, 20 times. STOP is accepted and confirmed each time. Measure how late the state reports come, compared with the lamp.
+- [ ] **C3** During a hold: stop Home Assistant hard, pull the Bluetooth adapter, cut Argus's power. The lamp goes out within the limit.
+- [ ] **C4** Bring each back. STOP goes out, the lamp stays off.
+- [ ] **C5** The other awning, a slide and extending are refused. The factory app moving something blocks a start.
+- [ ] **C6** An awning whose STOP is not confirmed: does the background STOP every 5 seconds disturb the factory panel, and is the panel's own stop still immediate?
+
+## D. Supervised, on the awning
+Only with your explicit approval after C.
+
+- [ ] **D1** A path from RVCC's hold button to this copy. **It does not exist today**, on purpose.
+- [ ] **D2** The page says *STOP sent, waiting for confirmation* during the 6 seconds or so, and never *stopped* before that. RVCC refuses when the copy, its version or its checks are missing, for example after a HACS update.
+- [ ] **D3** First run: retracting only, one awning, calm weather, somebody beside it with the disconnect in reach.
+
+Not in this plan: extending, movement with nobody there, and anything started by Atlas. Each needs its own design and approval.

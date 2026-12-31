@@ -6,7 +6,7 @@ import { Icon } from "../../core/Icon";
 import { atLeast } from "../../core/types";
 import { Modal } from "../smart_devices/DeviceViews";
 import { useNow } from "../tbb_power/cards";
-import { certain, CONFIDENCE, CONNECTION, errorText, headline, livePosition, MOTOR, percent, secs, serverNow, useConfirm, weatherProblem, when } from "./data";
+import { certain, confidenceOf, CONNECTION, drawnAt, errorText, headline, MOTOR, pastEnd, percent, secs, serverNow, useConfirm, weatherProblem, when } from "./data";
 import type { Awning, AwningWeather, ConfirmBody } from "./types";
 
 /** Whether a weather warning is about this awning. */
@@ -17,9 +17,9 @@ export const useAwningClock = (moving: boolean) => { useNow(moving ? 200 : 15_00
 
 /** The awning from the side: the RV's wall, and the fabric as far out as it is thought to be. */
 export function AwningPicture({ a, now }: { a: Awning; now: number }) {
-  const p = livePosition(a, now), out = (p ?? 100) / 100, x = 58 + 176 * out, y = 26 + 22 * out;
+  const p = drawnAt(a, now), out = (p ?? 100) / 100, x = 58 + 176 * out, y = 26 + 22 * out;
   return (
-    <svg className={`aw-pic aw-${a.status} ${a.motor === "closing" ? "aw-in" : ""}`} viewBox="0 0 260 110" role="img" aria-label={`${a.name}: ${headline(a)}${p === null ? "" : `, ${percent(a, now)}`}`}>
+    <svg className={`aw-pic aw-${a.status} ${a.motor === "closing" ? "aw-in" : ""}`} viewBox="0 0 260 110" role="img" aria-label={`${a.name}: ${headline(a, now)}${p === null || pastEnd(a, now) ? "" : `, ${percent(a, now)}`}`}>
       <defs>
         <pattern id={`aw-s-${a.key}`} width="22" height="22" patternUnits="userSpaceOnUse"><rect width="22" height="22" className="aw-s1" /><rect width="11" height="22" className="aw-s2" /></pattern>
       </defs>
@@ -44,17 +44,22 @@ export function Facts({ rows }: { rows: [string, ReactNode][] }) {
 
 /** The number, the words and the bar. */
 export function Position({ a, w, now }: { a: Awning; w: AwningWeather; now: number }) {
-  const p = livePosition(a, now), c = CONFIDENCE[a.confidence], off = errorText(a);
+  const p = drawnAt(a, now), past = pastEnd(a, now), c = confidenceOf(a, now), off = errorText(a);
   return (
     <>
       <div className="aw-now">
         <strong className="aw-big">{percent(a, now)}</strong>
         <span className="aw-words">
-          <strong>{certain(a) && a.status !== "moving" && a.status !== "unknown" && <span className="good" aria-hidden="true">✓ </span>}{headline(a)}</strong>
+          <strong>{certain(a) && a.status !== "moving" && a.status !== "unknown" && <span className="good" aria-hidden="true">✓ </span>}{headline(a, now)}</strong>
           <span className={`badge aw-c-${c.tone}`} title="Position confidence">{c.label}</span>
         </span>
       </div>
       <div className={`aw-bar aw-${a.status}`} style={{ "--p": `${p ?? 0}%` } as CSSProperties} aria-hidden="true"><i /></div>
+      {past && (
+        <p className="small notice aw-why">
+          The motor has run longer than the calibrated time and is still running. RVCC no longer knows how far {a.motor === "closing" ? "in" : "out"} the awning is. Watch it, and trust only what you see.
+        </p>
+      )}
       {off && <p className="small muted aw-why">{off}</p>}
       {(a.confidence === "uncertain" || a.confidence === "unknown") && (
         <p className="small notice aw-why">{a.reason_text}{a.last_estimate !== null && ` The last estimate was ${Math.round(a.last_estimate)}%.`}</p>

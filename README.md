@@ -46,6 +46,7 @@ Open `http://<server-ip>:8088`. The first visit asks you to create the admin acc
 - [docs/NOTIFICATIONS.md](docs/NOTIFICATIONS.md): Atlas notifications on phones, screens and speakers: set-up, rules, limits, going back
 - [docs/PRESENCE.md](docs/PRESENCE.md): who is home, where Atlas speaks, leaving and coming home, Pet Mode and its limits
 - [docs/AWNINGS.md](docs/AWNINGS.md): the awnings: set-up, calibration, wind warnings, travel check, and what RVCC refuses to move
+- [integrations/onecontrol](integrations/onecontrol/README.md): a read-only test copy of the OneControl integration for Argus, separate from RVCC
 - [docs/WATER.md](docs/WATER.md): the water flow meter through Home Assistant: how gallons are counted, history, deploying and going back
 - [docs/SHOPPING-AND-CAMERAS.md](docs/SHOPPING-AND-CAMERAS.md): Buy Me a Pie shopping lists and Blink security cameras through Home Assistant
 - [docs/SMART-OUTLETS.md](docs/SMART-OUTLETS.md): smart plugs of any make (Wyze Outdoor Plug first) through Home Assistant: control, energy, Wi-Fi, schedules, checklist

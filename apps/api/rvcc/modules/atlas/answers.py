@@ -436,9 +436,15 @@ def _awning_words(a: Ask, p, key: str) -> tuple[str, str]:
     seen = _ago(st.confirmed_at, a.now) if st.confirmed_at else None
     pct = None if v.position is None else round(v.position)
     if v.status == "moving":
-        text, shown = f"The {name} is {'extending' if v.motor == 'opening' else 'retracting'} right now", "Moving"
+        way = "extending" if v.motor == "opening" else "retracting"
+        text, shown = f"The {name} is {way} right now", "Moving"
+        if v.past_end:
+            text, shown = f"The {name} is still {way}. It has run longer than its calibration says, so only a look can tell how far it is", f"Still {way}"
     elif v.status == "confirmed_retracted":
         text, shown = f"The {name} is retracted. Somebody confirmed that {seen}", f"Retracted, confirmed {seen}"
+    elif v.doubtful:
+        text, shown = (f"The {name} may not be fully retracted. By my estimate it is, but it has been slower than its calibration lately",
+                       "Retracted by estimate, please check")
     elif v.status == "estimated_retracted":
         text, shown = f"The {name} should be retracted, but that is only my estimate", "Probably retracted"
     elif v.status in ("extended", "partial"):

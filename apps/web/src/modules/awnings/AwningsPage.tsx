@@ -7,7 +7,7 @@ import { atLeast } from "../../core/types";
 import { useControlCenterLiveSync } from "../control_center/data";
 import { CalibrationWizard } from "./CalibrationWizard";
 import { atRisk, AwningPicture, ConfirmDialog, Contact, Facts, Position, rowsOf, useAdult, useAwningClock, WeatherPanel } from "./Views";
-import { CONFIDENCE, consistencyText, eventText, QUALITY, useAwningHistory, useAwnings, useTimes, when } from "./data";
+import { confidenceOf, consistencyText, eventText, QUALITY, speedText, useAwningHistory, useAwnings, useTimes, when } from "./data";
 import type { Awning, AwningsNow, Key, Profile } from "./types";
 
 function TimesForm({ a, onDone }: { a: Awning; onDone: () => void }) {
@@ -37,9 +37,14 @@ function AwningTile({ a, d, now }: { a: Awning; d: AwningsNow; now: number }) {
       <header className="cc-card-head"><h3>{a.name.toUpperCase()}</h3>{a.size && <span className="muted small">{a.size}</span>}</header>
       <AwningPicture a={a} now={now} />
       <Position a={a} w={d.weather} now={now} />
-      <Facts rows={[...rowsOf(a, d.timezone, now), ["Position confidence", CONFIDENCE[a.confidence].label], ["Calibration confidence", both((p) => QUALITY[p.quality].label)], ["Calibration consistency", both((p) => (p.quality === "manual" ? "Entered by hand" : consistencyText(p)))],
+      <Facts rows={[...rowsOf(a, d.timezone, now), ["Position confidence", confidenceOf(a, now).label], ["Calibration confidence", both((p) => QUALITY[p.quality].label)], ["Calibration consistency", both((p) => (p.quality === "manual" ? "Entered by hand" : consistencyText(p)))],
         ...(a.hardware_position === null ? [] : [["Reported by the hardware", `${Math.round(a.hardware_position)}%`] as [string, string]])]} />
       {a.motor === "unverified" && <p className="small notice">The motor reports the code {a.raw_status ?? "?"}, which RVCC does not know.</p>}
+      {speedText(cal.speed) && (
+        <p className="small notice">
+          {speedText(cal.speed)} The estimate is less exact until it is calibrated again. {cal.measured > 0 && <Link to={`/awnings/calibration?awning=${a.key}#speed`}>See the runs</Link>}
+        </p>
+      )}
       {adult && (cal.update || cal.review > 0) && (
         <p className="small notice">
           {cal.update && "Your measurements together give a better travel time than the one in use. "}{cal.review > 0 && `${cal.review === 1 ? "One measurement needs" : `${cal.review} measurements need`} a review.`}

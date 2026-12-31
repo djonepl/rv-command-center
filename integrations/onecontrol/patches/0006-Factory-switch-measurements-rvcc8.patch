@@ -1,0 +1,378 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RVCC <rvcc@localhost>
+Date: Thu, 31 Dec 2026 14:55:53 +0000
+Subject: [PATCH] Factory switch measurements; a hold needs reports of the
+ awning retracting
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_019aVcQNS34MqYtNGMKgjs8p
+---
+ custom_components/ha_onecontrol/manifest.json |   2 +-
+ .../ha_onecontrol/motor_guard.py              |  21 +-
+ tests/test_awning_replay.py                   |  10 +
+ tests/test_factory_switches.py                | 228 ++++++++++++++++++
+ tests/test_motor_baseline.py                  |   8 +-
+ 5 files changed, 260 insertions(+), 9 deletions(-)
+ create mode 100644 tests/test_factory_switches.py
+
+diff --git a/custom_components/ha_onecontrol/manifest.json b/custom_components/ha_onecontrol/manifest.json
+index b5a86c8..b4c7d15 100644
+--- a/custom_components/ha_onecontrol/manifest.json
++++ b/custom_components/ha_onecontrol/manifest.json
+@@ -33,5 +33,5 @@
+     "bleak-retry-connector>=3.1.0",
+     "ha-ble-pinning>=0.1.0,<1"
+   ],
+-  "version": "1.0.62+rvcc7"
++  "version": "1.0.62+rvcc8"
+ }
+diff --git a/custom_components/ha_onecontrol/motor_guard.py b/custom_components/ha_onecontrol/motor_guard.py
+index d3ccacd..08a3aa9 100644
+--- a/custom_components/ha_onecontrol/motor_guard.py
++++ b/custom_components/ha_onecontrol/motor_guard.py
+@@ -42,7 +42,7 @@ PROHIBITED = frozenset({(TABLE, 0x05), (TABLE, 0x04), (TABLE, 0x1A), (TABLE, 0x0
+ 
+ CMD_HBRIDGE = 0x41
+ MOVE_STOP, MOVE_RETRACT = 0x80, 0x83
+-STOPPED, EXTENDING = (0x00, 0xC0), 0xC2
++STOPPED, EXTENDING, RETRACTING = (0x00, 0xC0), 0xC2, 0xC3
+ _READ_ONLY = frozenset({0x01, 0x02})
+ # Non-motor commands this integration uses: switch, generator, dimmer, RGB, HVAC.
+ _LOADS = frozenset({0x40, 0x42, 0x43, 0x44, 0x45})
+@@ -69,8 +69,11 @@ STOP_AGAIN_S = 1.0  # slower once acknowledged, so that the factory panel is not
+ STOP_FAST_S, STOP_SLOW_S = 15.0, 5.0
+ POLL_S = 0.05
+ # At rest this gateway reports a motor only now and then.  The longest silence seen so
+-# far is 4.931 s (315 reports each, 2026-12-31), and it grew with the number of reports.
+-AT_REST_S = 6.0
++# far is 5.179 s (2026-12-31), and it grew with every check.
++AT_REST_S = 7.0
++# While a motor runs, reports came up to 3.604 s apart (factory switches, 2026-12-31).
++# A hold ends when the awning has not been reported as retracting for this long.
++MOVING_S = 5.0
+ CLOSE_S = 8.0  # how long unloading waits for a confirmation
+ # A "stopped" report counts only when it comes more than this after the controller
+ # acknowledged the STOP.  A report sooner than that may be from before it.
+@@ -445,6 +448,7 @@ class MotorGuard:
+     async def _repeat(self, address: tuple[int, int]) -> None:
+         now = time.monotonic()
+         end, sent, answered = now + MAX_RUN_S, [], now
++        started, moving_at = now, None
+         self._debts[address] = now
+         try:
+             due = now
+@@ -453,8 +457,17 @@ class MotorGuard:
+                     due = now + REPEAT_S
+                     sent.append(await self._write_move(address))
+                 await asyncio.sleep(min(WATCH_S, max(0.0, self._deadline - time.monotonic())))
+-                if self._status.get(address, (None, 0.0))[0] == EXTENDING:
++                status, at = self._status.get(address, (None, 0.0))
++                if status == EXTENDING:
+                     raise MotorDenied("the awning reports that it is extending")
++                if status == RETRACTING:
++                    moving_at = at
++                elif moving_at is not None:
++                    raise MotorDenied("the awning reports that it has stopped")
++                if time.monotonic() - (moving_at or started) > MOVING_S:
++                    raise MotorDenied("no report that the awning is retracting")
++                if any(s not in STOPPED for a, (s, _at) in self._status.items() if a != address):
++                    raise MotorDenied("another motor is moving")
+                 answers = [self._answers.get(c) for c in sent]
+                 if 0x82 in answers:
+                     raise MotorDenied("the controller refused the command")
+diff --git a/tests/test_awning_replay.py b/tests/test_awning_replay.py
+index 6fc6845..cc1286d 100644
+--- a/tests/test_awning_replay.py
++++ b/tests/test_awning_replay.py
+@@ -23,6 +23,7 @@ from custom_components.ha_onecontrol.protocol.events import CoverStatus
+ from .test_motor_guard import FRONT, REAR, SLIDES, T, Rig, _drop, approve, denied, rig, run  # noqa: F401
+ 
+ START_DELAY, STOP_DELAY = 0.12, 0.10  # state reports, in the measured range
++WHILE_RUNNING = 3.604  # longest time between two reports of a running motor
+ 
+ 
+ class Gateway:
+@@ -52,10 +53,19 @@ class Gateway:
+         if device not in self.running:
+             self.log.append((time.monotonic(), device, True))
+             self._report(device, code | 0x40, START_DELAY)
++            self._again(device, code, len(self.log))
+         self.running[device] = stamp = time.monotonic()
+         if self.expiry is not None:
+             asyncio.get_running_loop().call_later(self.expiry, self._expire, device, stamp)
+ 
++    def _again(self, device: int, code: int, run: int) -> None:
++        def tell() -> None:
++            if device in self.running and len(self.log) == run:
++                self._report(device, code | 0x40, 0.0)
++                self._again(device, code, run)
++
++        asyncio.get_running_loop().call_later(WHILE_RUNNING, tell)
++
+     def _expire(self, device: int, stamp: float) -> None:
+         if self.running.get(device) == stamp:
+             self.command(device, 0x80)
+diff --git a/tests/test_factory_switches.py b/tests/test_factory_switches.py
+new file mode 100644
+index 0000000..cbd08ee
+--- /dev/null
++++ b/tests/test_factory_switches.py
+@@ -0,0 +1,228 @@
++"""The four movements with the factory switches on 2026-12-31 (A6), and what follows from them.
++
++Known for each: length, number of reports and the longest time between two.  When exactly
++each report came is not known, so the longest gap is tried at every place.
++Simulated clock and gateway only.
++"""
++
++from __future__ import annotations
++
++import asyncio
++
++import pytest
++
++from custom_components.ha_onecontrol import motor_guard as mg
++from custom_components.ha_onecontrol.motor_guard import StopUnconfirmed
++
++from .test_motor_guard import FRONT, JACK, REAR, SLIDES, T, _drop, approve, denied, rig, run  # noqa: F401
++
++EXTEND, RETRACT, STOPPED = 0xC2, 0xC3, 0xC0
++RUNS = [  # motor, state, seconds, reports, longest gap
++    (FRONT, EXTEND, 5.026, 5, 2.791),
++    (FRONT, RETRACT, 5.797, 8, 3.604),
++    (REAR, EXTEND, 4.261, 5, 2.210),
++    (REAR, RETRACT, 5.616, 9, 1.625),
++]
++RETRACTIONS = [one for one in RUNS if one[1] == RETRACT]
++
++
++def gaps(seconds: float, reports: int, longest: float, place: str) -> list[float]:
++    """Times between the reports of one run, the last one being "stopped"."""
++    rest = (seconds - longest) / (reports - 2)
++    out = [rest] * (reports - 2)
++    out.insert({"first": 0, "middle": len(out) // 2, "last": len(out)}[place], longest)
++    return out
++
++
++def status(rig, motor: int, state: int) -> None:  # noqa: F811
++    rig.c.motor_guard.on_status(T, motor, state)
++
++
++async def play(rig, motor, state, between) -> None:  # noqa: F811
++    status(rig, motor, state)
++    for i, gap in enumerate(between):
++        await asyncio.sleep(gap)
++        status(rig, motor, state if i < len(between) - 1 else STOPPED)
++
++
++@pytest.mark.parametrize("place", ["first", "middle", "last"])
++def test_the_diagnostics_show_the_four_runs_as_measured(rig, place) -> None:  # noqa: F811
++    observer = rig.c.motor_guard.observer
++
++    async def go():
++        for motor in (FRONT, REAR, *SLIDES):
++            status(rig, motor, STOPPED)
++        for motor, state, seconds, reports, longest in RUNS:
++            await play(rig, motor, state, gaps(seconds, reports, longest, place))
++            await asyncio.sleep(3)
++
++    run(go())
++    found = [
++        (r["device"], r["state"], r["seconds"], r["reports"], r["longest_gap_s"], r["start_seen"], r["ended_by"])
++        for r in observer.report()["runs"]
++    ]
++    names = {EXTEND: "extending", RETRACT: "retracting"}
++    assert found == [
++        (f"04:{m:02x}", names[state], pytest.approx(s, abs=0.002), n, pytest.approx(g, abs=0.002), True, "stopped")
++        for m, state, s, n, g in RUNS
++    ]
++    assert observer.links_lost == 0 and rig.writes == []
++
++
++class Finger:
++    """Holds the button. The gateway accepts every command, reports are given by hand."""
++
++    def __init__(self, rig, motor: int) -> None:  # noqa: F811
++        self.rig, self.motor, self.denied = rig, motor, None
++        guard = rig.c.motor_guard
++
++        async def write(_uuid, _data, response=False) -> None:
++            raw = rig.last_raw
++            rig.writes.append((asyncio.get_running_loop().time(), raw))
++            guard.on_answer(bytes([2, raw[0], raw[1], 0x81]))
++
++        rig.c._client.write_gatt_char = write
++
++    async def hold(self, seconds: float) -> None:
++        clock = asyncio.get_running_loop().time
++        end = clock() + seconds
++        while clock() < end:
++            await self.rig.c.async_cover_hold(T, self.motor, 2, 1.0)
++            await asyncio.sleep(0.2)
++
++    def last(self, code: int) -> float:
++        return max(t for t, r in self.rig.writes if r[5] == code)
++
++
++@pytest.mark.parametrize("place", ["first", "middle", "last"])
++@pytest.mark.parametrize(("motor", "_s", "seconds", "reports", "longest"), RETRACTIONS)
++def test_a_hold_lasts_through_the_measured_gaps(  # noqa: F811
++    rig, monkeypatch, motor, _s, seconds, reports, longest, place
++) -> None:
++    approve(rig, monkeypatch)
++    finger = Finger(rig, motor)
++
++    async def go():
++        held = asyncio.ensure_future(finger.hold(seconds))
++        await asyncio.sleep(0.1)
++        status(rig, motor, RETRACT)
++        for gap in gaps(seconds, reports, longest, place)[:-1]:
++            await asyncio.sleep(gap)
++            status(rig, motor, RETRACT)
++        await held
++        assert not finger.rig.moves(0x80)  # nothing ended it early
++        stop = asyncio.ensure_future(rig.c.async_cover(T, motor, 0))
++        await asyncio.sleep(0.3)
++        status(rig, motor, STOPPED)  # too soon after the acknowledgment
++        await asyncio.sleep(0.1)
++        assert not stop.done()
++        await asyncio.sleep(5.179)  # the longest silence at rest
++        status(rig, motor, STOPPED)
++        await stop
++        assert not rig.c.motor_guard._debts
++
++    run(go())
++
++
++@pytest.mark.parametrize("before", [None, STOPPED])
++def test_a_hold_ends_when_no_report_says_retracting(rig, monkeypatch, before) -> None:  # noqa: F811
++    """The controller accepts every command, but nothing shows that the awning moves."""
++    approve(rig, monkeypatch)
++    finger = Finger(rig, FRONT)
++
++    async def go():
++        clock = asyncio.get_running_loop().time
++        started = clock()
++        held = asyncio.ensure_future(finger.hold(20))
++        while not held.done():
++            await asyncio.sleep(0.5)
++            if before is not None:
++                status(rig, FRONT, before)
++        assert held.exception() is not None and rig.moves(0x80)
++        assert mg.MOVING_S - 0.6 < finger.last(0x83) - started <= mg.MOVING_S + 0.1
++
++    run(go())
++
++
++def test_a_hold_ends_when_the_reports_dry_up(rig, monkeypatch) -> None:  # noqa: F811
++    approve(rig, monkeypatch)
++    finger = Finger(rig, REAR)
++
++    async def go():
++        clock = asyncio.get_running_loop().time
++        held = asyncio.ensure_future(finger.hold(30))
++        for _ in range(4):
++            await asyncio.sleep(2.0)
++            status(rig, REAR, RETRACT)
++        last = clock()
++        await asyncio.wait({held})
++        assert held.exception() is not None and finger.last(0x83) <= last + mg.MOVING_S + 0.1
++
++    run(go())
++
++
++def test_a_hold_ends_when_the_awning_reports_stopped(rig, monkeypatch) -> None:  # noqa: F811
++    """End of travel, over-current or the factory panel: no more commands after that."""
++    approve(rig, monkeypatch)
++    finger = Finger(rig, FRONT)
++
++    async def go():
++        held = asyncio.ensure_future(finger.hold(10))
++        await asyncio.sleep(0.2)
++        status(rig, FRONT, STOPPED)  # a late one from before the start does not count
++        await asyncio.sleep(0.3)
++        assert not held.done() and not rig.moves(0x80)
++        status(rig, FRONT, RETRACT)
++        await asyncio.sleep(2.0)
++        status(rig, FRONT, STOPPED)
++        stopped = asyncio.get_running_loop().time()
++        await asyncio.wait({held})
++        assert held.exception() is not None
++        assert finger.last(0x83) <= stopped + 0.01 and rig.moves(0x80)
++
++    run(go())
++
++
++@pytest.mark.parametrize("other", [REAR, *SLIDES, JACK])
++def test_another_motor_starting_ends_the_hold(rig, monkeypatch, other) -> None:  # noqa: F811
++    approve(rig, monkeypatch)
++    finger = Finger(rig, FRONT)
++
++    async def go():
++        held = asyncio.ensure_future(finger.hold(10))
++        await asyncio.sleep(0.2)
++        status(rig, FRONT, RETRACT)
++        await asyncio.sleep(1.0)
++        status(rig, other, EXTEND)
++        seen = asyncio.get_running_loop().time()
++        await asyncio.wait({held})
++        assert held.exception() is not None and finger.last(0x83) <= seen + 0.01
++        assert set(rig.moves(0x80)) == {FRONT}  # the STOP is for the awning only
++
++    run(go())
++
++
++@pytest.mark.parametrize("stall", [0.4, 1.5, 30.0])
++def test_after_home_assistant_was_stuck_no_old_hold_goes_on(rig, monkeypatch, stall) -> None:  # noqa: F811
++    """Everything in Home Assistant stands still, then goes on where it was."""
++    approve(rig, monkeypatch)
++    finger = Finger(rig, FRONT)
++
++    async def go():
++        loop = asyncio.get_running_loop()
++        held = asyncio.ensure_future(finger.hold(0.5))
++        await asyncio.sleep(0.2)
++        status(rig, FRONT, RETRACT)
++        await held
++        pressed = loop.time()  # the last renewal was 0.2 s ago and is good for 1 s
++        loop.now += stall
++        await asyncio.sleep(2.0)
++        assert finger.last(0x83) < pressed + 1.0
++        assert rig.moves(0x80) and rig.writes[-1][1][5] == 0x80
++
++    run(go())
++
++
++def test_the_limits_fit_the_measurements() -> None:
++    longest = max(one[4] for one in RUNS)
++    assert longest * 1.25 < mg.MOVING_S < mg.FRESH_S
+diff --git a/tests/test_motor_baseline.py b/tests/test_motor_baseline.py
+index 3a8ae55..e1135ea 100644
+--- a/tests/test_motor_baseline.py
++++ b/tests/test_motor_baseline.py
+@@ -14,8 +14,8 @@ from .test_motor_guard import FRONT, FUNCTIONS, REAR, T, approve, denied, rig, r
+ from .test_motor_stop_order import hand  # noqa: F401
+ 
+ NAME = "both awnings are as recorded on 2026-12-31"
+-# Longest silence of a motor at rest: first check, and after 315 reports from each.
+-AT_REST = [4.062, 4.178, 4.550, 4.931]
++# Longest silence of a motor at rest: first check, after 315 reports from each, and after A6.
++AT_REST = [4.062, 4.178, 4.550, 4.931, 5.179]
+ 
+ 
+ def result(rig) -> str:
+@@ -55,9 +55,9 @@ def test_an_approval_for_another_state_of_the_rv_is_ignored(rig, monkeypatch, ch
+ 
+ 
+ @pytest.mark.parametrize("silence", AT_REST)
+-@pytest.mark.parametrize("phase", [0.05, 0.9, 1.1, 2.5, 4.0, 4.9])
++@pytest.mark.parametrize("phase", [0.05, 0.9, 1.1, 2.5, 4.0, 4.9, 5.1])
+ def test_a_stop_is_confirmed_at_the_measured_reporting_rate(hand, silence, phase) -> None:
+-    """The report right after the STOP is too early, the next one comes up to 4.9 s later."""
++    """The report right after the STOP is too early, the next one comes up to 5.2 s later."""
+ 
+     async def go():
+         await hand.moving()
+-- 
+2.43.0
+

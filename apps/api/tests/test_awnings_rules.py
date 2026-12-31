@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from rvcc.modules.awnings import AwningSettings, accuracy, engine, hardware_position, motor_of, protect, risk
+from rvcc.modules.awnings import AwningSettings, accuracy, engine, hardware_position, motor_of, protect, risk, speed
 from rvcc.modules.awnings.engine import CLOSING, ESTIMATED, OPENING, STOPPED, UNAVAILABLE, UNCERTAIN, UNKNOWN, VISUAL, Config, Moved, Obs, State
 from rvcc.modules.homeassistant import motion_guard
 
@@ -561,3 +561,91 @@ def test_uneven_travel_is_found_but_only_from_enough_looks():
     assert runs(0.02, (0.2, 0.4, 0.6, 0.8))[OPENING].result == "even"
     back = accuracy.report([compared_look(100 - seen(u, -0.3), (CLOSING, 16 * u), start=100.0) for u in (0.2, 0.4, 0.6, 0.8)], CFG).curves
     assert back[CLOSING].result == "uneven" and round(back[CLOSING].bulge, 1) == -7.5
+
+
+# ---- a motor that is slower than its calibration. Times: Luke's awnings, 2026-12-30 (calibrated) and 2026-12-31 (measured) -----
+FRONT, REAR = Config(24.0, 30.1), Config(23.9, 30.49)
+
+
+def full_run(cfg, *runs, looks=()):
+    """runs: (start, seconds, direction, from)."""
+    moves = [speed.Move(d, at(t), at(t + x), x, p) for t, x, d, p in runs]
+    return speed.full_runs(moves, [(at(t), p) for t, p in looks], cfg, {})
+
+
+@pytest.mark.parametrize(("cfg", "out", "back", "change"), [(FRONT, 26.519, 33.629, 0.111), (REAR, 26.412, 33.738, 0.106)])
+def test_a_slower_motor_is_noticed_after_one_round(cfg, out, back, change):
+    s = speed.judge(full_run(cfg, (10, out, OPENING, 0.0), (100, back, CLOSING, 100.0)))
+    assert s.change == pytest.approx(change, abs=0.001) and s.count == 2 and s.slower
+    assert s.shares[OPENING] == pytest.approx(out / cfg.extend_seconds - 1) and s.shares[CLOSING] == pytest.approx(back / cfg.retract_seconds - 1)
+    # One run alone widens the error, but it is not called a change of speed.
+    one = speed.judge(full_run(cfg, (10, out, OPENING, 0.0)))
+    assert one.change is None and not one.slower and one.shares[OPENING] > 0.1
+
+
+def test_what_counts_as_a_run_over_the_whole_travel():
+    assert not full_run(FRONT, (10, 20, OPENING, 0.0))  # too short, and nobody saw the end
+    assert not full_run(FRONT, (10, 26, OPENING, 30.0)) and not full_run(FRONT, (10, 26, OPENING, None))
+    assert not full_run(FRONT, (10, 40, OPENING, 0.0))  # far too long: something else happened
+    assert not full_run(FRONT, (10, 26, OPENING, 0.0), looks=[(50, 90.0)])  # somebody saw that it was not out yet
+    assert not full_run(FRONT, (10, 26, OPENING, 0.0), looks=[(50, None)])
+    fast, = full_run(FRONT, (10, 20, OPENING, 0.0), looks=[(5, 0.0), (50, 100.0)])  # both ends seen: a shorter one counts too
+    assert fast.confirmed and fast.change < -0.16
+    # A look counts only for the movements right before and after it.
+    assert not full_run(FRONT, (10, 20, OPENING, 0.0), (40, 2, CLOSING, 80.0), looks=[(5, 0.0), (50, 100.0)])
+
+
+def test_a_change_of_speed_needs_runs_that_agree():
+    def judged(*changes):  # newest first
+        return speed.judge([speed.Run(CLOSING if i % 2 else OPENING, 1, at(-i), False, c) for i, c in enumerate(changes)])
+
+    assert judged(0.11, 0.10).change == pytest.approx(0.105) and judged(-0.08, -0.07).change < 0 and not judged(-0.08, -0.07).slower
+    assert judged(0.11, -0.10).change is None and judged(0.02, 0.11, 0.11).change is None and judged().shares == {OPENING: 0, CLOSING: 0}
+    assert judged(0.02, 0.11).shares[CLOSING] == 0.11  # still careful for a while
+    assert judged(*[0.01] * 6, 0.11).shares == {OPENING: 0, CLOSING: 0}
+
+
+def test_still_retracting_at_an_estimated_zero():
+    """What Luke saw: 0% on the screen while the awning was still coming in."""
+    r = Rig(REAR, confirmed="extended")
+    r.see(100, CLOSING)
+    assert not r.view(128).past_end
+    v = r.view(131)
+    assert v.position == 0 and v.past_end and v.status == "moving" and v.exposure == "out"
+    assert r.view(133.7).error > r.view(131).error  # the longer it runs, the less the estimate is worth
+    r.see(133.738, STOPPED)
+    v = r.view(140)
+    assert not v.past_end and v.status == "estimated_retracted" and v.confidence == ESTIMATED and v.error > 10
+    assert r.st.confirmed_kind != "retracted"
+    r = Rig(REAR)
+    r.see(10, OPENING)
+    assert not r.view(30).past_end and r.view(35).past_end
+
+
+def test_a_slow_awning_is_not_called_probably_in():
+    slow = Config(23.9, 30.49, extend_share=0.105, retract_share=0.107, slower=True)
+    r = Rig(slow, confirmed="extended")
+    r.run(10, 30.5, CLOSING)  # stopped at the calibrated time, about a tenth too early
+    v = r.view(60)
+    assert v.status == "estimated_retracted" and v.doubtful and v.exposure == "unsure" and v.error > 10
+    engine.confirm(r.st, at(70), "retracted", None, "Luke")
+    v = r.view(80)
+    assert v.status == "confirmed_retracted" and not v.doubtful and v.exposure == "safe" and v.error == 0
+
+
+def test_older_measurements_can_be_replaced_but_never_disappear():
+    def of(*runs):
+        return engine.combine([engine.Sample(str(i), x, 1, choice, old) for i, (x, old, choice) in enumerate(runs)])
+
+    # Without replacing, the first new run after two old ones is the odd one out.
+    mixed = of((23.98, False, "auto"), (24.02, False, "auto"), (26.519, False, "auto"))
+    assert mixed.seconds == 24.0 and mixed.flags["2"] == ["outlier"]
+    c = of((23.98, True, "auto"), (24.02, True, "auto"), (26.519, False, "auto"), (26.4, False, "auto"))
+    assert c.used == ["2", "3"] and c.seconds == 26.46 and c.flags["0"] == ["superseded"]
+    assert of((23.98, True, "use"), (24.1, False, "auto")).used == ["0", "1"]
+
+
+def test_which_session_may_replace_the_earlier_ones():
+    assert speed.session([26.519, 26.4], [1, 1]) == speed.Session(26.46, 2, True)
+    assert not speed.session([26.5], [1]).valid and not speed.session([26.5, 28.5], [1, 1]).valid
+    assert not speed.session([26.5, 26.4], [1, 2]).valid and speed.session([26.5], [2]).samples == 0

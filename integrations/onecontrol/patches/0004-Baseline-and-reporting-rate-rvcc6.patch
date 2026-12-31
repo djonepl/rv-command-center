@@ -1,0 +1,325 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RVCC <rvcc@localhost>
+Date: Thu, 31 Dec 2026 14:18:25 +0000
+Subject: [PATCH] Baseline of the RV, and STOP confirmation at its real
+ reporting rate (rvcc6)
+
+A motor at rest reports only every 4.2 s on this gateway. rvcc5 waited 3 s and
+would have called working STOPs unconfirmed. Movement stays off in this build.
+---
+ custom_components/ha_onecontrol/manifest.json |  2 +-
+ .../ha_onecontrol/motor_approval.py           | 16 +++
+ .../ha_onecontrol/motor_guard.py              | 36 +++++--
+ .../ha_onecontrol/motor_validation.py         |  8 +-
+ tests/test_motor_baseline.py                  | 97 +++++++++++++++++++
+ tests/test_motor_guard.py                     | 17 +++-
+ 6 files changed, 161 insertions(+), 15 deletions(-)
+ create mode 100644 tests/test_motor_baseline.py
+
+diff --git a/custom_components/ha_onecontrol/manifest.json b/custom_components/ha_onecontrol/manifest.json
+index 9b4cea2..f1da09d 100644
+--- a/custom_components/ha_onecontrol/manifest.json
++++ b/custom_components/ha_onecontrol/manifest.json
+@@ -33,5 +33,5 @@
+     "bleak-retry-connector>=3.1.0",
+     "ha-ble-pinning>=0.1.0,<1"
+   ],
+-  "version": "1.0.62+rvcc5"
++  "version": "1.0.62+rvcc6"
+ }
+diff --git a/custom_components/ha_onecontrol/motor_approval.py b/custom_components/ha_onecontrol/motor_approval.py
+index 816968c..fed3233 100644
+--- a/custom_components/ha_onecontrol/motor_approval.py
++++ b/custom_components/ha_onecontrol/motor_approval.py
+@@ -29,3 +29,19 @@ class ApprovedAwning:
+ 
+ 
+ APPROVED: tuple[ApprovedAwning, ...] = ()
++
++
++# What this RV reported on 2026-12-31, read by the read-only build on Argus and checked
++# against its fingerprint b3ecfb645c0f2086.  This is a record, not an approval.  An
++# approval that differs from it is ignored.
++_TABLES = {"device_table_crc": 318124920, "metadata_crc": 2611620657, "table_id": 4}
++BASELINE: dict[str, dict[str, str | int]] = {
++    "front": {
++        "role": "front", **_TABLES, "device_id": 0x07, "function_name": 379,
++        "function_instance": 0, "hardware_row": "020a210100e8000000363746",
++    },
++    "rear": {
++        "role": "rear", **_TABLES, "device_id": 0x06, "function_name": 139,
++        "function_instance": 0, "hardware_row": "020a210200e8000000363746",
++    },
++}
+diff --git a/custom_components/ha_onecontrol/motor_guard.py b/custom_components/ha_onecontrol/motor_guard.py
+index a9ad3cd..ebbe2a3 100644
+--- a/custom_components/ha_onecontrol/motor_guard.py
++++ b/custom_components/ha_onecontrol/motor_guard.py
+@@ -61,7 +61,11 @@ FRESH_S = 15.0
+ QUIET_S = 1.0
+ WRITE_TIMEOUT_S = 0.5
+ STOP_RETRY_S = 0.25
+-STOP_ATTEMPTS = 12
++STOP_ATTEMPTS = 12  # without an acknowledgment
++STOP_AGAIN_S = 1.0  # slower once acknowledged, so that the factory panel is not kept busy
++# At rest this gateway reports a motor only every 4.2 s (longest of the first live check,
++# 2026-12-31).  A STOP waits for two such reports before it counts as not confirmed.
++STOP_WAIT_S = 10.0
+ # A "stopped" report counts only when it comes more than this after the controller
+ # acknowledged the STOP.  A report sooner than that may be from before it.
+ CONFIRM_S = 1.0
+@@ -155,9 +159,14 @@ class MotorGuard:
+             if self._run is not None:
+                 return False
+             since = max(since, self._owed_since)
+-        taken = [ack for sent, ack in self._stops_taken.get(address, []) if sent >= since]
++        taken = self._acknowledged(address, since)
+         status, at = self._status.get(address, (None, 0.0))
+-        return bool(taken) and status in STOPPED and at > min(taken) + CONFIRM_S
++        return taken is not None and status in STOPPED and at > taken + CONFIRM_S
++
++    def _acknowledged(self, address: tuple[int, int], since: float) -> float | None:
++        """When the controller first acknowledged a STOP sent after ``since``."""
++        taken = [ack for sent, ack in self._stops_taken.get(address, []) if sent >= since]
++        return min(taken, default=None)
+ 
+     def _settle_debt(self) -> None:
+         if self._owed is not None and self._stop_confirmed(self._owed, self._owed_since):
+@@ -238,6 +247,7 @@ class MotorGuard:
+             and a.device_table_crc == gateway.device_table_crc != 0
+             and a.metadata_crc == gateway.device_metadata_table_crc != 0
+             and a.hardware_row == row
++            and all(getattr(a, k) == v for k, v in motor_approval.BASELINE[a.role].items())
+         ]
+         if len(matches) != 1:
+             raise MotorDenied("not an approved awning")
+@@ -426,7 +436,7 @@ class MotorGuard:
+             elif rounds:
+                 rounds -= 1
+                 try:
+-                    await self._stop_sequence(self._owed)
++                    await self._stop_sequence(self._owed, self._owed_since)
+                     return
+                 except StopUnconfirmed as exc:
+                     _LOGGER.error("%s", exc)
+@@ -449,18 +459,28 @@ class MotorGuard:
+             if isinstance(result, BaseException):
+                 raise result
+ 
+-    async def _stop_sequence(self, address: tuple[int, int]) -> None:
++    async def _stop_sequence(self, address: tuple[int, int], since: float | None = None) -> None:
+         """Repeat STOP until it is acknowledged and a later report says stopped.
+ 
+         Several requests can run at once.  Each sends its first STOP immediately, then
+         they share one rhythm, and none is satisfied by a STOP sent before it was made.
++        For an owed STOP ``since`` is when the movement ended, so one that is already
++        on its way counts.
+         """
+         self._stopping += 1
+-        self._last_stop = since = time.monotonic()
++        self._last_stop = started = time.monotonic()
+         try:
+-            for attempt in range(STOP_ATTEMPTS):
++            unanswered = 0
++            if since is None:
++                since = started
++            while (now := time.monotonic()) < started + STOP_WAIT_S:
++                pause = STOP_AGAIN_S
++                if self._acknowledged(address, since) is None:
++                    if unanswered >= STOP_ATTEMPTS:
++                        break
++                    unanswered, pause = unanswered + 1, STOP_RETRY_S
+                 last = self._stop_written.get(address)
+-                if not attempt or last is None or time.monotonic() - last >= STOP_RETRY_S * 0.9:
++                if last is None or last < since or now - last >= pause * 0.9:
+                     try:
+                         await self._write(address, 0x00)
+                     except Exception as exc:  # noqa: BLE001 - keep trying
+diff --git a/custom_components/ha_onecontrol/motor_validation.py b/custom_components/ha_onecontrol/motor_validation.py
+index 43cb267..b5531e8 100644
+--- a/custom_components/ha_onecontrol/motor_validation.py
++++ b/custom_components/ha_onecontrol/motor_validation.py
+@@ -17,7 +17,7 @@ import hashlib
+ import time
+ from typing import TYPE_CHECKING, Any
+ 
+-from . import motor_guard as mg
++from . import motor_approval, motor_guard as mg
+ from .protocol.function_names import FUNCTION_NAMES
+ 
+ if TYPE_CHECKING:
+@@ -211,6 +211,12 @@ def validate(c: OneControlCoordinator) -> list[dict[str, Any]]:
+             None if found is None else found.function_name in SLIDE_FUNCTIONS,
+             None if found is None else found.function_name,
+         )
++    now = {role: identity(c, role) for role in mg.ROLE_ADDRESS}
++    check(
++        "both awnings are as recorded on 2026-12-31",
++        None if None in now.values() else now == motor_approval.BASELINE,
++        fingerprint(c),
++    )
+     awnings = {_label(a) for a in mg.ROLE_ADDRESS.values()}
+     others = sorted(k for k in c.covers if k not in awnings)
+     check(
+diff --git a/tests/test_motor_baseline.py b/tests/test_motor_baseline.py
+new file mode 100644
+index 0000000..ec6946f
+--- /dev/null
++++ b/tests/test_motor_baseline.py
+@@ -0,0 +1,97 @@
++"""The RV as the read-only build found it on 2026-12-31."""
++
++from __future__ import annotations
++
++import asyncio
++
++import pytest
++
++from custom_components.ha_onecontrol import motor_approval as ma, motor_guard as mg
++from custom_components.ha_onecontrol import motor_validation as mv
++from custom_components.ha_onecontrol.motor_guard import StopUnconfirmed
++
++from .test_motor_guard import FRONT, FUNCTIONS, REAR, T, approve, denied, rig, run  # noqa: F401
++from .test_motor_stop_order import hand  # noqa: F401
++
++NAME = "both awnings are as recorded on 2026-12-31"
++AT_REST = {"front": 4.062, "rear": 4.178}  # longest silence of a motor at rest
++
++
++def result(rig) -> str:
++    return next(c["result"] for c in mv.validate(rig.c) if c["check"] == NAME)
++
++
++def test_the_record_matches_the_fingerprint_from_argus(rig) -> None:
++    assert mv.fingerprint(rig.c) == "b3ecfb645c0f2086" and result(rig) == "pass"
++
++
++def test_the_record_is_not_an_approval(rig) -> None:
++    assert ma.MOVEMENT_BUILD is False and ma.APPROVED == ()
++    run(denied(rig.c.async_cover_hold(T, FRONT, 2, 1.0)))
++
++
++def test_the_two_awnings_differ_only_in_their_output(rig) -> None:
++    front, rear = (bytes.fromhex(ma.BASELINE[r]["hardware_row"]) for r in ("front", "rear"))
++    assert [i for i in range(12) if front[i] != rear[i]] == [3]
++
++
++@pytest.mark.parametrize("change", ["controller", "swapped outputs", "table"])
++def test_an_approval_for_another_state_of_the_rv_is_ignored(rig, monkeypatch, change) -> None:
++    """Even when gateway and approval agree with each other."""
++    guard = rig.c.motor_guard
++    if change == "controller":
++        for address, row in list(guard._rows.items()):
++            guard._rows[address] = row[:-2] + "47"
++    elif change == "swapped outputs":
++        a, b = (T, FRONT), (T, REAR)
++        guard._rows[a], guard._rows[b] = guard._rows[b], guard._rows[a]
++    crc = {"device_table_crc": 5} if change == "table" else {}
++    if crc:
++        rig.c.gateway_info.device_table_crc = 5
++    approve(rig, monkeypatch, **crc)
++    assert result(rig) == "fail"
++    run(denied(rig.c.async_cover_hold(T, FRONT, 2, 1.0)))
++
++
++@pytest.mark.parametrize("silence", AT_REST.values())
++@pytest.mark.parametrize("phase", [0.05, 0.9, 1.1, 2.5, 4.0])
++def test_a_stop_is_confirmed_at_the_measured_reporting_rate(hand, silence, phase) -> None:
++    """The report right after the STOP is too early, the next one comes up to 4.2 s later."""
++
++    async def go():
++        await hand.moving()
++        stop = hand.ask()
++        await asyncio.sleep(0.05)
++        hand.answer(hand.stops()[0])
++        await asyncio.sleep(phase)
++        while not stop.done():
++            hand.report(0xC0)
++            await asyncio.sleep(silence)
++        await stop
++        assert hand.guard._owed is None and len(hand.stops()) <= 7
++
++    run(go())
++
++
++def test_without_an_answer_the_error_does_not_wait_that_long(hand) -> None:
++    async def go():
++        await hand.moving()
++        started = asyncio.get_running_loop().time()
++        with pytest.raises(StopUnconfirmed):
++            await hand.rig.c.async_cover(T, FRONT, 0)
++        assert asyncio.get_running_loop().time() - started < 3.5
++
++    run(go())
++
++
++def test_an_acknowledged_stop_without_a_report_ends_with_an_error(hand) -> None:
++    async def go():
++        await hand.moving()
++        stop = hand.ask()
++        await asyncio.sleep(0.05)
++        hand.answer(hand.stops()[0])
++        with pytest.raises(StopUnconfirmed):
++            await stop
++        assert hand.guard._owed is not None
++
++    run(go())
+diff --git a/tests/test_motor_guard.py b/tests/test_motor_guard.py
+index e8f89f4..36f46da 100644
+--- a/tests/test_motor_guard.py
++++ b/tests/test_motor_guard.py
+@@ -49,8 +49,8 @@ class Rig:
+         c._last_event_time = time.monotonic()
+         c.system_lockout_level = 0
+         c.gateway_info = GatewayInformation(
+-            protocol_version=6, device_count=8, table_id=T, device_table_crc=11,
+-            device_metadata_table_crc=22,
++            protocol_version=6, device_count=8, table_id=T, device_table_crc=318124920,
++            device_metadata_table_crc=2611620657,
+         )
+         c._metadata_raw = {
+             f"{T:02x}:{d:02x}": DeviceMetadata(T, d, fn, 0) for d, (fn, _n) in FUNCTIONS.items()
+@@ -61,7 +61,12 @@ class Rig:
+         c.levelers, c._can_device_types = {f"{T:02x}:{LEVELER:02x}": object()}, {}
+         c._can_commands_queue = []
+         c.motor_guard = mg.MotorGuard(c)
+-        rows = b"".join(bytes([2, 10, 33, 0, 0, 163, 1, 2, 3, 4, 5, d]) for d in range(0, 0x20))
++        # As on the RV: one controller, so only the instance (byte 3) tells the outputs apart.
++        instance = {FRONT: 1, REAR: 2}
++        rows = b"".join(
++            bytes([2, 10, 33, instance.get(d, d + 3)]) + bytes.fromhex("00e8000000363746")
++            for d in range(0, 0x20)
++        )
+         c.motor_guard.on_device_rows(bytes([2, 1, 0, 1, T, 0, 0x20]) + rows)
+         for cover in c.covers.values():  # reported on this connection
+             c.motor_guard.on_status(cover.table_id, cover.device_id, cover.status)
+@@ -103,8 +108,8 @@ def rig(monkeypatch) -> Rig:
+ def approve(rig: Rig, monkeypatch, **change) -> None:
+     def one(role, device):
+         base = dict(
+-            role=role, entry_id="E1", gateway="aa:bb:cc:dd:ee:01", device_table_crc=11,
+-            metadata_crc=22, table_id=T, device_id=device, function_name=FUNCTIONS[device][0],
++            role=role, entry_id="E1", gateway="aa:bb:cc:dd:ee:01", device_table_crc=318124920,
++            metadata_crc=2611620657, table_id=T, device_id=device, function_name=FUNCTIONS[device][0],
+             function_instance=0, hardware_row=rig.c.motor_guard._rows[(T, device)],
+         )
+         return ma.ApprovedAwning(**{**base, **change})
+@@ -425,6 +430,7 @@ def test_an_owed_stop_goes_out_first_after_a_long_outage(rig, monkeypatch) -> No
+     """Weakness: 1.0.62 skips STOP while the link is down and never sends it later."""
+     approve(rig, monkeypatch)
+     monkeypatch.setattr(mg, "STOP_RETRY_S", 0.02)
++    monkeypatch.setattr(mg, "STOP_AGAIN_S", 0.02)
+     monkeypatch.setattr(mg, "CONFIRM_S", 0.0)
+     monkeypatch.setattr(mg, "SETTLE_S", 0.02)
+     g = rig.c.motor_guard
+@@ -450,6 +456,7 @@ def test_an_owed_stop_goes_out_first_after_a_long_outage(rig, monkeypatch) -> No
+ def test_a_stop_the_controller_ignores_blocks_the_next_start(rig, monkeypatch) -> None:
+     approve(rig, monkeypatch)
+     monkeypatch.setattr(mg, "STOP_RETRY_S", 0.01)
++    monkeypatch.setattr(mg, "STOP_AGAIN_S", 0.01)
+     monkeypatch.setattr(mg, "CONFIRM_S", 0.0)
+     monkeypatch.setattr(mg, "QUIET_S", 0.0)
+ 
+-- 
+2.43.0
+

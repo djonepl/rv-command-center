@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { apron, basisText, brief, consistencyText, cycleNote, drawn, errorText, eventText, figuresText, headline, livePosition, percent, scaleOf, sessionsOf, stopwatch, travelText, weatherProblem, when } from "./data";
+import { apron, basisText, brief, consistencyText, cycleNote, drawn, errorText, eventText, figuresText, headline, livePosition, percent, scaleOf, sessionsOf, speedText, stopwatch, travelText, weatherProblem, when } from "./data";
 import type { Awning, AwningWeather, Cycle, HistoryItem } from "./types";
 
 const T = Date.parse("2026-12-30T18:00:00Z");
@@ -93,5 +93,25 @@ describe("awning calibration", () => {
     expect(s.at(23.91)).toBeGreaterThan(0);
     expect(s.at(29.04)).toBeLessThan(100);
     expect(Number.isFinite(scaleOf([24, 24]).at(24))).toBe(true);
+  });
+});
+
+describe("an awning that is slower than its calibration", () => {
+  const start = Date.parse("2026-12-31T16:00:00Z");
+  const inwards = awning({ status: "moving", motor: "closing", start_position: 100, position: 100, full_seconds: 30.49, moving_since: "2026-12-31T16:00:00Z" });
+  it("says still retracting instead of 0%, and does not draw it as in", () => {
+    expect([percent(inwards, start + 29_000), headline(inwards, start + 29_000)]).toEqual(["≈ 5%", "Retracting now"]);
+    const late = start + 32_000;
+    expect([percent(inwards, late), headline(inwards, late), brief(inwards, late)]).toEqual(["?", "Still retracting", "Still retracting"]);
+    expect(drawn(inwards, late).part).toBeGreaterThan(0.05);
+  });
+  it("does not call it probably retracted afterwards", () => {
+    const a = awning({ status: "estimated_retracted", position: 0, doubtful: true, error: 23.7 });
+    expect(headline(a)).toBe("May not be fully retracted");
+    expect(errorText(a)).toMatch(/slower than its calibration/);
+  });
+  it("tells how much slower", () => {
+    expect(speedText({ change_pct: 11.1, count: 2, widened_pct: 11.7 })).toBe("The last 2 full runs took about 11.1% longer than the calibrated times.");
+    expect(speedText({ change_pct: null, count: 0, widened_pct: null })).toBeNull();
   });
 });

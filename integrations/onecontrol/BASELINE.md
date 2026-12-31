@@ -1,0 +1,53 @@
+# This RV as recorded on December 31, 2026
+
+Read by rvcc5 on Argus, in read-only mode: 21 checks passed, none failed, one still needs several connections. No motor command was sent. The fingerprint was calculated again from the values below and is the same.
+
+| | |
+|---|---|
+| Gateway | Legacy MyRvLink, protocol 6, device table 4 |
+| Device table CRC | 318124920 |
+| Metadata CRC | 2611620657 |
+| **Fingerprint** | `b3ecfb645c0f2086` |
+
+| | Front awning | Rear awning |
+|---|---|---|
+| Address | 04:07 | 04:06 |
+| Function, instance | 379, 0 | 139, 0 |
+| Hardware row | `020a210100e8000000363746` | `020a210200e8000000363746` |
+| Longest silence at rest, first check | 4.062 s | 4.178 s |
+| Longest silence at rest, 315 reports each | 4.550 s | 4.931 s |
+| Longest silence at rest, after the factory switches | **5.179 s** | **4.931 s** |
+
+In the first check two connections were lost while starting, before the healthy one. **Later the same day**, after several restarts of Argus, all of it was exactly the same: 21 checks passed, none failed, no connection lost, no motor command sent.
+
+The longest silence grew with the number of reports, so it is not an upper limit. The code allows 7 seconds and one missed report.
+
+## With the factory switches (A6)
+Read by rvcc5 on December 31, 2026. Every start was seen, and every run ended with a *stopped* report. The slide-outs stayed still, no connection was lost, and Home Assistant sent no motor command.
+
+| Awning | Direction | Time | Reports | Longest time between two |
+|---|---|---|---|---|
+| Front, 04:07 | Extending | 5.026 s | 5 | 2.791 s |
+| Front, 04:07 | Retracting | 5.797 s | 8 | 3.604 s |
+| Rear, 04:06 | Extending | 4.261 s | 5 | 2.210 s |
+| Rear, 04:06 | Retracting | 5.616 s | 9 | 1.625 s |
+
+The times are between reports. They are not the time the switch was held, and not a position.
+
+## The whole travel (A14)
+Later the same day, also with the factory panel and rvcc5. Every start and stop was seen, no connection was lost, and the fingerprint was the same.
+
+| Awning | Direction | Time | Reports | Longest time between two |
+|---|---|---|---|---|
+| Front, 04:07 | Extending | 26.519 s | 17 | 4.291 s |
+| Front, 04:07 | Retracting | 33.629 s | 28 | 4.148 s |
+| Rear, 04:06 | Extending | 26.412 s | 13 | 4.050 s |
+| Rear, 04:06 | Retracting | 33.738 s | 30 | **4.781 s** |
+
+All four took 10 to 12% longer than the calibration of the day before (24.00, 30.10, 23.90 and 30.49 s). Why is not known. These times are no limit for a motor, and the guard does not use them.
+
+**What the rows say.** They differ in one byte, `01` and `02`. The rest, with the address `000000363746`, is the same, so both awnings appear to be outputs 1 and 2 of one controller. This reading of the bytes is an assumption from the format. A second project describes the same layout, see [CONTROLLER.md](CONTROLLER.md). If it is right, the row recognizes a replaced controller and swapped output numbers. It **cannot** show which physical awning is wired to an output. Only moving each one with the factory switch does (A6 in [VALIDATION.md](VALIDATION.md)).
+
+**How it is used.** The values are in `motor_approval.py` as `BASELINE`. That is a record, **not an approval**: movement stays off, and no awning is approved. From rvcc6 on, the diagnostics compare the RV with it, and an approval that differs from it is ignored.
+
+After work on the gateway or the controller, a dealer reconfiguration or a rewiring, the values can change. Then the checks fail, and the baseline is recorded again after a review.

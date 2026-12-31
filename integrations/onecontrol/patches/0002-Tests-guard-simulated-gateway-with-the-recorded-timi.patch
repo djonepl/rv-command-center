@@ -1,0 +1,1150 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RVCC <rvcc@localhost>
+Date: Thu, 31 Dec 2026 03:59:23 +0000
+Subject: [PATCH] Tests: guard, simulated gateway with the recorded timing,
+ validation
+
+---
+ tests/test_awning_replay.py      | 242 +++++++++++++
+ tests/test_cover_hold.py         |  56 +--
+ tests/test_device_identity.py    |   5 +-
+ tests/test_motor_guard.py        | 603 +++++++++++++++++++++++++++++++
+ tests/test_motor_validation.py   | 162 +++++++++
+ tests/test_rc_session_release.py |   1 +
+ 6 files changed, 1023 insertions(+), 46 deletions(-)
+ create mode 100644 tests/test_awning_replay.py
+ create mode 100644 tests/test_motor_guard.py
+ create mode 100644 tests/test_motor_validation.py
+
+diff --git a/tests/test_awning_replay.py b/tests/test_awning_replay.py
+new file mode 100644
+index 0000000..eaaed44
+--- /dev/null
++++ b/tests/test_awning_replay.py
+@@ -0,0 +1,242 @@
++"""The motor guard against a gateway that behaves as measured on 2026-12-31.
++
++The owner recorded the factory Android app with the factory controls.  Known from it:
++commands every 0.57 s or so, one gap of 1.207 s, an explicit STOP, sometimes a second
++one, direction and "stopped" reported, no position.
++
++Not known: whether the controller stops by itself when commands end.  So every test
++that depends on it runs with a controller that never does (expiry None) and with ones
++that do.  A test with expiry None passing says nothing about the real controller.
++"""
++
++from __future__ import annotations
++
++import asyncio
++import time
++
++import pytest
++
++from custom_components.ha_onecontrol import motor_guard as mg
++from custom_components.ha_onecontrol.motor_guard import MotorDenied
++from custom_components.ha_onecontrol.protocol.events import CoverStatus
++
++from .test_motor_guard import FRONT, REAR, SLIDES, T, Rig, _drop, approve, denied, rig, run  # noqa: F401
++
++START_DELAY, STOP_DELAY = 0.12, 0.10  # state reports, in the measured range
++
++
++class Gateway:
++    """Motors that run from a movement command until STOP or, if there is one, the expiry."""
++
++    def __init__(self, rig: Rig, expiry: float | None) -> None:
++        self.rig, self.expiry = rig, expiry
++        self.running: dict[int, float] = {}  # device -> when it was last commanded
++        self.log: list[tuple[float, int, bool]] = []
++        rig.c._client.write_gatt_char = self.write
++
++    def _report(self, device: int, status: int, delay: float) -> None:
++        def tell() -> None:
++            if self.rig.c._connected:
++                self.rig.c.covers[f"{T:02x}:{device:02x}"] = CoverStatus(T, device, status)
++                self.rig.c.motor_guard.on_status(T, device, status)
++
++        asyncio.get_running_loop().call_later(delay, tell)
++
++    def command(self, device: int, code: int) -> None:
++        """From the integration or from the factory app: the gateway cannot tell them apart."""
++        if code == 0x80:
++            if self.running.pop(device, None) is not None:
++                self.log.append((time.monotonic(), device, False))
++            self._report(device, 0xC0, STOP_DELAY)
++            return
++        if device not in self.running:
++            self.log.append((time.monotonic(), device, True))
++            self._report(device, code | 0x40, START_DELAY)
++        self.running[device] = stamp = time.monotonic()
++        if self.expiry is not None:
++            asyncio.get_running_loop().call_later(self.expiry, self._expire, device, stamp)
++
++    def _expire(self, device: int, stamp: float) -> None:
++        if self.running.get(device) == stamp:
++            self.command(device, 0x80)
++
++    async def write(self, _uuid, _data, response=False) -> None:
++        raw = self.rig.last_raw
++        self.rig.writes.append((time.monotonic(), raw))
++        if raw[2] == 0x41:
++            self.command(raw[4], raw[5])
++            self.rig.c.motor_guard.on_answer(bytes([2, raw[0], raw[1], 0x81]))
++
++    def ran(self, device: int) -> float:
++        on = sum(t for t, d, start in self.log if d == device and not start)
++        return on - sum(t for t, d, start in self.log if d == device and start)
++
++
++async def held(rig: Rig, seconds: float, device: int = FRONT) -> None:
++    """A finger on the button: the hold is renewed every 0.3 s."""
++    end = time.monotonic() + seconds
++    while (left := end - time.monotonic()) > 0:
++        await rig.c.async_cover_hold(T, device, 2, 1.0)
++        await asyncio.sleep(min(0.3, left))
++    await rig.c.async_cover(T, device, 0)
++
++
++# Motor time as the gateway reported it: accidental tap, extension, retraction.
++@pytest.mark.parametrize("seconds", [0.557, 4.796, 5.967])
++@pytest.mark.parametrize("expiry", [None, 1.5])
++def test_the_measured_presses(rig, monkeypatch, seconds, expiry) -> None:
++    """Same lengths as recorded.  All are retractions here: the guard never extends."""
++    approve(rig, monkeypatch)
++    g = Gateway(rig, expiry)
++
++    async def go():
++        await held(rig, seconds)
++        assert not g.running and abs(g.ran(FRONT) - seconds) < 0.25
++        times = [t for t, r in rig.writes if r[5] == 0x83]
++        assert all(b - a < 0.7 for a, b in zip(times, times[1:]))  # no slower than the factory app
++        assert rig.moves(0x80) and rig.c.motor_guard._owed is None
++
++    run(go())
++
++
++def test_the_factory_apps_longest_gap(rig) -> None:
++    """The 1.207 s gap, if the motor ran through it, needs an expiry longer than that."""
++
++    async def go():
++        stops = {}
++        for expiry in (None, 1.0, 1.5):
++            g = Gateway(rig, expiry)
++            g.command(FRONT, 0x83)
++            await asyncio.sleep(1.207)
++            stops[expiry] = FRONT not in g.running
++            g.command(FRONT, 0x80)
++        assert stops == {None: False, 1.0: True, 1.5: False}
++
++    run(go())
++
++
++def test_what_the_recorded_gap_does_and_does_not_show(rig) -> None:
++    """20:27:17.380 command, 18.216 "opening" reported, 18.587 next command, no "stopped" seen.
++
++    If the report was current, the output was still on 0.836 s after the command, so an expiry
++    shorter than that is ruled out.  One of 1 s would have switched off before the next command,
++    and shows as "stopped" only if the gateway reports it in the remaining fifth of a second.
++    """
++
++    async def go():
++        for expiry, on_at_report, on_at_next in ((0.7, False, False), (1.0, True, False), (None, True, True)):
++            g = Gateway(rig, expiry)
++            g.command(FRONT, 0x82)
++            await asyncio.sleep(0.836)
++            assert (FRONT in g.running) is on_at_report
++            await asyncio.sleep(1.207 - 0.836)
++            assert (FRONT in g.running) is on_at_next
++            g.command(FRONT, 0x80)
++
++    run(go())
++
++
++def test_a_state_report_as_late_as_recorded_does_not_confirm_a_stop(rig, monkeypatch) -> None:
++    """A "stopped" from before the STOP can arrive 0.836 s late."""
++    approve(rig, monkeypatch)
++
++    async def go():
++        await rig.c.async_cover_hold(T, FRONT, 2, 1.0)
++        await asyncio.sleep(0.1)
++        rig.silent = True  # reports come by hand from here
++        stop = asyncio.ensure_future(rig.c.async_cover(T, FRONT, 0))
++        await asyncio.sleep(0.05)
++        raw = rig.last_raw
++        rig.c.motor_guard.on_answer(bytes([2, raw[0], raw[1], 0x81]))
++        await asyncio.sleep(0.8)
++        rig.c.motor_guard.on_status(T, FRONT, 0xC0)
++        await asyncio.sleep(0.3)
++        assert not stop.done() and rig.c.motor_guard._owed == (T, FRONT)
++        rig.c.motor_guard.on_status(T, FRONT, 0xC0)
++        await stop
++        assert rig.c.motor_guard._owed is None
++
++    run(go())
++
++
++@pytest.mark.parametrize("expiry,stopped_alone", [(None, False), (0.8, True)])
++def test_a_lost_link_shows_what_only_the_controller_can_do(rig, monkeypatch, expiry, stopped_alone) -> None:
++    """Without an expiry the motor runs on until the link is back.  No software here can change that."""
++    approve(rig, monkeypatch)
++    g = Gateway(rig, expiry)
++
++    async def go():
++        await rig.c.async_cover_hold(T, FRONT, 2, 1.0)
++        await asyncio.sleep(0.3)
++        _drop(rig)
++        await asyncio.sleep(1.5)
++        assert (FRONT not in g.running) is stopped_alone
++        moves = len(rig.moves())
++        rig.c._connected = rig.c._authenticated = True
++        await asyncio.sleep(1.2)
++        assert not g.running and len(rig.moves()) == moves and rig.moves(0x80)
++        assert rig.c.motor_guard._owed is None
++
++    run(go())
++
++
++def test_a_double_stop_is_harmless(rig, monkeypatch) -> None:
++    approve(rig, monkeypatch)
++    g = Gateway(rig, None)
++
++    async def go():
++        await rig.c.async_cover_hold(T, FRONT, 2, 1.0)
++        await asyncio.sleep(0.3)
++        await asyncio.gather(rig.c.async_cover(T, FRONT, 0), rig.c.async_cover(T, FRONT, 0))
++        assert not g.running and len(rig.moves()) == 1
++
++    run(go())
++
++
++def test_the_factory_app_moving_an_awning_or_slide_blocks_a_start(rig, monkeypatch) -> None:
++    approve(rig, monkeypatch)
++    g = Gateway(rig, None)
++
++    async def go():
++        for device in (REAR, *SLIDES):
++            g.command(device, 0x82)
++            await asyncio.sleep(0.2)
++            await denied(rig.c.async_cover_hold(T, FRONT, 2, 1.0))
++            g.command(device, 0x80)
++            await asyncio.sleep(0.2)
++        assert rig.writes == []
++
++    run(go())
++
++
++def test_an_old_stopped_report_does_not_confirm_a_stop(rig, monkeypatch) -> None:
++    """After a tap the reports lag behind the commands."""
++    approve(rig, monkeypatch)
++
++    async def go():
++        await rig.c.async_cover_hold(T, FRONT, 2, 1.0)
++        stop = asyncio.ensure_future(rig.c.async_cover(T, FRONT, 0))
++        await asyncio.sleep(0.3)
++        assert not stop.done()
++        await stop
++
++    run(go())
++
++
++def test_an_unconfirmed_stop_does_not_block_the_factory_panel_for_ever(rig, monkeypatch) -> None:
++    approve(rig, monkeypatch)
++    for name, value in (("STOP_RETRY_S", 0.01), ("SETTLE_S", 0.01), ("CONFIRM_S", 0.0)):
++        monkeypatch.setattr(mg, name, value)
++
++    async def go():
++        await rig.c.async_cover_hold(T, FRONT, 2, 0.3)
++        await asyncio.sleep(0.05)
++        rig.silent = True
++        await asyncio.sleep(2.0)
++        sent = len(rig.writes)
++        await asyncio.sleep(0.3)
++        assert len(rig.writes) == sent <= 2 + mg.STOP_ROUNDS * mg.STOP_ATTEMPTS
++        with pytest.raises(MotorDenied):
++            await rig.c.async_cover_hold(T, REAR, 2, 0.3)
++
++    run(go())
+diff --git a/tests/test_cover_hold.py b/tests/test_cover_hold.py
+index 8bd6e0d..40d0132 100644
+--- a/tests/test_cover_hold.py
++++ b/tests/test_cover_hold.py
+@@ -12,7 +12,10 @@ import asyncio
+ import time
+ from typing import Any
+ 
++import pytest
++
+ from custom_components.ha_onecontrol.coordinator import OneControlCoordinator
++from custom_components.ha_onecontrol.motor_guard import MotorDenied
+ from .test_cover_repeater import COVER_KEY, DEVICE_ID, EXTEND, RepeaterHarness
+ 
+ 
+@@ -158,54 +161,17 @@ class _HoldCoordinator:
+         return c
+ 
+ 
+-def test_first_hold_starts_and_later_holds_only_extend() -> None:
+-    async def scenario():
+-        c = _HoldCoordinator.make()
+-        await c.async_cover_hold(0, DEVICE_ID, 0x01, 1.0)
+-        assert c.calls == [(0, DEVICE_ID, 0x01, True)]
+-        first = c._cover_hold_until[COVER_KEY]
+-        # A repeater is now running for that key.
+-        c._cover_command_tasks[COVER_KEY] = asyncio.ensure_future(asyncio.sleep(1))
+-        await asyncio.sleep(0.05)
+-        await c.async_cover_hold(0, DEVICE_ID, 0x01, 1.0)
+-        assert len(c.calls) == 1, "a repeat restarted the motor instead of extending"
+-        assert c._cover_hold_until[COVER_KEY] > first
+-        # The other direction takes over.
+-        await c.async_cover_hold(0, DEVICE_ID, 0x02, 1.0)
+-        assert c.calls[-1] == (0, DEVICE_ID, 0x02, True)
+-        c._cover_command_tasks[COVER_KEY].cancel()
+-
+-    asyncio.run(scenario())
+-
+-
+-def test_repeats_during_session_setup_do_not_start_twice() -> None:
+-    async def scenario():
+-        c = _HoldCoordinator.make()
+-        gate = asyncio.Event()
+-
+-        async def slow_cover(table_id, device_id, direction, hold=False):
+-            c.calls.append((table_id, device_id, direction, hold))
+-            await gate.wait()  # CAN session setup in progress
+-
+-        c.async_cover = slow_cover
+-        first = asyncio.ensure_future(c.async_cover_hold(0, DEVICE_ID, 0x01, 1.0))
+-        await asyncio.sleep(0.01)
+-        for _ in range(3):
+-            await c.async_cover_hold(0, DEVICE_ID, 0x01, 1.0)
+-        assert len(c.calls) == 1
+-        gate.set()
+-        await first
+-        assert c._cover_hold_starting == set()
+-
+-    asyncio.run(scenario())
+-
++def test_unapproved_movement_is_refused_here() -> None:
++    """RVCC build: the motor guard owns holds (see test_motor_guard.py)."""
+ 
+-def test_normal_commands_leave_hold_mode() -> None:
+     async def scenario():
+         c = _HoldCoordinator.make()
+-        await c.async_cover_hold(0, DEVICE_ID, 0x01, 1.0)
+-        await c.async_cover(0, DEVICE_ID, 0x00)  # stop_cover
+-        assert c._cover_hold_until == {} and c._cover_hold_direction == {}
++        for direction in (0x01, 0x02):
++            with pytest.raises(MotorDenied):
++                await c.async_cover_hold(0, DEVICE_ID, direction, 1.0)
++        with pytest.raises(MotorDenied):
++            await OneControlCoordinator.async_cover(c, 0, DEVICE_ID, 0x02)
++        assert c.calls == []
+ 
+     asyncio.run(scenario())
+ 
+diff --git a/tests/test_device_identity.py b/tests/test_device_identity.py
+index dce62eb..0be1bd5 100644
+--- a/tests/test_device_identity.py
++++ b/tests/test_device_identity.py
+@@ -580,8 +580,11 @@ class _Handle:
+         self.cancelled = True
+ 
+ 
+-def test_devices_are_out_of_service_while_metadata_is_refetched(platforms) -> None:
++def test_devices_are_out_of_service_while_metadata_is_refetched(platforms, monkeypatch) -> None:
+     """Between "Metadata CRC changed" and the next commit, rows are not trusted."""
++    from custom_components.ha_onecontrol import motor_approval
++
++    monkeypatch.setattr(motor_approval, "MOVEMENT_BUILD", True)  # cover entities exist only then
+     rig = Rig(platforms)
+     rig.boot(0xDC, TABLE_DC)
+     c = rig.coordinator
+diff --git a/tests/test_motor_guard.py b/tests/test_motor_guard.py
+new file mode 100644
+index 0000000..accdb9a
+--- /dev/null
++++ b/tests/test_motor_guard.py
+@@ -0,0 +1,603 @@
++"""The motor guard. Fake gateway only: no Bluetooth, no Home Assistant, no motor."""
++
++from __future__ import annotations
++
++import asyncio
++import time
++from types import SimpleNamespace
++
++import pytest
++
++from custom_components.ha_onecontrol import coordinator as cm, motor_approval as ma, motor_guard as mg
++from custom_components.ha_onecontrol.coordinator import OneControlCoordinator
++from custom_components.ha_onecontrol.motor_guard import MotorDenied, StopUnconfirmed
++from custom_components.ha_onecontrol.protocol.commands import CommandBuilder
++from custom_components.ha_onecontrol.protocol.events import CoverStatus, DeviceMetadata, GatewayInformation
++
++# The owner's real table: addresses from the diagnostics of 2026-12-31.
++T = 4
++FRONT, REAR, SLIDE, SLIDE2, SLIDE3, SLIDE4 = 0x07, 0x06, 0x05, 0x04, 0x1A, 0x03
++LEVELER, GEAR, JACK, MYSTERY, LIGHT = 0x10, 0x11, 0x12, 0x13, 0x14  # invented
++SLIDES = [SLIDE, SLIDE2, SLIDE3, SLIDE4]
++FUNCTIONS = {
++    FRONT: (379, "Front Awning"), REAR: (139, "Rear Awning"), SLIDE: (97, "Slide 1"),
++    SLIDE2: (98, "Slide 2"), SLIDE3: (99, "Slide 3"), SLIDE4: (100, "Slide 4"),
++    LEVELER: (190, "Fifth Wheel Leveler"), GEAR: (88, "Landing Gear"), JACK: (141, "Jacks"),
++    MYSTERY: (9999, "Device 04:13"), LIGHT: (49, "Awning Light"),
++}
++
++
++class Hass:
++    def async_create_background_task(self, coro, name=None):
++        return asyncio.ensure_future(coro)
++
++    async_create_task = async_create_background_task
++
++
++class Rig:
++    """Real coordinator methods and guard on a fake Bluetooth client."""
++
++    def __init__(self) -> None:
++        c = self.c = object.__new__(OneControlCoordinator)
++        c.hass, c._cmd, c.entry = Hass(), CommandBuilder(), SimpleNamespace(entry_id="E1")
++        c.address = "AA:BB:CC:DD:EE:01"
++        c._client = SimpleNamespace(write_gatt_char=self._write, disconnect=self._disconnect)
++        c._connected = c._authenticated = True
++        c._is_can_ble = c._can_ble_confirmed = False
++        c._last_event_time = time.monotonic()
++        c.system_lockout_level = 0
++        c.gateway_info = GatewayInformation(
++            protocol_version=6, device_count=8, table_id=T, device_table_crc=11,
++            device_metadata_table_crc=22,
++        )
++        c._metadata_raw = {
++            f"{T:02x}:{d:02x}": DeviceMetadata(T, d, fn, 0) for d, (fn, _n) in FUNCTIONS.items()
++        }
++        c.device_names = {f"{T:02x}:{d:02x}": n for d, (_f, n) in FUNCTIONS.items()}
++        c._metadata_loaded_tables, c._identity_tables = {T}, {T}
++        c.covers = {f"{T:02x}:{d:02x}": CoverStatus(T, d, 0xC0) for d in (FRONT, REAR, *SLIDES, MYSTERY)}
++        c.levelers, c._can_device_types = {f"{T:02x}:{LEVELER:02x}": object()}, {}
++        c._can_commands_queue = []
++        c.motor_guard = mg.MotorGuard(c)
++        rows = b"".join(bytes([2, 10, 33, 0, 0, 163, 1, 2, 3, 4, 5, d]) for d in range(0, 0x20))
++        c.motor_guard.on_device_rows(bytes([2, 1, 0, 1, T, 0, 0x20]) + rows)
++        self.writes: list[tuple[float, bytes]] = []
++        self.fail = self.silent = False
++
++    async def _disconnect(self) -> None:
++        self.writes.append((time.monotonic(), b"disconnect"))
++
++    async def _write(self, _uuid, data, response=False) -> None:
++        raw = self.last_raw
++        self.writes.append((time.monotonic(), raw))
++        if self.fail:
++            raise RuntimeError("write failed")
++        if self.silent or raw[2] != 0x41:
++            return
++        g = self.c.motor_guard
++        g.on_answer(bytes([2, raw[0], raw[1], 0x81]))
++        g.on_status(raw[3], raw[4], {0x80: 0xC0, 0x82: 0xC2, 0x83: 0xC3}[raw[5]])
++
++    def moves(self, code: int = 0x83) -> list[int]:
++        return [r[4] for _t, r in self.writes if r != b"disconnect" and r[2] == 0x41 and r[5] == code]
++
++
++@pytest.fixture
++def rig(monkeypatch) -> Rig:
++    r = Rig()
++    real = cm.cobs_encode
++
++    def encode(raw):
++        r.last_raw = bytes(raw)
++        return real(raw)
++
++    monkeypatch.setattr(cm, "cobs_encode", encode)
++    return r
++
++
++def approve(rig: Rig, monkeypatch, **change) -> None:
++    def one(role, device):
++        base = dict(
++            role=role, entry_id="E1", gateway="aa:bb:cc:dd:ee:01", device_table_crc=11,
++            metadata_crc=22, table_id=T, device_id=device, function_name=FUNCTIONS[device][0],
++            function_instance=0, hardware_row=rig.c.motor_guard._rows[(T, device)],
++        )
++        return ma.ApprovedAwning(**{**base, **change})
++
++    monkeypatch.setattr(ma, "MOVEMENT_BUILD", True)
++    monkeypatch.setattr(ma, "APPROVED", (one("front", FRONT), one("rear", REAR)))
++
++
++def run(coro):
++    return asyncio.run(coro)
++
++
++async def denied(awaitable) -> None:
++    with pytest.raises(MotorDenied):
++        await awaitable
++
++
++# ── As shipped: nothing moves ─────────────────────────────────────────────
++
++
++def test_shipped_build_moves_nothing(rig) -> None:
++    assert ma.MOVEMENT_BUILD is False and ma.APPROVED == ()
++
++    async def go():
++        for device in FUNCTIONS:
++            for direction in (1, 2):
++                await denied(rig.c.async_cover_hold(T, device, direction, 1.0))
++                await denied(rig.c.async_cover(T, device, direction))
++                await denied(rig.c.async_send_command(rig.c._cmd.build_action_hbridge(T, device, direction)))
++
++    run(go())
++    assert rig.writes == []
++
++
++def test_approval_without_the_build_flag_moves_nothing(rig, monkeypatch) -> None:
++    approve(rig, monkeypatch)
++    monkeypatch.setattr(ma, "MOVEMENT_BUILD", False)
++    run(denied(rig.c.async_cover_hold(T, FRONT, 2, 1.0)))
++    assert rig.writes == []
++
++
++# ── Allowlist, with movement switched on in the test only ─────────────────
++
++
++@pytest.mark.parametrize("device", [*SLIDES, LEVELER, GEAR, JACK, MYSTERY, LIGHT, 0, 200])
++def test_everything_else_is_refused(rig, monkeypatch, device) -> None:
++    approve(rig, monkeypatch)
++    run(denied(rig.c.async_cover_hold(T, device, 2, 1.0)))
++    assert rig.writes == []
++
++
++def test_an_approval_cannot_name_a_slide(rig, monkeypatch) -> None:
++    approve(rig, monkeypatch, device_id=SLIDE, function_name=97)
++    run(denied(rig.c.async_cover_hold(T, SLIDE, 2, 1.0)))
++
++
++@pytest.mark.parametrize("device", SLIDES)
++def test_a_slide_with_an_awnings_identity_is_still_refused(rig, monkeypatch, device) -> None:
++    """A wrong approval plus a wrong gateway table: the address alone still blocks it."""
++    row = "02" * 12
++    rig.c.motor_guard._rows[(T, device)] = row
++    approve(rig, monkeypatch, role="front", device_id=device, function_name=379, hardware_row=row)
++    del rig.c._metadata_raw[f"{T:02x}:{FRONT:02x}"]
++    rig.c._metadata_raw[f"{T:02x}:{device:02x}"] = DeviceMetadata(T, device, 379, 0)
++    run(denied(rig.c.async_cover_hold(T, device, 2, 1.0)))
++    assert rig.writes == []
++
++
++@pytest.mark.parametrize("device", SLIDES)
++def test_slides_are_refused_before_any_device_data(rig, device) -> None:
++    c = rig.c
++    c.covers, c.device_names, c._metadata_raw = {}, {}, {}
++    run(denied(c.async_send_command(c._cmd.build_action_switch(T, True, [device]))))
++    assert rig.writes == []
++
++
++def test_the_two_awnings_cannot_be_swapped(rig, monkeypatch) -> None:
++    approve(rig, monkeypatch)
++    m = rig.c._metadata_raw
++    a, b = f"{T:02x}:{FRONT:02x}", f"{T:02x}:{REAR:02x}"
++    m[a], m[b] = DeviceMetadata(T, FRONT, 139, 0), DeviceMetadata(T, REAR, 379, 0)
++    for d in (FRONT, REAR):
++        run(denied(rig.c.async_cover_hold(T, d, 2, 1.0)))
++    assert rig.writes == []
++
++
++def test_renaming_does_not_help(rig, monkeypatch) -> None:
++    approve(rig, monkeypatch)
++    rig.c.device_names[f"{T:02x}:{SLIDE:02x}"] = "Front Awning"
++    run(denied(rig.c.async_cover_hold(T, SLIDE, 2, 1.0)))
++
++
++def _change(rig, what: str) -> None:
++    c, key = rig.c, f"{T:02x}:{FRONT:02x}"
++    if what == "gateway":
++        c.address = "AA:BB:CC:DD:EE:02"
++    elif what == "entry":
++        c.entry = SimpleNamespace(entry_id="E2")
++    elif what == "device table":
++        c.gateway_info.device_table_crc = 12
++    elif what == "metadata table":
++        c.gateway_info.device_metadata_table_crc = 23
++    elif what == "protocol":
++        c.gateway_info.protocol_version = 5
++    elif what == "tables renumbered":
++        c.gateway_info.table_id = 5
++        c._metadata_raw[f"05:{FRONT:02x}"] = c._metadata_raw.pop(key)
++    elif what == "table id":
++        c.gateway_info.table_id = 9
++    elif what == "metadata missing":
++        del c._metadata_raw[key]
++    elif what == "metadata reloading":
++        c._identity_tables = set()
++    elif what == "row reassigned":
++        c._metadata_raw[key] = DeviceMetadata(T, FRONT, 97, 0)
++    elif what == "duplicate function":
++        c._metadata_raw[f"{T:02x}:{SLIDE:02x}"] = DeviceMetadata(T, SLIDE, 379, 0)
++    elif what == "hardware row":
++        c.motor_guard._rows[(T, FRONT)] = "00"
++    elif what == "hardware row missing":
++        c.motor_guard._rows.clear()
++    elif what == "old data":
++        c._last_event_time -= 60
++    elif what == "in-motion lockout":
++        c.system_lockout_level = 1
++    elif what == "offline":
++        c._connected = False
++    elif what == "CAN gateway":
++        c._can_ble_confirmed = True
++
++
++CHANGES = [
++    "protocol", "tables renumbered",
++    "gateway", "entry", "device table", "metadata table", "table id", "metadata missing",
++    "metadata reloading", "row reassigned", "duplicate function", "hardware row",
++    "hardware row missing", "old data", "in-motion lockout", "offline", "CAN gateway",
++]
++
++
++@pytest.mark.parametrize("what", CHANGES)
++def test_any_identity_change_refuses_the_start(rig, monkeypatch, what) -> None:
++    approve(rig, monkeypatch)
++    _change(rig, what)
++    run(denied(rig.c.async_cover_hold(T, FRONT, 2, 1.0)))
++    assert rig.writes == []
++
++
++@pytest.mark.parametrize("what", [c for c in CHANGES if c != "offline"])
++def test_a_change_during_a_hold_ends_it_with_stop(rig, monkeypatch, what) -> None:
++    """Weakness: the address was fixed for the whole run."""
++    approve(rig, monkeypatch)
++
++    async def go():
++        await rig.c.async_cover_hold(T, FRONT, 2, 1.0)
++        await asyncio.sleep(0.05)
++        _change(rig, what)
++        before = len(rig.moves())
++        await asyncio.sleep(0.6)
++        assert len(rig.moves()) == before == 1
++        assert FRONT in rig.moves(0x80)
++
++    run(go())
++
++
++# ── Hold ──────────────────────────────────────────────────────────────────
++
++
++def test_approved_awning_runs_only_while_held(rig, monkeypatch) -> None:
++    approve(rig, monkeypatch)
++
++    async def go():
++        for _ in range(4):
++            await rig.c.async_cover_hold(T, FRONT, 2, 0.3)
++            await asyncio.sleep(0.15)
++        await asyncio.sleep(0.9)
++        last = max(t for t, r in rig.writes if r[5] == 0x83)
++        stop = min(t for t, r in rig.writes if r[5] == 0x80)
++        assert 0 <= stop - last <= 0.35
++        assert set(rig.moves()) == {FRONT}
++
++    run(go())
++
++
++def test_extending_is_never_allowed(rig, monkeypatch) -> None:
++    approve(rig, monkeypatch)
++    run(denied(rig.c.async_cover_hold(T, FRONT, 1, 1.0)))
++
++
++@pytest.mark.parametrize("device", [FRONT, REAR, SLIDE])
++def test_never_starts_while_the_factory_controls_move_something(rig, monkeypatch, device) -> None:
++    approve(rig, monkeypatch)
++    rig.c.covers[f"{T:02x}:{device:02x}"] = CoverStatus(T, device, 0xC3)
++    run(denied(rig.c.async_cover_hold(T, FRONT, 2, 1.0)))
++    assert rig.writes == []
++
++
++def test_a_hold_ends_when_the_awning_goes_the_other_way(rig, monkeypatch) -> None:
++    """For example a hand on the factory switch."""
++    approve(rig, monkeypatch)
++
++    async def go():
++        await rig.c.async_cover_hold(T, FRONT, 2, 1.0)
++        await asyncio.sleep(0.05)
++        rig.c.motor_guard.on_status(T, FRONT, 0xC2)
++        await asyncio.sleep(0.4)
++        assert len(rig.moves()) == 1 and rig.moves(0x80)
++
++    run(go())
++
++
++def test_one_awning_at_a_time(rig, monkeypatch) -> None:
++    approve(rig, monkeypatch)
++
++    async def go():
++        await rig.c.async_cover_hold(T, FRONT, 2, 0.4)
++        await denied(rig.c.async_cover_hold(T, REAR, 2, 0.4))
++        await asyncio.sleep(0.9)
++        assert set(rig.moves()) == {FRONT}
++
++    run(go())
++
++
++def test_run_time_is_capped(rig, monkeypatch) -> None:
++    approve(rig, monkeypatch)
++    monkeypatch.setattr(mg, "MAX_RUN_S", 0.4)
++
++    async def go():
++        await rig.c.async_cover_hold(T, FRONT, 2, 1.0)
++        await asyncio.sleep(0.9)
++        assert rig.moves(0x80)
++        assert max(t for t, r in rig.writes if r[5] == 0x83) - rig.writes[0][0] <= 0.45
++
++    run(go())
++
++
++# ── STOP ──────────────────────────────────────────────────────────────────
++
++
++def test_stop_blocks_late_and_duplicate_holds(rig, monkeypatch) -> None:
++    approve(rig, monkeypatch)
++
++    async def go():
++        await rig.c.async_cover_hold(T, FRONT, 2, 1.0)
++        await asyncio.sleep(0.05)
++        stopping = asyncio.ensure_future(rig.c.async_cover(T, FRONT, 0))
++        await asyncio.sleep(0.02)
++        count = len(rig.moves())
++        await denied(rig.c.async_cover_hold(T, FRONT, 2, 1.0))
++        await stopping
++        await denied(rig.c.async_cover_hold(T, FRONT, 2, 1.0))
++        await asyncio.sleep(0.4)
++        assert len(rig.moves()) == count
++
++    run(go())
++
++
++def test_a_failing_stop_is_retried_and_reported(rig, monkeypatch) -> None:
++    """Weakness: one unretried write, and no error."""
++    approve(rig, monkeypatch)
++    monkeypatch.setattr(mg, "STOP_RETRY_S", 0.02)
++    monkeypatch.setattr(mg, "CONFIRM_S", 0.0)
++    rig.fail = True
++
++    async def go():
++        with pytest.raises(StopUnconfirmed):
++            await rig.c.async_cover(T, FRONT, 0)
++
++    run(go())
++    assert len(rig.moves(0x80)) == mg.STOP_ATTEMPTS
++
++
++def test_a_silent_controller_is_not_reported_as_stopped(rig, monkeypatch) -> None:
++    monkeypatch.setattr(mg, "STOP_RETRY_S", 0.02)
++    monkeypatch.setattr(mg, "CONFIRM_S", 0.0)
++    rig.silent = True
++
++    async def go():
++        with pytest.raises(StopUnconfirmed):
++            await rig.c.async_cover(T, FRONT, 0)
++
++    run(go())
++
++
++def test_stop_works_while_device_data_reloads(rig, monkeypatch) -> None:
++    """Weakness: STOP was refused without an identity. The entity then has address 0:0."""
++    approve(rig, monkeypatch)
++
++    async def go():
++        await rig.c.async_cover_hold(T, FRONT, 2, 1.0)
++        await asyncio.sleep(0.05)
++        rig.c._identity_tables = set()
++        await rig.c.async_cover(0, 0, 0)
++        assert FRONT in rig.moves(0x80)
++
++    run(go())
++
++
++def test_unloading_stops_before_disconnecting(rig, monkeypatch) -> None:
++    """Weakness: unloading during movement sent no STOP."""
++    approve(rig, monkeypatch)
++    c = rig.c
++    for name in ("_stop_heartbeat", "_cancel_startup_bootstrap", "_cancel_reconnect", "_stop_rc_session_janitor"):
++        setattr(c, name, lambda: None)
++    c._rc_session_dirty, c._decoder = {}, SimpleNamespace(reset=lambda: None)
++
++    async def go():
++        await c.async_cover_hold(T, FRONT, 2, 1.0)
++        await asyncio.sleep(0.05)
++        await c.async_disconnect()
++
++    run(go())
++    order = ["off" if r == b"disconnect" else r[5] for _t, r in rig.writes]
++    assert order.index(0x80) < order.index("off")
++
++
++def _drop(rig) -> None:
++    rig.c._connected = rig.c._authenticated = False
++    rig.c.motor_guard.on_disconnect()
++
++
++def test_an_owed_stop_goes_out_first_after_a_long_outage(rig, monkeypatch) -> None:
++    """Weakness: 1.0.62 skips STOP while the link is down and never sends it later."""
++    approve(rig, monkeypatch)
++    monkeypatch.setattr(mg, "STOP_RETRY_S", 0.02)
++    monkeypatch.setattr(mg, "CONFIRM_S", 0.0)
++    monkeypatch.setattr(mg, "SETTLE_S", 0.02)
++    g = rig.c.motor_guard
++
++    async def go():
++        rows = dict(g._rows)
++        await rig.c.async_cover_hold(T, FRONT, 2, 1.0)
++        await asyncio.sleep(0.05)
++        _drop(rig)
++        await asyncio.sleep(1.2)  # far longer than all STOP attempts together
++        assert len(rig.writes) == 1 and g.diagnostics()["stop_owed"]
++        rig.c._connected = rig.c._authenticated = True
++        g._rows.update(rows)
++        await denied(rig.c.async_cover_hold(T, FRONT, 2, 1.0))
++        await denied(rig.c.async_cover_hold(T, REAR, 2, 1.0))
++        await asyncio.sleep(0.2)
++        assert rig.writes[1][1][3:] == bytes([T, FRONT, 0x80])
++        assert len(rig.moves()) == 1 and not g.diagnostics()["stop_owed"]
++
++    run(go())
++
++
++def test_a_stop_the_controller_ignores_blocks_the_next_start(rig, monkeypatch) -> None:
++    approve(rig, monkeypatch)
++    monkeypatch.setattr(mg, "STOP_RETRY_S", 0.01)
++    monkeypatch.setattr(mg, "CONFIRM_S", 0.0)
++    monkeypatch.setattr(mg, "QUIET_S", 0.0)
++
++    async def go():
++        await rig.c.async_cover_hold(T, FRONT, 2, 0.3)
++        await asyncio.sleep(0.05)
++        rig.silent = True
++        await asyncio.sleep(1.2)
++        await denied(rig.c.async_cover_hold(T, REAR, 2, 0.3))
++        rig.silent = False
++        await asyncio.sleep(0.6)
++        assert not rig.c.motor_guard.diagnostics()["stop_owed"]
++
++    run(go())
++
++
++def test_a_cancelled_hold_still_stops(rig, monkeypatch) -> None:
++    """Weakness: a cancelled repeater sent no STOP."""
++    approve(rig, monkeypatch)
++
++    async def go():
++        await rig.c.async_cover_hold(T, FRONT, 2, 1.0)
++        await asyncio.sleep(0.05)
++        rig.c.motor_guard._task.cancel()
++        await asyncio.sleep(0.4)
++        assert len(rig.moves()) == 1 and rig.moves(0x80)
++
++    run(go())
++
++
++@pytest.mark.parametrize("answer", [None, 0x82])
++def test_a_hold_ends_when_the_controller_refuses_or_goes_silent(rig, monkeypatch, answer) -> None:
++    approve(rig, monkeypatch)
++    monkeypatch.setattr(mg, "ANSWER_S", 0.3)
++    rig.silent = True
++
++    async def go():
++        for _ in range(8):
++            try:
++                await rig.c.async_cover_hold(T, FRONT, 2, 1.0)
++            except MotorDenied:
++                break
++            await asyncio.sleep(0.1)
++            if answer:
++                rig.c.motor_guard.on_answer(bytes([2, *rig.writes[-1][1][:2], answer]))
++        else:
++            raise AssertionError("the hold went on")
++        await asyncio.sleep(0.1)
++        assert FRONT in rig.moves(0x80)
++
++    run(go())
++
++
++def test_a_movement_write_stuck_during_stop_does_not_count_as_stopped(rig, monkeypatch) -> None:
++    approve(rig, monkeypatch)
++    monkeypatch.setattr(mg, "STOP_RETRY_S", 0.02)
++    monkeypatch.setattr(mg, "CONFIRM_S", 0.0)
++    g = rig.c.motor_guard
++
++    async def go():
++        g._moving_write = True
++        with pytest.raises(StopUnconfirmed):
++            await rig.c.async_cover(T, FRONT, 0)
++        g._moving_write = False
++        await rig.c.async_cover(T, FRONT, 0)
++
++    run(go())
++
++
++def test_reconnecting_never_resumes(rig, monkeypatch) -> None:
++    approve(rig, monkeypatch)
++
++    async def go():
++        await rig.c.async_cover_hold(T, FRONT, 2, 1.0)
++        await asyncio.sleep(0.05)
++        rows = dict(rig.c.motor_guard._rows)
++        rig.c._connected = False
++        rig.c.motor_guard.on_disconnect()
++        await asyncio.sleep(0.05)
++        rig.c._connected = True
++        rig.c.motor_guard._rows.update(rows)
++        await asyncio.sleep(0.8)
++        assert len(rig.moves()) == 1 and rig.moves(0x80)
++
++    run(go())
++
++
++# ── Other command paths ───────────────────────────────────────────────────
++
++
++@pytest.mark.parametrize("device", [FRONT, REAR, *SLIDES, LEVELER, GEAR, JACK, MYSTERY])
++def test_load_commands_cannot_reach_a_motor(rig, monkeypatch, device) -> None:
++    approve(rig, monkeypatch)
++    b = rig.c._cmd
++
++    async def go():
++        for raw in (
++            b.build_action_switch(T, True, [device]),
++            b.build_action_switch(T, True, [LIGHT, device]),
++            b.build_action_dimmable(T, device, 255),
++            b.build_action_generator(T, device, True),
++            b.build_action_rgb(T, device),
++            b.build_action_hvac(T, device, 1),
++        ):
++            await denied(rig.c.async_send_command(raw))
++        await denied(rig.c.async_send_command(bytes([0, 0, 0x47, T, device, 1])))
++
++    run(go())
++    assert rig.writes == []
++
++
++def test_lights_and_queries_still_work(rig) -> None:
++    b = rig.c._cmd
++
++    async def go():
++        await rig.c.async_switch(T, LIGHT, True)
++        await rig.c.async_set_dimmable(T, LIGHT, 100)
++        await rig.c.async_send_command(b.build_get_devices(T))
++        await rig.c.async_send_command(b.build_get_devices_metadata(T))
++
++    run(go())
++    assert len(rig.writes) == 4
++
++
++def test_can_path_never_queues_or_sends_movement(rig, monkeypatch) -> None:
++    """Weaknesses: presses queued while offline, and relay ON equal to awning extend."""
++    approve(rig, monkeypatch)
++    c = rig.c
++    c._is_can_ble, c._connected, c._can_read_subscribed = True, False, False
++    c._can_device_types = {0x31: 33, 0x32: 30}
++    c._gateway_can_address = 0x77
++    c._cancel_reconnect = lambda: None
++
++    async def connect():
++        pass
++
++    c.async_connect = connect
++
++    async def go():
++        await denied(c.async_cover_hold(0, 0x31, 2, 1.0))
++        await denied(c.async_can_cover(0x31, 2))
++        await denied(c.async_can_switch(0x31, True))
++        assert c._can_commands_queue == []
++        await c.async_can_switch(0x32, True)  # an ordinary relay
++        assert len(c._can_commands_queue) == 1
++        frame = cm.compose_ids_can_extended_wire_frame(
++            message_type=0x82, source_address=0x77, target_address=0x31, message_data=0x01, payload=b""
++        )
++        await denied(c._write_can_frame(c._client, frame, label="x"))
++
++    run(go())
++    assert rig.writes == []
+diff --git a/tests/test_motor_validation.py b/tests/test_motor_validation.py
+new file mode 100644
+index 0000000..af0de7c
+--- /dev/null
++++ b/tests/test_motor_validation.py
+@@ -0,0 +1,162 @@
++"""Read-only validation. Fake gateway only: no Bluetooth, no Home Assistant, no motor."""
++
++from __future__ import annotations
++
++import asyncio
++import json
++
++import pytest
++
++from custom_components.ha_onecontrol import motor_approval as ma, motor_guard as mg
++from custom_components.ha_onecontrol import motor_validation as mv
++from custom_components.ha_onecontrol.motor_guard import MotorDenied, StopUnconfirmed
++from custom_components.ha_onecontrol.protocol.events import DeviceMetadata
++
++from .test_motor_guard import (  # noqa: F401
++    FRONT, FUNCTIONS, MYSTERY, REAR, SLIDE, SLIDES, T, _change, _drop, approve, rig, run,
++)
++
++
++def results(rig) -> dict[str, str]:
++    return {c["check"]: c["result"] for c in mv.validate(rig.c)}
++
++
++def test_the_reviewed_rv_passes(rig) -> None:
++    found = results(rig)
++    assert found.pop("same identity at every connection since the start") == "not_known"
++    assert set(found.values()) == {"pass"}, found
++    json.dumps(mv.diagnostics(rig.c))  # goes into a file
++    assert rig.writes == []
++
++
++def test_this_build_sends_no_motor_command_at_all(rig) -> None:
++    """Read-only means read-only: STOP is refused too, for every device."""
++
++    async def go():
++        for device in FUNCTIONS:
++            for direction in (0, 1, 2):
++                with pytest.raises(MotorDenied):
++                    await rig.c.async_send_command(rig.c._cmd.build_action_hbridge(T, device, direction))
++            with pytest.raises(StopUnconfirmed):
++                await rig.c.async_cover(T, device, 0)
++        await rig.c.motor_guard.shutdown()
++
++    run(go())
++    assert rig.writes == [] and rig.c.motor_guard.motor_writes == 0
++
++
++@pytest.mark.parametrize(
++    "what", ["protocol", "table id", "row reassigned", "duplicate function", "hardware row missing",
++             "metadata missing", "offline", "CAN gateway"]
++)
++def test_a_difference_shows(rig, what) -> None:
++    _change(rig, what)
++    assert set(results(rig).values()) & {"fail", "not_known"} - {"pass"}
++    bad = [k for k, v in results(rig).items() if v != "pass" and "every connection" not in k]
++    assert bad, what
++
++
++def test_missing_data_is_never_a_pass(rig) -> None:
++    c = rig.c
++    c.gateway_info, c._metadata_raw = None, {}
++    c.motor_guard._rows.clear()
++    found = results(rig)
++    for name, result in found.items():
++        if "awning:" in name and "reports" not in name or "slide-out" in name or "protocol" in name:
++            assert result == "not_known", name
++    assert mv.fingerprint(c) is None and mv.identity(c, "front") is None
++
++
++def test_a_row_without_hardware_data_fails(rig) -> None:
++    for row in ("0000", "020a210000a3000000000000", "0102210a"):
++        rig.c.motor_guard._rows[(T, FRONT)] = row
++        assert results(rig)["front awning: hardware row holds a hardware address"] == "fail"
++
++
++def test_a_slide_that_became_something_else_shows(rig) -> None:
++    rig.c._metadata_raw[f"{T:02x}:{SLIDE:02x}"] = DeviceMetadata(T, SLIDE, 379, 0)
++    found = results(rig)
++    assert found["slide-out 04:05 is still a slide-out"] == "fail"
++    assert found["front awning: function 379 exists once"] == "fail"
++
++
++def test_identity_is_compared_across_connections(rig) -> None:
++    guard, name = rig.c.motor_guard, "same identity at every connection since the start"
++    rows = dict(guard._rows)
++    guard.on_device_list_complete()
++    guard.on_device_list_complete()  # the heartbeat asks again on the same connection
++    assert results(rig)[name] == "not_known"
++    guard.on_disconnect()
++    guard._rows.update(rows)
++    guard.on_device_list_complete()
++    assert results(rig)[name] == "pass"
++    guard.on_disconnect()
++    guard._rows.update(rows)
++    rig.c.gateway_info.device_table_crc += 1
++    guard.on_device_list_complete()
++    assert results(rig)[name] == "fail"
++
++
++def test_an_approval_can_be_written_from_the_report(rig, monkeypatch) -> None:
++    """The report names every field of an approval, apart from the installation itself."""
++    fields = {f for f in ma.ApprovedAwning.__dataclass_fields__} - {"entry_id", "gateway"}
++    for role in ("front", "rear"):
++        found = mv.identity(rig.c, role)
++        assert set(found) == fields
++        ma.ApprovedAwning(entry_id="E1", gateway="x", **found)
++
++
++@pytest.mark.parametrize("name", ["Kitchen Light", "Awning"])
++def test_renaming_a_slide_or_leveler_does_not_open_it(rig, name) -> None:
++    """The gateway's function number counts, not the name shown in Home Assistant."""
++    for device, (function, _name) in FUNCTIONS.items():
++        rig.c.device_names[f"{T:02x}:{device:02x}"] = name
++        if function in mv.NEVER_FUNCTIONS:
++            assert rig.c.motor_guard._is_motor(T, device)
++    assert {88, 89, 90, 96, 97, 100, 109, 141, 190, 252, 400, 409} <= mv.NEVER_FUNCTIONS
++    assert not {379, 139, 49, 275, 360, 361} & mv.NEVER_FUNCTIONS
++
++
++# ── Watching ──────────────────────────────────────────────────────────────
++
++
++def test_a_run_by_the_factory_app_is_measured(rig) -> None:
++    guard = rig.c.motor_guard
++
++    async def go():
++        guard.on_status(T, FRONT, 0xC0)
++        guard.on_status(T, FRONT, 0xC2)
++        await asyncio.sleep(0.1)
++        guard.on_status(T, FRONT, 0xC2)
++        await asyncio.sleep(0.3)
++        guard.on_status(T, FRONT, 0xC0)
++
++    run(go())
++    (one,) = guard.observer.report()["runs"]
++    assert one["state"] == "extending" and one["ended_by"] == "stopped" and one["start_seen"]
++    assert one["reports"] == 3 and 0.39 < one["seconds"] < 0.6 and 0.29 < one["longest_gap_s"] < 0.5
++    assert rig.writes == []
++
++
++def test_a_lost_link_is_never_reported_as_a_stop(rig) -> None:
++    guard = rig.c.motor_guard
++    guard.on_status(T, REAR, 0xC3)
++    _drop(rig)
++    guard.on_status(T, REAR, 0xC0)
++    (one,) = guard.observer.report()["runs"]
++    assert "not known" in one["ended_by"] and not one["start_seen"]
++    assert guard.observer.links_lost == 1
++
++
++def test_slides_and_unknown_motors_are_watched_and_refused(rig) -> None:
++    for device in (*SLIDES, MYSTERY):
++        rig.c.motor_guard.on_status(T, device, 0xC2)
++        assert rig.c.motor_guard._is_motor(T, device)
++    assert len(rig.c.motor_guard.observer.changes) == 5
++
++
++def test_the_log_does_not_grow_without_end(rig) -> None:
++    for i in range(2000):
++        rig.c.motor_guard.on_status(T, FRONT, 0xC2 if i % 2 else 0xC0)
++    report = rig.c.motor_guard.observer.report()
++    assert len(report["changes"]) == 300 and len(report["runs"]) == 100
+diff --git a/tests/test_rc_session_release.py b/tests/test_rc_session_release.py
+index b3813b2..ffcaa60 100644
+--- a/tests/test_rc_session_release.py
++++ b/tests/test_rc_session_release.py
+@@ -54,6 +54,7 @@ class SessionHarness:
+         self.coordinator = object.__new__(OneControlCoordinator)
+         c = self.coordinator
+         c._client = object()
++        c.covers, c.levelers, c.device_names, c._can_device_types, c._metadata_raw = {}, {}, {}, {}, {}
+         c._connected = connected
+         c._can_read_subscribed = connected
+         c._gateway_can_address = 0x11
