@@ -6,11 +6,22 @@ A patch for the Home Assistant integration [OneControl 1.0.62](https://github.co
 |---|---|
 | `patches/0001-…` | The change to the integration |
 | `patches/0002-…` | Its tests |
-| `stock-1.0.62.sha256`, `patched-….sha256` | Checksums of every file, before and after |
+| `patches/0003-…` | Revision rvcc5: STOP confirmation, with tests |
+| `stock-1.0.62.sha256`, `patched-….sha256`, `earlier-….sha256` | Checksums of every file: published, this revision, rvcc4 |
 | `build.sh` | Gets the published 1.0.62, checks it, applies the patches, makes the file for Argus |
 | `argus.sh` | `check`, `install` and `rollback` on Argus |
 | `checks/` | The comparison in a real Home Assistant, and the test of `argus.sh` |
 | [VALIDATION.md](VALIDATION.md) | What is proven, what is not, and what remains before supervised control |
+
+## Revisions
+| | |
+|---|---|
+| **rvcc4** | Patches 1 and 2. In use for read-only diagnostics |
+| **rvcc5** | Adds patch 3, after an independent review. Also read-only |
+
+rvcc5 corrects how a STOP is confirmed. rvcc4 could take a *stopped* report from **before** the acknowledgment as confirmation. rvcc4 sends no motor command, so the fault has no effect there. rvcc5 also records how often a motor at rest reports, and its `argus.sh` installs only when exactly one valid, enabled OneControl configuration says that all cover options are off. The script of rvcc4 also says *off* when it finds no configuration, so look at the options yourself there.
+
+Every diagnostic build keeps movement off, and `build.sh` refuses to build anything else.
 
 ## What it does
 - **Read-only.** `MOVEMENT_BUILD = False` in `motor_approval.py`. No motor command leaves, STOP included, because a copy that starts nothing has nothing to stop. **Use the factory controls to stop an awning.** The cover entities and `hold_cover` do not exist, whatever the options say. No option, service or RVCC setting changes this.
@@ -24,7 +35,7 @@ It needs a new, reviewed version to become active: `MOVEMENT_BUILD`, and an appr
 
 - **Awnings only.** The addresses, functions, checksums and hardware row must all match, and are checked again before every repeated command. Only retracting, only one awning, only while held.
 - **Never:** 04:03, 04:04, 04:05 and 04:1a by address, and every slide, leveler, jack, stabilizer and landing gear by the gateway's own function number, so that renaming changes nothing. Any other motor is refused because it is not one of the two. Switch and light commands to a motor address are refused too.
-- **STOP** goes before everything, is repeated, and counts as confirmed only when the controller accepted it and reported *stopped* more than a second later. Until then nothing can start. The second comes from the recording of December 31, where a state report followed a command by 0.836 s.
+- **STOP** goes before everything and is repeated. It counts as confirmed only in this order: sent, acknowledged by the controller, then reported as *stopped* more than a second after the acknowledgment. Until then nothing can start. Each STOP request looks only at STOPs sent after it, also when several run at once. Moving again voids an older acknowledgment, and nothing from before an outage counts. The second comes from the recording of December 31, where a state report followed a command by 0.836 s. **An upper limit for that delay is not known.**
 - **Lost connection:** the hold ends for good. After reconnecting, STOP goes out, never a movement. Presses made meanwhile are refused and not kept.
 
 **None of this stops a motor when Home Assistant is dead or the link is gone.** Only the X270D could, and whether it does is not known.
@@ -53,6 +64,8 @@ Home Assistant restarts, so Compass lights, tanks and awning states are missing 
    ha core check && ha core restart
    ```
 6. Check that the lights, tanks and both awning sensors are back, and that **Awnings** in RVCC says *Connected*. Then go on with part A of [VALIDATION.md](VALIDATION.md#a-read-only-on-argus).
+
+**From rvcc4:** the same steps. `check` then says *the earlier test copy*, and the published version saved by rvcc4 stays the way back. rvcc5 comes with its own `argus.sh`, so unpack it over the old folder.
 
 `install` saves the published version in `/config/rvcc-onecontrol/stock` first. It never restarts Home Assistant, changes an option or touches another integration.
 

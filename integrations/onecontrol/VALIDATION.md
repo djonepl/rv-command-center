@@ -28,7 +28,9 @@ So the "about one second" in the integration's source is neither confirmed nor r
 | Address and physical awning belong together | Partly | Observed for monitoring. A6 repeats it for this copy |
 | Slides, leveling and other motors are refused | Done | Simulated |
 | No restart of a movement after reconnecting | Done | Simulated |
-| STOP is repeated until confirmed, also after an outage | Done | Simulated. On the real controller: C |
+| STOP is confirmed only after its acknowledgment, also with several at once and after an outage | Done in rvcc5 | Simulated, with 200 random timings. On the real controller: C |
+| State reports are never more than 1 second late | **Open** | Longest seen: 0.836 s. The confirmation of STOP depends on it. C2 measures it |
+| A motor at rest keeps reporting | **Open** | A8. Without it a STOP can never be confirmed, and nothing could start again |
 | The controller answers accepted commands | **Open** | C. The recording may already show it |
 | Factory app repeats and sends STOP on release | Known | Observed: Bluetooth recording |
 | **Output goes off when the sender disappears** | **Open, decisive** | B1, B2 |
@@ -46,6 +48,7 @@ Nothing here sends a motor command.
 - [ ] **A5** `fingerprint` is the same after three restarts of Home Assistant and one power cycle of the gateway. Download the diagnostics before each restart, because it clears the log.
 - [ ] **A6** With the **factory switch** and somebody watching, move each awning out and in for about ten seconds. Under `observed › runs`, the front one appears as 04:07 and the rear one as 04:06, in the right direction, and nothing else moved. `longest_gap_s` shows how often the gateway reports while a motor runs.
 - [ ] **A7** `motor_commands_sent` is 0 in every file.
+- [ ] **A8** Only with rvcc5: `observed › reports_at_rest` lists both awnings, and `longest_gap_s` shows how long a motor at rest stays silent. A few seconds or less is needed.
 
 The file has no PIN, but it holds the gateway's Bluetooth address. Send it only here.
 
@@ -73,7 +76,7 @@ A pass does not cover a welded relay inside the X270D. A battery or fuse disconn
 Only after A and B, in a new version, with your separate approval. The motor stays disconnected.
 
 - [ ] **C1** Fill in the approvals from the A4 file, review, turn on `MOVEMENT_BUILD`.
-- [ ] **C2** Hold and release, 20 times. STOP is accepted and confirmed each time.
+- [ ] **C2** Hold and release, 20 times. STOP is accepted and confirmed each time. Measure how late the state reports come, compared with the lamp.
 - [ ] **C3** During a hold: stop Home Assistant hard, pull the Bluetooth adapter, cut Argus's power. The lamp goes out within the limit.
 - [ ] **C4** Bring each back. STOP goes out, the lamp stays off.
 - [ ] **C5** The other awning, a slide and extending are refused. The factory app moving something blocks a start.

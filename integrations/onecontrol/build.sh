@@ -5,7 +5,7 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 out=${1:-$here/build}
 commit=3d5f3ca124601c2a87a9ecd40dfc66dd64275b92
-version=1.0.62+rvcc4
+version=1.0.62+rvcc5
 name=onecontrol-$version
 
 mkdir -p "$out"; out=$(cd "$out" && pwd)
@@ -16,6 +16,10 @@ cd "$out/source"
 (cd custom_components/ha_onecontrol && sha256sum -c --quiet "$here/stock-1.0.62.sha256")
 for patch in "$here"/patches/*.patch; do git apply --whitespace=nowarn "$patch"; done
 (cd custom_components/ha_onecontrol && sha256sum -c --quiet "$here/patched-$version.sha256")
+# Diagnostic builds never contain movement. A build that does is a different, approved project.
+approval=custom_components/ha_onecontrol/motor_approval.py
+grep -qx 'MOVEMENT_BUILD = False' "$approval" && grep -qx 'APPROVED: tuple\[ApprovedAwning, ...\] = ()' "$approval" \
+  || { echo "STOP: movement is not off in this source"; exit 1; }
 tar --sort=name --owner=0 --group=0 --numeric-owner --mtime='2026-12-31 00:00Z' \
     -C custom_components -cf - ha_onecontrol | gzip -n > "$out/$name.tar.gz"
 (cd "$out" && sha256sum "$name.tar.gz" | tee "$name.tar.gz.sha256")

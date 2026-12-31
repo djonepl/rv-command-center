@@ -5,7 +5,7 @@
 # restarts Home Assistant and never changes an option.  It stops when anything is unexpected.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-version=1.0.62+rvcc4
+version=1.0.62+rvcc5
 C=${HA_CONFIG:-}
 if [ -z "$C" ]; then for d in /config /homeassistant; do [ -d "$d/custom_components" ] && C=$d && break; done; fi
 [ -n "$C" ] && [ -d "$C/custom_components/ha_onecontrol" ] || { echo "STOP: OneControl was not found"; exit 1; }
@@ -13,6 +13,7 @@ live=$C/custom_components/ha_onecontrol
 keep=$C/rvcc-onecontrol          # outside custom_components, or Home Assistant would load it twice
 stock=$here/stock-1.0.62.sha256
 patched=$here/patched-$version.sha256
+earlier=$here/earlier-1.0.62+rvcc4.sha256
 archive=$here/onecontrol-$version.tar.gz
 
 stop() { echo "STOP: $*"; exit 1; }
@@ -27,14 +28,32 @@ matches() {
 which_copy() {
   if matches "$1" "$stock"; then echo stock
   elif matches "$1" "$patched"; then echo patched
+  elif matches "$1" "$earlier"; then echo earlier
   else echo other; fi
 }
 
+# "off" only when exactly one valid OneControl configuration was read and says so.
 options() {
-  command -v jq >/dev/null || { echo "jq missing"; return; }
-  jq -r '[.data.entries[] | select(.domain=="ha_onecontrol") | .options
-          | (.enable_timed_cover_control // false), (.enable_hold_cover_control // false), (.enable_cover_control // false)]
-         | if any then "on" else "off" end' "$C/.storage/core.config_entries" 2>/dev/null || echo "not readable"
+  command -v jq >/dev/null || { echo "not checked, jq is missing"; return; }
+  f=$C/.storage/core.config_entries
+  [ -r "$f" ] || { echo "not checked, the configuration is not readable"; return; }
+  jq -rs '
+    if length != 1 or (.[0].data | type) != "object" then "not checked, the configuration is empty or damaged"
+    else .[0] | if (.data.entries | type) != "array" then "not checked, the configuration has an unknown format"
+    else [.data.entries[] | select(type == "object" and .domain == "ha_onecontrol")] as $e
+    | if ($e | length) == 0 then "not checked, no OneControl configuration was found"
+      elif ($e | length) > 1 then "not checked, more than one OneControl configuration was found"
+      else $e[0]
+      | if .disabled_by != null then "not checked, OneControl is disabled"
+        elif (.data | type) != "object" or (.data.address | type) != "string" or .data.address == "" then "not checked, the configuration has no gateway"
+        elif (.data.gateway_family // "legacy") != "legacy" then "not checked, this is another type of gateway"
+        elif (.options | type) != "object" then "not checked, the configuration has no options"
+        else [.options | .enable_timed_cover_control, .enable_hold_cover_control, .enable_cover_control]
+        | if any(. != null and type != "boolean") then "not checked, an option has an unknown value"
+          elif any(. == true) then "on" else "off" end
+        end
+      end
+    end end' "$f" 2>/dev/null || echo "not checked, the configuration is damaged"
 }
 
 check() {
@@ -43,6 +62,7 @@ check() {
   case $(which_copy "$live") in
     stock) echo "Files:            the published 1.0.62, unchanged" ;;
     patched) echo "Files:            the test copy $version, complete" ;;
+    earlier) echo "Files:            the earlier test copy 1.0.62+rvcc4, complete" ;;
     other) echo "Files:            NOT 1.0.62 as published and not the test copy" ;;
   esac
   echo "Cover options:    $(options)"
@@ -59,15 +79,20 @@ case ${1:-} in
   check) check ;;
   install)
     [ "$(which_copy "$live")" = patched ] && { echo "Already installed."; exit 0; }
-    [ "$(which_copy "$live")" = stock ] || stop "the installed files are not the published 1.0.62. Send me the output of: sh argus.sh check"
-    o=$(options); [ "$o" = off ] || stop "cover options: $o. Both must be off"
+    now=$(which_copy "$live")
+    case $now in
+      stock) ;;
+      earlier) matches "$keep/stock" "$stock" || stop "the published 1.0.62 was not saved. Go back to it with HACS first: OneControl, Redownload, 1.0.62" ;;
+      *) stop "the installed files are not the published 1.0.62. Send me the output of: sh argus.sh check" ;;
+    esac
+    o=$(options); [ "$o" = off ] || stop "cover options: $o. A valid OneControl configuration with all of them off is needed"
     [ -f "$archive" ] || stop "$archive is missing"
     (cd "$here" && sha256sum -c "$(basename "$archive").sha256" >/dev/null 2>&1) || stop "the archive is damaged"
     mkdir -p "$keep"
-    rm -rf "$keep/new" "$keep/stock"; mkdir "$keep/new"
+    rm -rf "$keep/new"; mkdir "$keep/new"
     tar -xzf "$archive" -C "$keep/new"
     matches "$keep/new/ha_onecontrol" "$patched" || stop "the unpacked files do not match"
-    cp -a "$live" "$keep/stock"
+    if [ "$now" = stock ]; then rm -rf "$keep/stock"; cp -a "$live" "$keep/stock"; fi
     matches "$keep/stock" "$stock" || stop "the way back could not be saved"
     swap "$keep/new/ha_onecontrol" "$keep/previous"
     rm -rf "$keep/new" "$keep/previous"
