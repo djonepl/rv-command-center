@@ -4,7 +4,7 @@ Every function reads the module that owns the reading and returns a Part. The ru
 - Nothing is guessed. A reading that is missing, old or from a module that is off is said to be exactly that.
 - An old reading is only mentioned together with its age.
 - Everything goes through the module's own view of the data, with the role of the person who asks.
-- Nothing here can operate equipment.
+- Nothing here can operate equipment, except the stair lights (stairs.py), which Luke asked for.
 
 The words are for the voice, so numbers are spelled out; Part.facts holds the same values for the screen.
 """
@@ -816,11 +816,17 @@ async def rig(a: Ask, i: Intent) -> Part:
     return await answer_rig(a, i)
 
 
+async def stair_lights(a: Ask, i: Intent) -> Part:
+    from .stairs import respond
+
+    return await respond(a, i)
+
+
 ANSWERS: dict[str, Callable[[Ask, Intent], Awaitable[Part]]] = {
     "status": status, "fresh_water": fresh_water, "gray_tanks": gray_tanks, "black_tanks": black_tanks, "tanks": tanks, "propane": propane,
     "battery": battery, "shore": shore, "temperature": temperature, "humidity": humidity, "weather": weather, "doors": doors, "leaks": leaks,
     "alerts": alerts, "lights": lights, "internet": internet, "location": location, "trips": trips, "maintenance": maintenance,
-    "awnings": awnings, "departure": departure, "rig": rig,
+    "awnings": awnings, "departure": departure, "rig": rig, "stairs": stair_lights,
 }
 
 

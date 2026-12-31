@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, errorMessage, patch, post, put } from "../../core/api";
-import type { ChecklistStatus, CompassHistory, CompassNow, DeviceNow, Diagnostics, HealthStatus, KindsInfo, TankEvent, UsageInfo } from "./types";
+import type { ChecklistStatus, CompassHistory, CompassNow, DeviceNow, Diagnostics, LightSchedule, LightStep, HealthStatus, KindsInfo, Pending, TankEvent, UsageInfo } from "./types";
 
 // Under ["compass"] so the live sync refreshes it whenever Home Assistant reports a change.
 export const useCompass = (enabled = true, includeHidden = false) =>
@@ -16,6 +16,30 @@ export interface CommandVars {
   key: string; action: "on" | "off"; brightness_pct?: number; effect?: string;
   /** Color lights: send either a color (hue, saturation) or a white temperature, never both. */
   hs_color?: [number, number]; color_temp_kelvin?: number; transition?: number;
+  /** Only this step of the light. */
+  step?: string;
+}
+
+/** What a command must name to reach this light, or the step it stands for. */
+export const asLight = (d: DeviceNow): { key: string; step?: string } => (d.step_of ? { key: d.step_of, step: d.key } : { key: d.key });
+
+/** A step as a light of its own, so the same switch and slider work for it. */
+export function stepLight(d: DeviceNow, s: LightStep): DeviceNow {
+  const whole = d.pending?.status === "sent" ? d.pending : null; // a command for all steps is on its way to this one too
+  return {
+    ...d, ...s, name: `${d.name}: ${s.name}`, step_of: d.key, steps: undefined, schedule: undefined, pending: s.pending ?? whole,
+    can_control: d.can_control && s.available,
+    control_blocked: d.control_blocked ?? (s.available ? null : { code: "unavailable", message: `${s.name} is unavailable in Home Assistant.` }),
+  };
+}
+
+/** The schedule in words. `left` counts down by the clock of this device, so it moves every second. */
+export function scheduleText(s: LightSchedule, now: number): { title: string; left: string | null; note: string } {
+  if (s.mode === "automatic") return { title: "Automatic schedule active", left: null, note: `A change by hand pauses it for ${s.minutes === 60 ? "1 hour" : runtime(s.minutes * 60)}.` };
+  if (s.mode === "unknown") return { title: "Schedule unknown", left: null, note: s.available ? "Home Assistant is not reporting right now." : `${s.timer_entity} is not available in Home Assistant.` };
+  const sec = s.paused || !s.ends_at ? s.remaining_seconds : Math.max(0, Math.round((Date.parse(s.ends_at) - now) / 1000));
+  const left = sec === null ? null : sec >= 3600 ? `${Math.floor(sec / 3600)}:${String(Math.floor(sec / 60) % 60).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}` : `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+  return { title: "Manual override", left, note: s.paused ? "The timer is paused in Home Assistant." : "Then the automatic schedule takes over again." };
 }
 
 /** Send a command. The screen shows the requested state right away; Home Assistant's reports then take over. */
@@ -27,9 +51,10 @@ export function useCommand(onError?: (msg: string) => void) {
       await qc.cancelQueries({ queryKey: ["compass", "current"] });
       qc.setQueriesData<CompassNow>({ queryKey: ["compass", "current"] }, (old) => old && {
         ...old,
-        devices: old.devices.map((d) => d.key !== v.key ? d : {
-          ...d,
-          pending: { action: v.action, brightness_pct: v.brightness_pct ?? null, sent_at: new Date().toISOString(), status: "sent", error: null, hs_color: v.hs_color ?? null, color_temp_kelvin: v.color_temp_kelvin ?? null },
+        devices: old.devices.map((d) => {
+          if (d.key !== v.key) return d;
+          const pending: Pending = { action: v.action, brightness_pct: v.brightness_pct ?? null, sent_at: new Date().toISOString(), status: "sent", error: null, hs_color: v.hs_color ?? null, color_temp_kelvin: v.color_temp_kelvin ?? null };
+          return v.step ? { ...d, steps: d.steps?.map((s) => (s.key === v.step ? { ...s, pending } : s)) } : { ...d, pending, steps: d.steps?.map((s) => ({ ...s, pending: null })) };
         }),
       });
     },

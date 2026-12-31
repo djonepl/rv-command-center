@@ -1,7 +1,8 @@
 """Who works out what a question means.
 
 A provider turns a question into Intents and nothing else. The answer is always written by answers.py from live
-readings, so no provider, a language model included, can invent a reading, see one, or operate anything.
+readings, so no provider, a language model included, can invent a reading or see one. The one Intent that changes
+something, "stairs", comes from the rules in stairs.py. A provider added later must not be allowed to return it.
 
 - "local": the rules in intents.py. No internet, no cost. The only one in use.
 - "openai" and "ollama" are prepared for a later phase and connected to nothing. OpenAI will use the key, the model

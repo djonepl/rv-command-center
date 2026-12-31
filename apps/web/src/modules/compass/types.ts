@@ -26,6 +26,17 @@ export interface ColorView {
   color_temp_kelvin: number | null;
 }
 
+/** One part of a light that can be switched on its own (a step of the stairs). */
+export interface LightStep {
+  key: string; name: string; entity_id: string; found: boolean; available: boolean;
+  is_on: boolean | null; brightness_pct: number | null; last_brightness_pct: number | null; pending: Pending | null;
+}
+/** Home Assistant's own schedule for a light, and the timer that keeps it away after a change by hand. */
+export interface LightSchedule {
+  mode: "automatic" | "override" | "unknown"; paused: boolean; ends_at: string | null; remaining_seconds: number | null;
+  minutes: number; timer_entity: string; available: boolean;
+}
+
 export interface LightPreset { key: string; name: string; kelvin: number | null; hs: [number, number] | null; brightness_pct: number | null; favorite: boolean }
 
 export interface DeviceNow {
@@ -62,6 +73,12 @@ export interface DeviceNow {
   last_brightness_pct?: number | null;
   effect?: string | null;
   effect_list?: string[];
+  /** The server never sends more than this (0.62.0). */
+  max_brightness_pct?: number;
+  steps?: LightStep[];
+  schedule?: LightSchedule;
+  /** Set on a step that is shown as a light of its own (stepLight): the light it belongs to. */
+  step_of?: string;
   // color / white-tunable lights (0.27.0)
   color?: ColorView;
   // sensors

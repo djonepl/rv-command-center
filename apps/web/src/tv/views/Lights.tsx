@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { hsCss, kelvinRgb, lightCss } from "../../modules/compass/ColorControl";
+import { presetsFor, SCHEDULE_SHORT } from "../../modules/compass/LightControl";
 import { isDimmable, shownState, useCommand, useCompass, useGroupCommand, useScene, type CommandVars } from "../../modules/compass/data";
 import type { CompassNow, DeviceNow, LightPreset, Scene } from "../../modules/compass/types";
 import { useAct, useOn, useTv } from "../context";
@@ -166,19 +167,20 @@ export function LightDialog({ id, onClose }: { id: string; onClose: () => void }
   const presets = (data?.light_presets ?? []).filter(fits).sort((a, b) => Number(b.favorite) - Number(a.favorite));
   const white = c?.mode === "color_temp";
   const step = 100;
+  const limit = d.max_brightness_pct ?? 100;
   return (
-    <DialogFrame title={d.name} note={[d.room, lightText(d)].filter(Boolean).join(" · ")} onClose={onClose} className="tv-light-dialog">
+    <DialogFrame title={d.name} note={[d.room, lightText(d), d.schedule && SCHEDULE_SHORT[d.schedule.mode]].filter(Boolean).join(" · ")} onClose={onClose} className="tv-light-dialog">
       <div className="tv-light-top" data-group="light-top">
         <span className="tv-light-art"><Bulb on={!!on} missing={!d.available} color={lightCss(d)} /></span>
         {!prefs.viewOnly && <Tile fid="light-power" first off={off} className="tv-choice-tile" pressed={!!on} onPress={() => send({ action: on ? "off" : "on" })}>
           <strong>{on ? "On" : "Off"}</strong><Toggle on={!!on} busy={d.pending?.status === "sent"} />
         </Tile>}
-        {d.kind !== "color_light" && !prefs.viewOnly && [25, 50, 75, 100].map((p) => (
+        {d.kind !== "color_light" && !prefs.viewOnly && (limit < 100 ? presetsFor(limit).slice(-4) : [25, 50, 75, 100]).map((p) => (
           <Tile key={p} fid={`light-p${p}`} off={off} className="tv-chip" pressed={!!on && brightness === p} onPress={() => send({ action: "on", brightness_pct: p })}><strong>{p}%</strong></Tile>
         ))}
       </div>
       {prefs.viewOnly && <Press fid="light-close" first className="tv-text-button" onPress={onClose}>Close</Press>}
-      {isDimmable(d) && !prefs.viewOnly && <Slider fid="light-brightness" label="Brightness" min={0} max={100} step={10} value={on ? brightness : d.last_brightness_pct ?? null} off={off} onOff={explain}
+      {isDimmable(d) && !prefs.viewOnly && <Slider fid="light-brightness" label="Brightness" min={0} max={limit} step={limit < 100 ? 5 : 10} value={on ? (brightness === null ? null : Math.min(limit, brightness)) : d.last_brightness_pct ?? null} off={off} onOff={explain}
         text={(v) => `${Math.max(1, Math.round(v))}%`} onCommit={(v) => send({ action: "on", brightness_pct: Math.max(1, Math.round(v)) })} />}
       {c?.supports_color_temp && !prefs.viewOnly && <Slider fid="light-white" label="White" min={lo} max={hi} step={step} value={on && white ? c.color_temp_kelvin : null} off={off} onOff={explain}
         track={`linear-gradient(90deg, ${rgb(lo)}, ${rgb((lo + hi) / 2)}, ${rgb(hi)})`} text={(v) => `${Math.round(v)} K`} onCommit={(v) => send({ action: "on", color_temp_kelvin: Math.round(v) })} />}

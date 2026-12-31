@@ -145,7 +145,7 @@ async def make_user(admin, make_client, name, role):
 def test_defaults_map_every_entity_from_the_spec():
     s = compass.CompassSettings()
     keys = {d.key: d for d in s.devices}
-    assert len([d for d in s.devices if d.kind == "dimmable_light"]) == 4
+    assert len([d for d in s.devices if d.kind == "dimmable_light" and d.source == "compass"]) == 4
     assert len([d for d in s.devices if d.kind == "switched_light" and d.source == "compass"]) == 4
     assert len([d for d in s.devices if d.kind == "holding_tank"]) == 5
     # 0.24.0: the master bathroom's SONOFF relay, a switch entity treated as a light (not Compass hardware).
