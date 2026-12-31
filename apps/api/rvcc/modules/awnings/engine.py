@@ -373,6 +373,7 @@ class Sample:
     parts: int = 1
     choice: str = "auto"
     old: bool = False  # from before the calibration that took the place of the earlier ones
+    first: bool = False  # the first run in this direction after a long rest. See speed.rests
 
     @property
     def continuous(self) -> bool:
@@ -391,21 +392,37 @@ class Combined:
     consistency: str = "unknown"  # how alike the runs are: unknown (fewer than two), good, fair, poor
     method: str | None = None  # single, average (two runs), median (three and more)
     used: list[str] = field(default_factory=list)
-    flags: dict[str, list[str]] = field(default_factory=dict)  # by sample: excluded, superseded, interrupted, outlier, disagree
+    flags: dict[str, list[str]] = field(default_factory=dict)  # by sample: excluded, superseded, interrupted, after_rest, outlier, disagree
+    first: float | None = None  # how much longer the first run after a rest takes than the repeated ones, as a share
 
 
 def consistency(samples: int, spread: float) -> str:
     return "unknown" if samples < 2 else "good" if spread <= SPREAD_OK else "fair" if spread <= SPREAD_BAD else "poor"
 
 
+REPEATED = 2  # repeated runs it takes before a first run after a rest can be told apart from them
+
+
+def apart(runs: list[Sample]) -> tuple[set[str], float | None]:
+    """First runs after a rest that differ from the repeated ones, and by how much the first runs differ in the middle. Mixed
+    together they look like bad measurements, although each kind may be alike."""
+    again, first = [s.seconds for s in runs if not s.first], [s for s in runs if s.first]
+    if len(again) < REPEATED or not first:
+        return set(), None
+    mid = statistics.median(again)
+    return ({s.id for s in first if s.choice != "use" and abs(s.seconds / mid - 1) > SPREAD_OK},
+            round(statistics.median(s.seconds for s in first) / mid - 1, 3))
+
+
 def combine(samples: list[Sample]) -> Combined:
     """The representative travel time. Runs without a pause count first, interrupted ones only when there are no others. A run far
     from the rest is flagged and left out unless a person chose to use it. With two runs that disagree nobody can say which one is
-    wrong, so both stay and are flagged."""
+    wrong, so both stay and are flagged. A first run after a rest that differs from the repeated ones is kept apart."""
     out = Combined(flags={s.id: [] for s in samples})
     left = [s for s in samples if s.choice != "exclude" and (not s.old or s.choice == "use")]
     whole = [s for s in left if s.continuous]
-    base = whole or left
+    aside, out.first = apart(whole)
+    base = [s for s in whole if s.id not in aside] or left
     for s in samples:
         if s.choice == "exclude":
             out.flags[s.id].append("excluded")
@@ -413,11 +430,13 @@ def combine(samples: list[Sample]) -> Combined:
             out.flags[s.id].append("superseded")
         if not s.continuous:
             out.flags[s.id].append("interrupted")
+        if s.id in aside:
+            out.flags[s.id].append("after_rest")
     if not left:
         return out
     mid = statistics.median(s.seconds for s in base)
     limit = max(OUTLIER * mid, OUTLIER_MADS * statistics.median(abs(s.seconds - mid) for s in base))
-    odd = {s.id for s in samples if (not s.old or s in left) and abs(s.seconds - mid) > limit and (s not in base or len(base) >= 3)}
+    odd = {s.id for s in samples if s.id not in aside and (not s.old or s in left) and abs(s.seconds - mid) > limit and (s not in base or len(base) >= 3)}
     if len(base) == 2 and abs(base[0].seconds - base[1].seconds) > SPREAD_BAD * mid:
         for s in base:
             out.flags[s.id].append("disagree")

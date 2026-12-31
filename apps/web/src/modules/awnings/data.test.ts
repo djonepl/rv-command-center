@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { apron, basisText, brief, consistencyText, cycleNote, drawn, errorText, eventText, figuresText, headline, livePosition, percent, scaleOf, sessionsOf, speedText, stopwatch, travelText, weatherProblem, when } from "./data";
+import { apron, basisText, brief, consistencyText, cycleNote, drawn, errorText, eventText, figuresText, headline, livePosition, percent, restText, scaleOf, sessionsOf, speedText, stopwatch, travelText, weatherProblem, when } from "./data";
 import type { Awning, AwningWeather, Cycle, HistoryItem } from "./types";
 
 const T = Date.parse("2026-12-30T18:00:00Z");
@@ -80,6 +80,12 @@ describe("awning calibration", () => {
     expect(cycleNote(odd)).toEqual({ text: "Please review: far from the others (+21.5%), not counted, an uninterrupted one is better", review: true });
     expect(cycleNote({ ...odd, choice: "exclude" })?.review).toBe(false);
     expect(cycleNote({ ...odd, choice: "use", used: true })).toEqual({ text: "Far from the others (+21.5%), counted by hand", review: false });
+  });
+  it("keeps a first run after a rest apart, without asking for a review", () => {
+    const first = run({ seconds: 26.1, used: false, flags: ["after_rest"], diff_pct: 12.7, first: true, rest_minutes: 38 });
+    expect(cycleNote(first)).toEqual({ text: "First run after a rest, kept apart from the repeated ones (+12.7%)", review: false });
+    expect([first, run({ first: false, rest_minutes: 1.4 }), run({ first: true, rest_minutes: 600 }), run({ first: false, rest_minutes: null })].map(restText))
+      .toEqual(["First run after 38 min of rest", "1 min after the last one", "First run after 10 h of rest", null]);
   });
   it("says what a time is made of", () => {
     expect(basisText({ quality: "high", samples: 3, method: "median", sessions: 2 })).toBe("Median of 3 measurements from 2 sessions");

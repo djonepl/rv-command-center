@@ -70,6 +70,25 @@ They make a cutoff plausible. The recording from this RV does not fit 800 ms wel
 
 The same command family also has automatic movements that need no holding, according to rv-onecontrol. So "every Lippert movement is held" is not a safe assumption. The test copy refuses them: with movement on, it would let only *retract* and *stop* through.
 
+## Current, voltage and end of travel in the existing reports
+Looked for before any hardware is added. **The board very probably reports the current of each awning motor already, and the integration throws it away.** rvcc10 records it, read-only.
+
+| | Found | Kind of evidence |
+|---|---|---|
+| **Current of lights and switches** | Yes. This RV's diagnostics show a "fault code" 220 for the overhead light, which was on, and 1 to 11 for five outputs that were off. As a current that is **0.86 A** and 0.00 to 0.04 A. As fault codes they make no sense, for example *output 7 shorted* on a light that works. The integration reads these two bytes wrongly | Values observed here, the meaning is a strong inference |
+| **Current of the awning motors** | Expected in the same place of their own reports, in steps of 0.004 A | Another project reads it there for type 2 motors like these, through a different connection. **Not yet seen on this RV** |
+| **Fault code of the motor** | Expected in the two bytes after it | The same project |
+| **Voltage** | Only for the whole RV, from the gateway, 13.31 V in the last file. Not per motor | Observed |
+| **Position** | The byte exists, and says *not available* for every motor | Observed |
+| **End of travel** | No report of it. A high current at the end could be a sign: the other project saw about 6 A closing and 14 A at the stop, 1.5 A and 8.5 A when opening | Its values, for another RV. Unknown here |
+
+**What it could and could not do**
+- It could show why a first run is slower: more current means a stiffer load, lower voltage means a weaker supply.
+- **It is not an endpoint sensor.** A motor report can come more than 4 seconds after the one before, so a short peak at the end can be missed. An obstacle, a gust on the fabric or a cold motor also raise the current.
+- **It does not answer the open question.** A current says what the motor drew when the report was made, not whether the board switches off when commands stop.
+
+No decision uses these values. In the diagnostics they stand under `unverified`, next to the report as it came, so that another reading stays possible.
+
 ## Lamp test at the board
 **Yes, it can be done here, and it is better than at the awning:** both motor wires come off at the board, the motor cannot run, and the lamp sees exactly what the output does. The steps are in [VALIDATION.md](VALIDATION.md#b-lamp-in-place-of-the-motor), part B.
 

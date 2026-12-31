@@ -14,11 +14,13 @@ export interface Profile {
 /** What the measurements of all sessions say together. */
 export interface Combined {
   seconds: number | null; samples: number; spread_pct: number; quality: Quality; consistency: Consistency; method: Method | null; sessions: number; review: number;
+  first_pct: number | null; // how much longer the first run after a rest took than the repeated ones
 }
-export type Flag = "excluded" | "superseded" | "interrupted" | "outlier" | "disagree";
+export type Flag = "excluded" | "superseded" | "interrupted" | "after_rest" | "outlier" | "disagree";
 export interface Cycle {
   id: string; session: string; direction: Direction; seconds: number; parts: number; continuous: boolean; choice: "auto" | "use" | "exclude";
   used: boolean; in_use: boolean; flags: Flag[]; diff_pct: number | null; at: string; by: string | null;
+  first: boolean; rest_minutes: number | null; // first: the motor had rested before it. null: not known
 }
 /** The latest runs over the whole travel against the times in use. change_pct: two or more in a row differ the same way, above 0: slower. */
 export interface Speed { change_pct: number | null; count: number; widened_pct: number | null }

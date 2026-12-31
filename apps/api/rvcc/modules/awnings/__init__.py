@@ -14,6 +14,7 @@ history. When that has no answer either, the position becomes uncertain instead 
 import asyncio
 import logging
 import uuid
+from bisect import bisect_right
 from collections import deque
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -270,13 +271,29 @@ async def cycles_of(session: AsyncSession, key: str | None = None) -> Cycles:
     out: Cycles = {}
     for c in (await session.execute(q.where(AwningCycle.awning == key) if key else q)).scalars():
         out.setdefault((c.awning, c.direction), []).append(c)
+    await _add_rests(session, out)
     return out
+
+
+async def _add_rests(session: AsyncSession, all_runs: Cycles) -> None:
+    """How long the motor had rested before each uninterrupted cycle, from the movements RVCC saw. Works for old cycles too."""
+    for (awning, direction), cycles in all_runs.items():
+        m = AwningMovement
+        rows = (await session.execute(select(m.direction, m.started_at, m.ended_at, m.seconds).where(
+            m.awning == awning, m.direction == direction, m.ended_at <= max(c.at for c in cycles)).order_by(m.ended_at))).all()
+        moves = [speed.Move(*r) for r in rows]
+        rested, ends = speed.rests(moves), [x.ended_at for x in moves]
+        for c in cycles:
+            i = bisect_right(ends, c.at) - 1  # the cycle was saved right after its movement
+            same = i >= 0 and c.parts <= 1 and moves[i].seconds is not None and abs(moves[i].seconds - c.seconds) < 0.5
+            c.rest = rested[i] if same else None
 
 
 def combined(cycles: list[AwningCycle], p: AwningProfile | None = None) -> engine.Combined:
     """p: the travel time in use. It knows since when measurements count."""
     since = _since(p)
-    return engine.combine([engine.Sample(str(c.id), c.seconds, c.parts, c.choice, since is not None and c.at < since) for c in cycles])
+    return engine.combine([engine.Sample(str(c.id), c.seconds, c.parts, c.choice, since is not None and c.at < since, speed.is_first(c.rest))
+                           for c in cycles])
 
 
 def _since(p: AwningProfile | None) -> datetime | None:
@@ -295,12 +312,14 @@ def differs(c: engine.Combined, p: AwningProfile | None) -> bool:
 def _combined_out(c: engine.Combined, cycles: list[AwningCycle]) -> dict:
     return {"seconds": c.seconds, "samples": c.samples, "spread_pct": round(c.spread * 100, 1), "quality": c.quality, "consistency": c.consistency,
             "method": c.method, "sessions": len({x.session_id for x in cycles if str(x.id) in c.used}),
+            "first_pct": None if c.first is None else round(c.first * 100, 1),
             "review": sum(1 for x in cycles if x.choice == "auto" and {"outlier", "disagree"} & set(c.flags[str(x.id)]))}
 
 
 def _share(p: AwningProfile | None) -> float:
     """How much of a distance the travel time may be wrong by."""
-    return engine.SHARE_FEW if p is None or p.samples < 3 else max(engine.SHARE, p.spread)
+    first = abs(p.detail.get("first") or 0.0) if p is not None and p.detail else 0.0  # the next run may be the first after a rest
+    return max(engine.SHARE_FEW if p is None or p.samples < 3 else max(engine.SHARE, p.spread), first)
 
 
 RUNS = 60  # how many movements to look through for the latest ones over the whole travel
@@ -323,7 +342,8 @@ async def speed_of(session: AsyncSession, s: AwningSettings, key: str, prof: dic
     return speed.judge(speed.full_runs(
         [speed.Move(m.direction, m.started_at, m.ended_at, m.seconds, m.from_position) for m in moves[len(moves) > RUNS:]],
         [(at, d.get("position")) for at, d in looks if earlier is None or at >= earlier],
-        config_for(s, key, prof), {d: p.created_at for d, p in mine.items()}))
+        config_for(s, key, prof), {d: p.created_at for d, p in mine.items()},
+        {d: f for d, p in mine.items() if (f := (p.detail or {}).get("first"))}))
 
 
 def _speed_out(v: speed.Speed) -> dict:
@@ -586,7 +606,7 @@ def awning_out(p: Picture, key: str) -> dict:
 
 def _alone(w: engine.Wizard, cycles: list[AwningCycle]) -> speed.Session:
     mine = [c for c in cycles if c.session_id == w.id]
-    return speed.session([c.seconds for c in mine], [c.parts for c in mine])
+    return speed.session([c.seconds for c in mine], [c.parts for c in mine], [speed.is_first(c.rest) for c in mine])
 
 
 def _wizard_out(w: engine.Wizard | None, found: dict[str, dict], known: dict[str, tuple[list[AwningCycle], AwningProfile | None]]) -> dict | None:
@@ -903,7 +923,7 @@ async def _use_combined(db: AsyncSession, key: str, found: dict[str, tuple[engin
     for direction, (c, cycles) in found.items():
         o = _combined_out(c, cycles)
         await _use(db, key, direction, c.seconds, c.samples, c.spread, c.quality, user, now,
-                   {"cycles": c.used, "method": c.method, "sessions": o["sessions"]}, since)
+                   {"cycles": c.used, "method": c.method, "sessions": o["sessions"], "first": c.first}, since)
         done[DIRECTIONS[direction]] = {k: o[k] for k in ("seconds", "samples", "sessions", "quality", "method")}
     if since:
         done["replaced"] = True
@@ -963,6 +983,7 @@ async def _calibrations(db: AsyncSession, key: str) -> dict:
         in_profile = (active.detail.get("cycles") if active else None) or []
         cycles += [{"id": str(x.id), "session": x.session_id, "direction": name, "seconds": x.seconds, "parts": x.parts, "continuous": x.parts <= 1,
                     "choice": x.choice, "used": str(x.id) in c.used, "in_use": str(x.id) in in_profile, "flags": c.flags[str(x.id)],
+                    "first": speed.is_first(x.rest), "rest_minutes": None if x.rest is None else round(x.rest.total_seconds() / 60, 1),
                     "diff_pct": round((x.seconds / c.seconds - 1) * 100, 1) if c.seconds else None, "at": x.at, "by": who.get(x.user_id)} for x in mine]
     cycles.sort(key=lambda x: x["at"], reverse=True)
     return {"cycles": cycles, "combined": result,

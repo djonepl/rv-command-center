@@ -46,6 +46,41 @@ Later the same day, also with the factory panel and rvcc5. Every start and stop 
 
 All four took 10 to 12% longer than the calibration of the day before (24.00, 30.10, 23.90 and 30.49 s). Why is not known. These times are no limit for a motor, and the guard does not use them.
 
+### Twelve more
+Made after that with rvcc5 and RVCC 0.59.0, in this order for each awning and direction. Together with the runs above that is **20 of the 22 movements** Luke counted. All 22 starts and *stopped* reports were seen, no connection was lost, no gap was longer than 5 seconds, and the fingerprint was the same.
+
+| Awning | Direction | Time | Reports | Longest time between two |
+|---|---|---|---|---|
+| Front | Extending | 26.100 s | 14 | 4.049 s |
+| | | 23.161 s | 11 | 4.094 s |
+| | | 23.522 s | 13 | 4.178 s |
+| | | 23.039 s | 13 | 4.109 s |
+| Front | Retracting | 30.780 s | 26 | 4.042 s |
+| | | 29.909 s | 33 | 4.052 s |
+| | | 30.351 s | 31 | 4.078 s |
+| | | 29.589 s | 29 | 4.341 s |
+| Rear | Extending | 24.375 s | 21 | 4.048 s |
+| | | 23.488 s | 10 | 4.051 s |
+| Rear | Retracting | 30.785 s | 20 | 4.165 s |
+| | | 29.907 s | 24 | 4.052 s |
+
+The longest gap of a running motor is still **4.781 s**. The limit stays at 5 seconds, provisionally.
+
+### The first run is slower
+Each series compared with the middle of its later runs:
+
+| | Later runs, middle | First of the twelve | The single round before (A14) |
+|---|---|---|---|
+| Front extending | 23.161 s | 26.100 s, **+12.7%** | 26.519 s, **+14.5%** |
+| Front retracting | 29.909 s | 30.780 s, +2.9% | 33.629 s, **+12.4%** |
+| Rear extending | 23.488 s | 24.375 s, +3.8% | 26.412 s, **+12.4%** |
+| Rear retracting | 29.907 s | 30.785 s, +2.9% | 33.738 s, **+12.8%** |
+
+- **Observed:** all eight first runs took longer than every later run of the same awning and direction. If the order made no difference, the first of the twelve would be the slowest in all four series only once in 64 times.
+- **It may depend on the rest:** the single round, probably after the longer pause, was slower in all four. The exact pauses are not recorded here. RVCC has them in its history.
+- **Not known:** why. A cold motor and gearbox, stiff fabric and battery voltage all fit. The later runs are few: three and three in front, one and one in the rear.
+- **It matters in daily use,** where nearly every movement is a first one. [docs/AWNINGS.md](../../docs/AWNINGS.md#the-first-run-after-a-rest) says what RVCC does about it.
+
 **What the rows say.** They differ in one byte, `01` and `02`. The rest, with the address `000000363746`, is the same, so both awnings appear to be outputs 1 and 2 of one controller. This reading of the bytes is an assumption from the format. A second project describes the same layout, see [CONTROLLER.md](CONTROLLER.md). If it is right, the row recognizes a replaced controller and swapped output numbers. It **cannot** show which physical awning is wired to an output. Only moving each one with the factory switch does (A6 in [VALIDATION.md](VALIDATION.md)).
 
 **How it is used.** The values are in `motor_approval.py` as `BASELINE`. That is a record, **not an approval**: movement stays off, and no awning is approved. From rvcc6 on, the diagnostics compare the RV with it, and an approval that differs from it is ignored.
