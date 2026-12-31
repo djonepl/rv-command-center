@@ -104,7 +104,7 @@ The **command log** (`awning_commands`) records every command, allowed or refuse
 
 ### Before real motors
 Each needs proof, and then the owner's separate approval and a new version:
-1. **Isolation.** The OneControl integration can move the two awnings **without** slide-outs, leveling, landing gear, hydraulics and stabilizers. Version 1.0.62 cannot: its permission covers the whole gateway. A changed copy that can was tested against a simulated gateway only, and is not installed.
+1. **Isolation.** The OneControl integration can move the two awnings **without** slide-outs, leveling, landing gear, hydraulics and stabilizers. Version 1.0.62 cannot: its permission covers the whole gateway. A changed copy that can is in [integrations/onecontrol](../integrations/onecontrol/README.md). As it stands it only watches and checks, and sends no motor command. What remains is in its [checklist](../integrations/onecontrol/VALIDATION.md).
 2. **Fail-safe.** The motor stops within a safe time when the phone, RVCC, Home Assistant, the network or the gateway fails during a movement. RVCC's watch is software and does not prove this: if RVCC itself stops, nobody sends the STOP. Faults are only tested with a **test lamp in place of the disconnected motor**, never on a moving awning.
 3. **Owner's approval** of real operation.
 
@@ -118,7 +118,7 @@ What is known about this RV (diagnostics of December 31, 2026):
 | Position | Never reported |
 | Normal operation of the factory app (Bluetooth recording, December 31, 2026) | Repeats the command about every 0.57 s, one gap was 1.207 s. Sends STOP on release, once twice. Direction and stopped are reported |
 | RVCC's timing against the gateway's reports | Within 35 ms in three movements |
-| Does a command expire by itself? | **Not known.** The recording shows normal operation only. The "about one second" in the integration's source is about CAN gateways |
+| Does a command expire by itself? | **Not known.** The recording shows normal operation only. During the 1.207 s gap the gateway reported *opening* 0.836 s after the last command. The "about one second" in the integration's source is about CAN gateways |
 | Factory switches | Lippert's Compass Connect manual (CCD-0003913, page 11) says manual switches are locked out while somebody has the function open in the app, and that pressing any manual switch ends the lockout. Whether that first press also stops a running motor is **not known** |
 
 Not offered: movement started by weather, by voice, by presence, by a single tap or with nobody there. Atlas has no tool for any of it. Voice requests and emergency retraction are a long-term goal and depend on the three points above. **Never, under any setting:** slide-outs, leveling, landing gear, hydraulics, stabilizers or unidentified motors.

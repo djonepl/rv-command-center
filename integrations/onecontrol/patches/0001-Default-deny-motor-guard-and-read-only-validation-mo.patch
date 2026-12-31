@@ -1,0 +1,1112 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RVCC <rvcc@localhost>
+Date: Thu, 31 Dec 2026 03:59:23 +0000
+Subject: [PATCH] Default-deny motor guard and read-only validation mode
+
+No motor command leaves this build, STOP included. It watches the motors,
+checks the identity of the two awnings, the slide-outs and the gateway, and
+puts the result into the diagnostics download.
+---
+ .../ha_onecontrol/coordinator.py              | 104 ++--
+ custom_components/ha_onecontrol/cover.py      |  34 +-
+ .../ha_onecontrol/diagnostics.py              |   3 +
+ custom_components/ha_onecontrol/manifest.json |   2 +-
+ .../ha_onecontrol/motor_approval.py           |  31 ++
+ .../ha_onecontrol/motor_guard.py              | 460 ++++++++++++++++++
+ .../ha_onecontrol/motor_validation.py         | 232 +++++++++
+ custom_components/ha_onecontrol/sensor.py     |   2 +-
+ 8 files changed, 778 insertions(+), 90 deletions(-)
+ create mode 100644 custom_components/ha_onecontrol/motor_approval.py
+ create mode 100644 custom_components/ha_onecontrol/motor_guard.py
+ create mode 100644 custom_components/ha_onecontrol/motor_validation.py
+
+diff --git a/custom_components/ha_onecontrol/coordinator.py b/custom_components/ha_onecontrol/coordinator.py
+index 2dbdc42..e746fb1 100755
+--- a/custom_components/ha_onecontrol/coordinator.py
++++ b/custom_components/ha_onecontrol/coordinator.py
+@@ -16,6 +16,7 @@ from __future__ import annotations
+ 
+ import asyncio
+ from datetime import timedelta
++from functools import cached_property
+ import hashlib
+ import logging
+ import math
+@@ -36,6 +37,7 @@ from homeassistant.helpers import entity_registry as er
+ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+ 
+ from .helpers import is_valid_device_id
++from .motor_guard import MotorDenied, MotorGuard
+ from ha_ble_pinning import (
+     PinnedAdapterUnavailable,
+     connection_path,
+@@ -1197,10 +1199,16 @@ class OneControlCoordinator(DataUpdateCoordinator[dict[str, Any]]):
+     # Command sending (COBS-encoded writes to DATA_WRITE)
+     # ------------------------------------------------------------------
+ 
++    @cached_property
++    def motor_guard(self) -> MotorGuard:
++        """The default-deny guard every outgoing command passes."""
++        return MotorGuard(self)
++
+     async def async_send_command(self, raw_command: bytes) -> None:
+         """COBS-encode and write a command to the gateway."""
+         if not self._client or not self._connected:
+             raise BleakError("Not connected to gateway")
++        self.motor_guard.check_command(raw_command)
+         encoded = cobs_encode(raw_command)
+         # Also log at INFO so outgoing command bytes are visible with default logging.
+         _LOGGER.debug("TX command (%d bytes raw): %s", len(raw_command), raw_command.hex())
+@@ -1226,6 +1234,10 @@ class OneControlCoordinator(DataUpdateCoordinator[dict[str, Any]]):
+         # Keep TX as raw IDS wire frame (e.g. [dlc][id(4)][payload] for 29-bit)
+         # instead of wrapping in BLE V2 0x03 format.
+         _LOGGER.debug("CAN BLE: %s RAW tx=%s", label, frame.hex())
++        wire = parse_ids_can_wire_frame(frame)
++        if wire is None:
++            raise MotorDenied("unreadable CAN frame")
++        self.motor_guard.check_can_frame(wire.message_type, wire.target_address, wire.message_data)
+         await client.write_gatt_char(CAN_WRITE_CHAR_UUID, frame, response=False)
+ 
+     def _is_can_ble_v1_gateway(self) -> bool:
+@@ -1258,6 +1270,7 @@ class OneControlCoordinator(DataUpdateCoordinator[dict[str, Any]]):
+         If the gateway is currently disconnected (normal for some IDS-CAN BLE gateways),
+         the command is queued and sent at the start of the next connection window.
+         """
++        self.motor_guard.check_can_frame(0x82, device_id, 0x01 if state else 0x00)
+         if self._client and self._connected and self._can_read_subscribed:
+             # Claim the device BEFORE the session handshake.  The handshake
+             # holds ``_rc_session_lock`` for about a second on V1 gateways, and
+@@ -1374,6 +1387,8 @@ class OneControlCoordinator(DataUpdateCoordinator[dict[str, Any]]):
+         If the gateway is currently disconnected (normal for some IDS-CAN BLE gateways),
+         the command is queued and sent at the start of the next connection window.
+         """
++        if direction & 0xFF != 0x00:
++            raise MotorDenied("only a held retract is supported")
+         # CAN gateways are single-bus: every cover lives on table 0.
+         cover_key = _device_key(0, device_id)
+ 
+@@ -1959,41 +1974,9 @@ class OneControlCoordinator(DataUpdateCoordinator[dict[str, Any]]):
+     ) -> None:
+         """Run a cover only while this keeps being called (hold-to-run).
+ 
+-        ``direction`` — 0x01 open/extend, 0x02 close/retract. The first call
+-        starts the motor like a normal open/close; each call (re)arms a
+-        ``window_s`` deadline, and the repeater sends STOP once it lapses. Calls
+-        in the same direction while the cover runs in hold mode only push the
+-        deadline out, so the motor keeps running smoothly. Made for Home
+-        Assistant 2026.12's "Button held" trigger repeating at an interval: when
+-        the button is released (or a repeat is lost) the calls stop and so does
+-        the motor, as with the physical panel. The travel time does not end a
+-        hold (stopping mid-hold would pause the motor while a new session
+-        opens); ``COVER_HOLD_MAX_S`` caps it instead.
++        The guard decides: only an approved awning, only retract, one at a time.
+         """
+-        cover_key = self._cover_key_for(table_id, device_id)
+-        deadline = time.monotonic() + window_s
+-        task = self._cover_command_tasks.get(cover_key)
+-        same_hold = (
+-            cover_key in self._cover_hold_until
+-            and self._cover_hold_direction.get(cover_key) == direction
+-        )
+-        if same_hold and (
+-            cover_key in self._cover_hold_starting
+-            or (task is not None and not task.done())
+-        ):
+-            self._cover_hold_until[cover_key] = deadline
+-            return
+-        self._cover_hold_until[cover_key] = deadline
+-        self._cover_hold_direction[cover_key] = direction
+-        _LOGGER.info(
+-            "Cover hold %s key=%s window=%.1fs",
+-            "OPEN" if direction == 0x01 else "CLOSE", cover_key, window_s,
+-        )
+-        self._cover_hold_starting.add(cover_key)
+-        try:
+-            await self.async_cover(table_id, device_id, direction, hold=True)
+-        finally:
+-            self._cover_hold_starting.discard(cover_key)
++        await self.motor_guard.hold(table_id, device_id, direction, window_s)
+ 
+     def _cancel_cover_task(self, cover_key: str) -> None:
+         """Cancel and remove any repeating cover task for *cover_key*."""
+@@ -2024,46 +2007,14 @@ class OneControlCoordinator(DataUpdateCoordinator[dict[str, Any]]):
+         ``hold`` is set only by :meth:`async_cover_hold`; any other command
+         (a normal open/close, or stop) leaves hold mode.
+         """
+-        if not hold:
+-            self._clear_cover_hold(self._cover_key_for(table_id, device_id))
+-        _LOGGER.debug("COVER async_cover device=0x%02X dir=0x%02X connected=%s", device_id, direction, self._connected)
+-        if self._is_can_ble:
+-            await self.async_can_cover(device_id, direction)
+-            return
+-
+-        cover_key = _device_key(table_id, device_id)
+-
+-        # Non-CAN H-Bridge path: implement repeating OPEN/CLOSE until STOP
+-        # so the HA button behaves like a held button.
+-        if direction & 0xFF == 0x00:
+-            # STOP: cancel any repeating hbridge task and send one STOP
+-            self._cancel_cover_task(cover_key)
+-            cmd = self._cmd.build_action_hbridge(table_id, device_id, 0x00)
+-            _LOGGER.info(
+-                "H-Bridge STOP table=%d device=0x%02X cmd=%s",
+-                table_id,
+-                device_id,
+-                cmd.hex(),
+-            )
+-            try:
+-                await self.async_send_command(cmd)
+-            except Exception as exc:
+-                _LOGGER.warning("H-Bridge STOP failed: %s", exc)
+-            return
+-
+-        if direction & 0xFF in (0x01, 0x02):
+-            # Start repeating H-Bridge commands while connected
+-            self._cancel_cover_task(cover_key)
+-            if not (self._client and self._connected):
+-                _LOGGER.info("H-Bridge gateway disconnected — ignoring cover command table=%d device=0x%02X", table_id, device_id)
+-                return
+-            task = self.hass.async_create_background_task(
+-                self._hbridge_cover_repeater(cover_key, table_id, device_id, direction & 0xFF),
+-                name=f"ha_onecontrol_hbridge_cover_{device_id:02x}",
+-            )
+-            self._cover_command_tasks[cover_key] = task
+-            _LOGGER.info("H-Bridge: started repeating cover %s for device=0x%02X", "OPEN" if direction & 0xFF == 0x01 else "CLOSE", device_id)
++        if direction & 0xFF != 0x00:
++            # Timed runs and every other movement path end here.
++            raise MotorDenied("only a held retract is supported")
++        if not self._is_can_ble:
++            await self.motor_guard.stop(table_id, device_id)
+             return
++        self._clear_cover_hold(self._cover_key_for(table_id, device_id))
++        await self.async_can_cover(device_id, 0x00)
+ 
+     async def async_set_dimmable(
+         self, table_id: int, device_id: int, brightness: int
+@@ -2574,6 +2525,7 @@ class OneControlCoordinator(DataUpdateCoordinator[dict[str, Any]]):
+         ``_on_disconnect``) and any in-flight connect ladder cannot re-arm a
+         reconnect on this dead instance.
+         """
++        await self.motor_guard.shutdown()
+         self._closed = True
+         self._stop_heartbeat()
+         self._cancel_startup_bootstrap()
+@@ -4193,6 +4145,7 @@ class OneControlCoordinator(DataUpdateCoordinator[dict[str, Any]]):
+             if is_valid_device_id(src):
+                 prev = self.covers.get(key)
+                 self.covers[key] = event
++                self.motor_guard.on_status(event.table_id, event.device_id, event.status)
+                 if prev is None or prev.status != status:
+                     _LOGGER.info(
+                         "CAN BLE: cover DEVICE_STATUS device=0x%02X status=0x%02X (was %s) pos=%s payload=%s",
+@@ -5788,6 +5741,7 @@ class OneControlCoordinator(DataUpdateCoordinator[dict[str, Any]]):
+         # responseType byte 3: 0x01=SuccessMulti, 0x81=SuccessComplete, 0x02/0x82=Fail
+         # Reference: METADATA_RETRIEVAL.md § Response Format; MyRvLinkCommandGetDevicesMetadata.cs
+         if event_type == 0x02 and len(frame) >= 4:
++            self.motor_guard.on_answer(frame)
+             response_type = frame[3] & 0xFF
+             if response_type == 0x81:
+                 # SuccessComplete: final frame carrying DeviceMetadataTableCrc (bytes 4–7 LE)
+@@ -5797,6 +5751,7 @@ class OneControlCoordinator(DataUpdateCoordinator[dict[str, Any]]):
+                 if completed_get_devices_table is not None:
+                     self._cmd_correlation_stats["get_devices_completed"] += 1
+                     self._get_devices_loaded_tables.add(completed_get_devices_table)
++                    self.motor_guard.on_device_list_complete()
+                     self._resolve_bootstrap_waiter(
+                         "get_devices", completed_get_devices_table, "completed"
+                     )
+@@ -5953,6 +5908,7 @@ class OneControlCoordinator(DataUpdateCoordinator[dict[str, Any]]):
+                 cmd_id = (frame[1] & 0xFF) | ((frame[2] & 0xFF) << 8)
+                 if cmd_id not in self._pending_metadata_cmdids:
+                     if cmd_id in self._pending_get_devices_cmdids:
++                        self.motor_guard.on_device_rows(frame)
+                         self._cmd_correlation_stats[
+                             "metadata_success_multi_discarded_get_devices"
+                         ] += 1
+@@ -6141,6 +6097,7 @@ class OneControlCoordinator(DataUpdateCoordinator[dict[str, Any]]):
+             else:
+                 key = _device_key(event.table_id, event.device_id)
+                 self.covers[key] = event
++                self.motor_guard.on_status(event.table_id, event.device_id, event.status)
+                 self._ensure_metadata_for_table(event.table_id)
+ 
+         elif isinstance(event, list):
+@@ -6379,6 +6336,7 @@ class OneControlCoordinator(DataUpdateCoordinator[dict[str, Any]]):
+         _LOGGER.debug("OneControl %s disconnected (instance=%s)", self.address, self._instance_tag)
+         self._stop_heartbeat()
+         self.connection_source = None
++        self.motor_guard.on_disconnect()
+         self._connected = False
+         self._authenticated = False
+         self._decoder.reset()
+diff --git a/custom_components/ha_onecontrol/cover.py b/custom_components/ha_onecontrol/cover.py
+index f85bd6a..eb47226 100644
+--- a/custom_components/ha_onecontrol/cover.py
++++ b/custom_components/ha_onecontrol/cover.py
+@@ -25,15 +25,17 @@ from homeassistant.components.cover import (
+ from homeassistant.config_entries import ConfigEntry
+ from homeassistant.const import CONF_ADDRESS
+ from homeassistant.core import HomeAssistant, callback
+-from homeassistant.exceptions import ServiceValidationError
++from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+ from homeassistant.helpers import entity_platform
+ from homeassistant.helpers.device_registry import DeviceInfo
+ from homeassistant.helpers.entity_platform import AddEntitiesCallback
+ from homeassistant.helpers.update_coordinator import CoordinatorEntity
+ 
++from . import motor_approval
+ from .const import DOMAIN
+ from .coordinator import MetadataCommitted, OneControlCoordinator
+ from .entity import DeviceEntityAdder, OneControlDeviceEntity
++from .motor_guard import MotorDenied, StopUnconfirmed
+ from .protocol.events import CoverStatus
+ 
+ _LOGGER = logging.getLogger(__name__)
+@@ -52,6 +54,9 @@ async def async_setup_entry(
+     async_add_entities: AddEntitiesCallback,
+ ) -> None:
+     """Set up OneControl cover entities from a config entry."""
++    if not motor_approval.MOVEMENT_BUILD:
++        _LOGGER.warning("Cover control is not part of this build; the options have no effect")
++        return
+     coordinator: OneControlCoordinator = hass.data[DOMAIN][entry.entry_id]
+     address = entry.data[CONF_ADDRESS]
+ 
+@@ -102,17 +107,11 @@ class OneControlCover(OneControlDeviceEntity, CoordinatorEntity[OneControlCoordi
+ 
+     @property
+     def supported_features(self) -> CoverEntityFeature:
+-        """Open/close only with timed control on; Stop is always offered."""
+-        if getattr(self.coordinator, "cover_timed_enabled", False):
+-            return CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE | CoverEntityFeature.STOP
++        """Stop only: this build has no timed movement."""
+         return CoverEntityFeature.STOP
+ 
+     def _require_timed(self) -> None:
+-        if not getattr(self.coordinator, "cover_timed_enabled", False):
+-            raise ServiceValidationError(
+-                "Timed open/close is turned off for this OneControl gateway. Turn on timed cover "
+-                "control in the integration's options, or use hold-to-run (ha_onecontrol.hold_cover)."
+-            )
++        raise ServiceValidationError("Timed open/close does not exist in this build.")
+ 
+     def __init__(
+         self,
+@@ -206,10 +205,12 @@ class OneControlCover(OneControlDeviceEntity, CoordinatorEntity[OneControlCoordi
+         await self.coordinator.async_cover(self._table_id, self._device_id, 0x02)
+ 
+     async def async_stop_cover(self, **kwargs: Any) -> None:
+-        """Stop the cover motor."""
+-        self._oc_require_address()
++        """Stop the cover motor. Works even while device data is reloading."""
+         _LOGGER.debug("Cover stop key=%s table=%d device=0x%02X", self._key, self._table_id, self._device_id)
+-        await self.coordinator.async_cover(self._table_id, self._device_id, 0x00)
++        try:
++            await self.coordinator.async_cover(self._table_id, self._device_id, 0x00)
++        except StopUnconfirmed as exc:
++            raise HomeAssistantError(str(exc)) from exc
+ 
+     async def async_hold_cover(self, direction: str, window: float = DEFAULT_HOLD_WINDOW_S) -> None:
+         """Move only while this keeps being called, like holding the panel button.
+@@ -223,9 +224,12 @@ class OneControlCover(OneControlDeviceEntity, CoordinatorEntity[OneControlCoordi
+                 "Hold-to-run is turned off for this OneControl gateway. Turn on hold-to-run "
+                 "cover control in the integration's options."
+             )
+-        await self.coordinator.async_cover_hold(
+-            self._table_id, self._device_id, 0x01 if direction == "open" else 0x02, window
+-        )
++        try:
++            await self.coordinator.async_cover_hold(
++                self._table_id, self._device_id, 0x01 if direction == "open" else 0x02, window
++            )
++        except MotorDenied as exc:
++            raise ServiceValidationError(f"Refused: {exc}") from exc
+ 
+     async def async_will_remove_from_hass(self) -> None:
+         self._unsub()
+diff --git a/custom_components/ha_onecontrol/diagnostics.py b/custom_components/ha_onecontrol/diagnostics.py
+index 6ad471f..c6b4dd6 100644
+--- a/custom_components/ha_onecontrol/diagnostics.py
++++ b/custom_components/ha_onecontrol/diagnostics.py
+@@ -14,6 +14,7 @@ from homeassistant.components.diagnostics import async_redact_data
+ from homeassistant.config_entries import ConfigEntry
+ from homeassistant.core import HomeAssistant
+ 
++from . import motor_validation
+ from .climate_zones import (
+     stored_zone_overrides,
+     zone_override,
+@@ -242,6 +243,8 @@ async def async_get_config_entry_diagnostics(
+             "generators": generators,
+         },
+         "metadata": metadata,
++        "motor_guard": coordinator.motor_guard.diagnostics(),
++        "motor_validation": motor_validation.diagnostics(coordinator),
+         "identity": {
+             "mode": coordinator.identity_mode,
+             "tables": sorted(f"{t:02x}" for t in coordinator._identity_tables),
+diff --git a/custom_components/ha_onecontrol/manifest.json b/custom_components/ha_onecontrol/manifest.json
+index 191958d..6cd9781 100644
+--- a/custom_components/ha_onecontrol/manifest.json
++++ b/custom_components/ha_onecontrol/manifest.json
+@@ -33,5 +33,5 @@
+     "bleak-retry-connector>=3.1.0",
+     "ha-ble-pinning>=0.1.0,<1"
+   ],
+-  "version": "1.0.62"
++  "version": "1.0.62+rvcc4"
+ }
+diff --git a/custom_components/ha_onecontrol/motor_approval.py b/custom_components/ha_onecontrol/motor_approval.py
+new file mode 100644
+index 0000000..816968c
+--- /dev/null
++++ b/custom_components/ha_onecontrol/motor_approval.py
+@@ -0,0 +1,31 @@
++"""Approval record for motor movement. Changed only in code, after a review.
++
++Nothing in Home Assistant's options, services or the RVCC settings can edit it.
++While MOVEMENT_BUILD is False or APPROVED is empty, no movement command leaves
++the integration, whatever the cover options say.
++"""
++
++from __future__ import annotations
++
++from dataclasses import dataclass
++
++MOVEMENT_BUILD = False
++
++
++@dataclass(frozen=True)
++class ApprovedAwning:
++    """One physically verified awning. Every field must match, every time."""
++
++    role: str  # "front" or "rear"
++    entry_id: str
++    gateway: str  # Bluetooth address
++    device_table_crc: int
++    metadata_crc: int
++    table_id: int
++    device_id: int
++    function_name: int
++    function_instance: int
++    hardware_row: str  # hex of the gateway's own device row
++
++
++APPROVED: tuple[ApprovedAwning, ...] = ()
+diff --git a/custom_components/ha_onecontrol/motor_guard.py b/custom_components/ha_onecontrol/motor_guard.py
+new file mode 100644
+index 0000000..75f59da
+--- /dev/null
++++ b/custom_components/ha_onecontrol/motor_guard.py
+@@ -0,0 +1,460 @@
++"""Default-deny guard between this integration and every motor on the RV.
++
++All outgoing gateway commands pass :meth:`MotorGuard.check_command` (MyRvLink)
++or :meth:`MotorGuard.check_can_frame` (IDS-CAN) directly before the Bluetooth
++write, repeated commands included.  The only movement that can ever be allowed
++is RETRACT, for one approved awning at a time, inside a live hold.
++
++The addresses below belong to one RV (Grand Design Influence 3904BH, legacy
++MyRvLink gateway, protocol 6, device table 4).  On any other gateway, or after a
++renumbering, nothing can move until the code is reviewed again.
++
++As shipped (MOVEMENT_BUILD False) no motor command leaves at all, STOP included:
++the integration only watches, see motor_validation.py.  In a movement build STOP is
++always allowed.  A movement that has begun owes a confirmed STOP: until
++the controller confirms it, no new movement starts, and after a lost link the
++STOP goes out as soon as the gateway is back.  A confirmed STOP means the controller answered and
++reports "stopped"; it is not proof that the awning is closed, nor that the
++controller would stop without being told.
++"""
++
++from __future__ import annotations
++
++import asyncio
++import logging
++import time
++from typing import TYPE_CHECKING, Any
++
++from . import motor_approval, motor_validation as validation
++
++if TYPE_CHECKING:
++    from .coordinator import OneControlCoordinator
++
++_LOGGER = logging.getLogger(__name__)
++
++FRONT_AWNING, REAR_AWNING = 379, 139
++# Fixed in code: an approval for any other function is ignored.
++ROLE_FUNCTION = {"front": FRONT_AWNING, "rear": REAR_AWNING}
++PROTOCOL, TABLE = 6, 0x04
++ROLE_ADDRESS = {"front": (TABLE, 0x07), "rear": (TABLE, 0x06)}
++# The four slide-outs. Refused for every command, before device data is read.
++PROHIBITED = frozenset({(TABLE, 0x05), (TABLE, 0x04), (TABLE, 0x1A), (TABLE, 0x03)})
++
++CMD_HBRIDGE = 0x41
++MOVE_STOP, MOVE_RETRACT = 0x80, 0x83
++STOPPED, EXTENDING = (0x00, 0xC0), 0xC2
++_READ_ONLY = frozenset({0x01, 0x02})
++# Non-motor commands this integration uses: switch, generator, dimmer, RGB, HVAC.
++_LOADS = frozenset({0x40, 0x42, 0x43, 0x44, 0x45})
++_HBRIDGE_TYPES = frozenset({5, 6, 32, 33})
++
++# Measured on this gateway with the factory app on 2026-12-31: it repeats every 0.57 s
++# or so, once left a gap of 1.207 s, and sends STOP on release, sometimes twice.  Across
++# that gap the gateway reported "opening" 0.836 s after a command, so a state report
++# can be late, and CONFIRM_S has to be longer than that.  This shows normal operation
++# only: whether a command ever expires by itself is not known.
++REPEAT_S = 0.5
++WATCH_S = 0.05  # how often a hold is checked in between
++MIN_WINDOW_S, MAX_WINDOW_S = 0.3, 1.0
++MAX_RUN_S = 60.0
++FRESH_S = 15.0
++QUIET_S = 1.0
++WRITE_TIMEOUT_S = 0.5
++STOP_RETRY_S = 0.25
++STOP_ATTEMPTS = 12
++CONFIRM_S = 1.0  # a "stopped" report sooner than this may be from before the STOP
++ANSWER_S = 1.5  # a hold ends when the controller has answered nothing for this long
++STOP_ROUNDS = 5
++SETTLE_S = 0.25  # how often an owed STOP looks for a usable link
++
++
++class MotorDenied(Exception):
++    """Movement refused. Carries a short reason for the audit log."""
++
++
++class StopUnconfirmed(Exception):
++    """STOP was sent but the controller did not confirm it."""
++
++
++class MotorGuard:
++    """Owns the hold, the STOP sequence and the write checks."""
++
++    def __init__(self, coordinator: OneControlCoordinator) -> None:
++        self._c = coordinator
++        self._rows: dict[tuple[int, int], str] = {}
++        self._run: tuple[int, int] | None = None
++        self._run_role: str | None = None
++        self._deadline = 0.0
++        self._task: asyncio.Task | None = None
++        self._owed: tuple[int, int] | None = None  # started, STOP not confirmed yet
++        self._stop_accepted: float | None = None  # when the controller took the owed STOP
++        self._settling: asyncio.Task | None = None
++        self._moving_write = False
++        self._closing = False
++        self._stopping = 0
++        self._last_stop = 0.0
++        self._status: dict[tuple[int, int], tuple[int, float]] = {}
++        self._answers: dict[int, int] = {}
++        self._last_target: tuple[int, int] | None = None
++        self.last_denied: str | None = None
++        self.refused = self.motor_writes = 0
++        self.observer = validation.MotorObserver()
++
++    # ── What the gateway tells us ─────────────────────────────────────
++
++    def on_device_rows(self, frame: bytes) -> None:
++        """Keep each GetDevices row as raw bytes, to recognise hardware later.
++
++        Layout as in the metadata response: table, first row, count, then
++        [protocol][size][payload] per row.  The payload is compared as a whole
++        and never interpreted.
++        """
++        if len(frame) < 7:
++            return
++        table, row, count = frame[4], frame[5], frame[6]
++        offset = 7
++        for index in range(count):
++            if offset + 2 > len(frame):
++                return
++            size = frame[offset + 1]
++            end = offset + 2 + size
++            if end > len(frame):
++                return
++            self._rows[(table, (row + index) & 0xFF)] = frame[offset:end].hex()
++            offset = end
++
++    def on_device_list_complete(self) -> None:
++        """The heartbeat asks for the list again and again, so this comes often."""
++        if TABLE in self._c._metadata_loaded_tables:
++            validation.note_identity(self._c)
++
++    def on_status(self, table_id: int, device_id: int, status: int) -> None:
++        self.observer.on_status(table_id, device_id, status)
++        now = time.monotonic()
++        self._status[(table_id, device_id)] = (status, now)
++        # The report may come after the last attempt, or only when something changes.
++        accepted = self._stop_accepted
++        if (
++            self._owed == (table_id, device_id)
++            and self._run is None
++            and accepted is not None
++            and now > accepted + CONFIRM_S
++            and status in STOPPED
++        ):
++            self._owed = None
++
++    def on_answer(self, frame: bytes) -> None:
++        """Remember the gateway's answer (0x81 accepted, 0x82 refused)."""
++        if len(frame) >= 4 and frame[0] == 0x02 and frame[3] in (0x81, 0x82):
++            self._answers[frame[1] | (frame[2] << 8)] = frame[3]
++            while len(self._answers) > 64:
++                self._answers.pop(next(iter(self._answers)))
++
++    def on_disconnect(self) -> None:
++        """A lost link ends the hold for good; reconnecting never resumes it."""
++        self._deadline = 0.0
++        self.observer.on_link_lost()
++        self._rows.clear()
++        self._status.clear()
++
++    @property
++    def device_rows(self) -> dict[str, str]:
++        return {f"{t:02x}:{d:02x}": row for (t, d), row in sorted(self._rows.items())}
++
++    @property
++    def movement_possible(self) -> bool:
++        return motor_approval.MOVEMENT_BUILD and bool(motor_approval.APPROVED)
++
++    # ── Identity ──────────────────────────────────────────────────────
++
++    def _role_of(self, table_id: int, device_id: int) -> str:
++        """Return the approved role at this address, or raise MotorDenied."""
++        c = self._c
++        if not motor_approval.MOVEMENT_BUILD:
++            raise MotorDenied("movement is not part of this build")
++        if c._is_can_ble or c._can_ble_confirmed:
++            raise MotorDenied("this gateway type is not supported")
++        gateway = c.gateway_info
++        if not (c._client and c._connected and c._authenticated) or gateway is None:
++            raise MotorDenied("not connected")
++        if time.monotonic() - c._last_event_time > FRESH_S:
++            raise MotorDenied("gateway data is old")
++        if c.system_lockout_level:
++            raise MotorDenied("in-motion lockout is active")
++        address = (table_id, device_id)
++        if address in PROHIBITED or address not in ROLE_ADDRESS.values():
++            raise MotorDenied("not one of the two awnings")
++        if gateway.protocol_version != PROTOCOL or gateway.table_id != TABLE:
++            raise MotorDenied("not the reviewed gateway")
++        meta = c._metadata_raw.get(f"{table_id:02x}:{device_id:02x}")
++        if (
++            meta is None
++            or table_id != gateway.table_id
++            or table_id not in c._metadata_loaded_tables
++            or table_id not in c._identity_tables
++        ):
++            raise MotorDenied("device data is missing or reloading")
++        row = self._rows.get(address)
++        if row is None:
++            raise MotorDenied("hardware row is missing")
++        matches = [
++            a
++            for a in motor_approval.APPROVED
++            if ROLE_FUNCTION.get(a.role) == a.function_name == meta.function_name
++            and a.function_instance == meta.function_instance
++            and a.entry_id == c.entry.entry_id
++            and a.gateway.upper() == c.address.upper()
++            and (a.table_id, a.device_id) == address == ROLE_ADDRESS[a.role]
++            and a.device_table_crc == gateway.device_table_crc != 0
++            and a.metadata_crc == gateway.device_metadata_table_crc != 0
++            and a.hardware_row == row
++        ]
++        if len(matches) != 1:
++            raise MotorDenied("not an approved awning")
++        same_function = [
++            m
++            for m in c._metadata_raw.values()
++            if m.table_id == table_id
++            and (m.function_name, m.function_instance)
++            == (meta.function_name, meta.function_instance)
++        ]
++        if len(same_function) != 1 or list(self._rows.values()).count(row) != 1:
++            raise MotorDenied("identity is ambiguous")
++        return matches[0].role
++
++    def _is_motor(self, table_id: int, device_id: int) -> bool:
++        """True when this address is known to be, or named as, moving equipment."""
++        c = self._c
++        key = f"{table_id:02x}:{device_id:02x}"
++        meta = c._metadata_raw.get(key)
++        if meta is not None and meta.function_name in validation.NEVER_FUNCTIONS:
++            return True
++        if (table_id, device_id) in PROHIBITED or (table_id, device_id) in ROLE_ADDRESS.values():
++            return True
++        if key in c.covers or key in c.levelers:
++            return True
++        if c._can_device_types.get(device_id) in _HBRIDGE_TYPES and table_id == 0:
++            return True
++        name = c.device_names.get(key, "").lower()
++        if any(word in name for word in ("light", "sensor", "heater", "fan")):
++            return False
++        return any(
++            word in name
++            for word in ("awning", "slide", "level", "landing gear", "stabilizer", "jack", "lift")
++        )
++
++    # ── Write checks: the last step before Bluetooth ──────────────────
++
++    def check_command(self, raw: bytes) -> None:
++        """Raise MotorDenied unless this MyRvLink command may be written."""
++        kind = raw[2] if len(raw) > 2 else None
++        if kind in _READ_ONLY:
++            return
++        if kind == CMD_HBRIDGE and len(raw) == 6:
++            if not motor_approval.MOVEMENT_BUILD:
++                raise self._deny("this build only watches the motors")
++            if raw[5] == MOVE_STOP:
++                self.motor_writes += 1
++                return
++            if raw[5] != MOVE_RETRACT:
++                raise self._deny("only retract is ever allowed")
++            if (raw[3], raw[4]) != self._run or time.monotonic() >= self._deadline or self._stopping:
++                raise self._deny("no live hold for this motor")
++            try:
++                self._role_of(raw[3], raw[4])
++            except MotorDenied as exc:
++                raise self._deny(str(exc)) from None
++            self.motor_writes += 1
++            return
++        if kind in _LOADS and len(raw) > 4:
++            targets = raw[5:] if kind == 0x40 else raw[4:5]
++            if any(self._is_motor(raw[3], device) for device in targets):
++                raise self._deny("load command aimed at moving equipment")
++            return
++        raise self._deny("unknown command")
++
++    def check_can_frame(self, message_type: int, target: int | None, data: int | None) -> None:
++        """Raise MotorDenied for a CAN COMMAND that could move anything."""
++        if message_type != 0x82 or not data:
++            return  # not a COMMAND, or STOP / off
++        if target is None or data != 0x01 or self._is_motor(0, target):
++            raise self._deny("CAN command aimed at moving equipment")
++
++    def _deny(self, reason: str) -> MotorDenied:
++        self.last_denied = reason
++        self.refused += 1
++        _LOGGER.warning("Motor guard refused a command: %s", reason)
++        return MotorDenied(reason)
++
++    # ── Hold and STOP ─────────────────────────────────────────────────
++
++    async def hold(self, table_id: int, device_id: int, direction: int, window_s: float) -> None:
++        """Start or extend a retract hold. Every check runs again on each write."""
++        if direction != 0x02:
++            raise self._deny("only retract is ever allowed")
++        now = time.monotonic()
++        address = (table_id, device_id)
++        window = min(max(window_s, MIN_WINDOW_S), MAX_WINDOW_S)
++        if self._task is not None and not self._task.done():
++            if address != self._run or self._stopping or now >= self._deadline:
++                raise self._deny("another movement or a stop is in progress")
++            self._deadline = now + window
++            return
++        if self._owed is not None:
++            raise self._deny("the last movement has no confirmed stop yet")
++        if self._closing:
++            raise self._deny("the integration is closing")
++        if self._stopping or now - self._last_stop < QUIET_S:
++            raise self._deny("a stop was just given")
++        try:
++            self._run_role = self._role_of(*address)
++        except MotorDenied as exc:
++            raise self._deny(str(exc)) from None
++        self._check_all_still(address)
++        self._run = self._last_target = address
++        self._deadline = now + window
++        self._task = self._c.hass.async_create_background_task(
++            self._repeat(address), name="ha_onecontrol_awning_hold"
++        )
++
++    def _check_all_still(self, address: tuple[int, int]) -> None:
++        """Never start on top of the factory panel, the wall switches or the app."""
++        covers = self._c.covers
++        if f"{address[0]:02x}:{address[1]:02x}" not in covers:
++            raise self._deny("the awning has not reported its state")
++        if any(cover.status not in STOPPED for cover in covers.values()):
++            raise self._deny("a motor is moving or its state is not known")
++
++    async def _write(self, address: tuple[int, int], direction: int) -> int:
++        raw = self._c._cmd.build_action_hbridge(*address, direction)
++        async with asyncio.timeout(WRITE_TIMEOUT_S):
++            await self._c.async_send_command(raw)
++        return raw[0] | (raw[1] << 8)
++
++    async def _repeat(self, address: tuple[int, int]) -> None:
++        now = time.monotonic()
++        end, sent, answered = now + MAX_RUN_S, [], now
++        self._owed, self._stop_accepted = address, None
++        try:
++            due = now
++            while (now := time.monotonic()) < min(self._deadline, end):
++                if now >= due:
++                    due = now + REPEAT_S
++                    self._moving_write = True
++                    try:
++                        sent.append(await self._write(address, 0x02))
++                    finally:
++                        self._moving_write = False
++                await asyncio.sleep(min(WATCH_S, max(0.0, self._deadline - time.monotonic())))
++                if self._status.get(address, (None, 0.0))[0] == EXTENDING:
++                    raise MotorDenied("the awning reports that it is extending")
++                answers = [self._answers.get(c) for c in sent]
++                if 0x82 in answers:
++                    raise MotorDenied("the controller refused the command")
++                if 0x81 in answers:
++                    answered, sent = time.monotonic(), []
++                elif time.monotonic() - answered > ANSWER_S:
++                    raise MotorDenied("the controller does not answer")
++                self._role_of(*address)
++        except Exception as exc:  # noqa: BLE001
++            self.last_denied = str(exc)
++            _LOGGER.warning("Awning hold ended: %s", exc)
++        finally:
++            # Also when this task is cancelled: the STOP runs in a task of its own.
++            self._deadline = 0.0
++            self._run = None
++            self._settle()
++
++    def _settle(self) -> None:
++        """Keep at the owed STOP until it is confirmed, also across a lost link."""
++        if self._settling is None or self._settling.done():
++            self._settling = self._c.hass.async_create_background_task(
++                self._pay_stop(), name="ha_onecontrol_awning_stop"
++            )
++
++    async def _pay_stop(self) -> None:
++        """At most STOP_ROUNDS per connection: endless STOPs would block the factory panel.
++
++        Afterwards the debt stays, so nothing can start, until a "stopped" is reported.
++        """
++        rounds = STOP_ROUNDS
++        while self._owed is not None and not self._closing:
++            c = self._c
++            if not (c._client and c._connected and c._authenticated):
++                rounds = STOP_ROUNDS
++            elif rounds:
++                rounds -= 1
++                try:
++                    await self._stop_sequence(self._owed)
++                    return
++                except StopUnconfirmed as exc:
++                    _LOGGER.error("%s", exc)
++            await asyncio.sleep(SETTLE_S)
++
++    async def stop(self, table_id: int, device_id: int) -> None:
++        """Stop one motor, and whatever is running. Never needs an identity."""
++        if not motor_approval.MOVEMENT_BUILD:
++            raise StopUnconfirmed("This build cannot send STOP. Use the panel.")
++        self._deadline = 0.0
++        running = self._owed or self._run or self._last_target
++        self._run = None
++        targets = {a for a in ((table_id, device_id), running) if a and a != (0, 0)}
++        if not targets:
++            raise StopUnconfirmed("STOP has no known motor address. Use the panel.")
++        results = await asyncio.gather(
++            *(self._stop_sequence(a) for a in targets), return_exceptions=True
++        )
++        for result in results:
++            if isinstance(result, BaseException):
++                raise result
++
++    async def _stop_sequence(self, address: tuple[int, int]) -> None:
++        """Repeat STOP until it is accepted and a newer status says stopped."""
++        self._stopping += 1
++        self._last_stop = started = time.monotonic()
++        sent: set[int] = set()
++        try:
++            for _ in range(STOP_ATTEMPTS):
++                try:
++                    late = self._moving_write  # a movement write may still land after this
++                    command = await self._write(address, 0x00)
++                    if not late:
++                        sent.add(command)
++                except Exception as exc:  # noqa: BLE001 - keep trying
++                    _LOGGER.warning("STOP write failed: %s", exc)
++                await asyncio.sleep(STOP_RETRY_S)
++                status, at = self._status.get(address, (None, 0.0))
++                accepted = any(self._answers.get(c) == 0x81 for c in sent)
++                if accepted and self._owed == address and self._stop_accepted is None:
++                    self._stop_accepted = started
++                if accepted and at > started + CONFIRM_S and status in STOPPED:
++                    if self._owed == address:
++                        self._owed = None
++                    return
++            raise StopUnconfirmed(
++                "STOP is not confirmed by the controller. Use the panel and look at the awning."
++            )
++        finally:
++            self._last_stop = time.monotonic()
++            self._stopping -= 1
++
++    async def shutdown(self) -> None:
++        """Stop a running awning before the link is closed."""
++        self._closing = True
++        self._deadline = 0.0
++        if self._owed is not None:
++            try:
++                await self.stop(*self._owed)
++            except Exception as exc:  # noqa: BLE001
++                _LOGGER.error("Stop during shutdown: %s", exc)
++
++    def diagnostics(self) -> dict[str, Any]:
++        return {
++            "movement_build": motor_approval.MOVEMENT_BUILD,
++            "approved_awnings": len(motor_approval.APPROVED),
++            "last_denied": self.last_denied,
++            "refused": self.refused,
++            "motor_commands_sent": self.motor_writes,
++            "stop_owed": self._owed is not None,
++            "device_rows": self.device_rows,
++        }
+diff --git a/custom_components/ha_onecontrol/motor_validation.py b/custom_components/ha_onecontrol/motor_validation.py
+new file mode 100644
+index 0000000..a109b47
+--- /dev/null
++++ b/custom_components/ha_onecontrol/motor_validation.py
+@@ -0,0 +1,232 @@
++"""Read-only validation: is this the reviewed RV, and what do its motors report?
++
++Nothing in this module can send anything.  It keeps what the gateway says about the
++motors, whoever moves them, and compares the RV with what the motor guard expects.
++The result is part of the integration's diagnostics download.
++
++A run is measured from state reports.  A report says what the gateway believes, not
++what the motor does, and a short stop between two reports would not be seen: that is
++why the longest time between two reports is kept with every run.
++"""
++
++from __future__ import annotations
++
++from collections import deque
++from datetime import datetime, timezone
++import hashlib
++import time
++from typing import TYPE_CHECKING, Any
++
++from . import motor_guard as mg
++from .protocol.function_names import FUNCTION_NAMES
++
++if TYPE_CHECKING:
++    from .coordinator import OneControlCoordinator
++
++_LIGHTS = ("light", "sensor", "heater", "fan")
++_NEVER = ("slide", "level", "landing gear", "stabilizer", "jack", "lift")
++
++# By the gateway's own function numbers, so renaming a device changes nothing.
++NEVER_FUNCTIONS = frozenset(
++    number
++    for number, name in FUNCTION_NAMES.items()
++    if any(word in name.lower() for word in _NEVER)
++    and not any(word in name.lower() for word in _LIGHTS)
++)
++SLIDE_FUNCTIONS = frozenset(n for n in NEVER_FUNCTIONS if "slide" in FUNCTION_NAMES[n].lower())
++
++_NAMES = {0x00: "stopped", 0xC0: "stopped", 0xC2: "extending", 0xC3: "retracting"}
++
++
++def _now() -> str:
++    return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
++
++
++def _label(address: tuple[int, int]) -> str:
++    return f"{address[0]:02x}:{address[1]:02x}"
++
++
++class MotorObserver:
++    """Remembers state changes, runs and lost links. Holds no way to send."""
++
++    def __init__(self) -> None:
++        self.changes: deque[dict[str, Any]] = deque(maxlen=300)
++        self.runs: deque[dict[str, Any]] = deque(maxlen=100)
++        self._state: dict[tuple[int, int], tuple[int, float]] = {}
++        self._open: dict[tuple[int, int], dict[str, Any]] = {}
++        self.links_lost = 0
++        self.fingerprints: dict[str, int] = {}  # value -> connections it was seen on
++        self._seen_now: set[str] = set()
++
++    def on_status(self, table_id: int, device_id: int, status: int) -> None:
++        address, now = (table_id, device_id), time.monotonic()
++        before = self._state.get(address)
++        self._state[address] = (status, now)
++        run = self._open.get(address)
++        if run is not None:
++            run["reports"] += 1
++            run["longest_gap_s"] = max(run["longest_gap_s"], now - run["_last"])
++            run["_last"] = now
++        if before is not None and before[0] == status:
++            return
++        name = _NAMES.get(status, f"unknown 0x{status:02X}")
++        self.changes.append({"at": _now(), "device": _label(address), "state": name})
++        if run is not None:
++            self._close(address, name, now)
++        if status not in mg.STOPPED:
++            self._open[address] = {
++                "device": _label(address), "state": name, "at": _now(), "reports": 1,
++                "longest_gap_s": 0.0, "_start": now, "_last": now,
++                # Without a "stopped" just before, the start was not seen.
++                "start_seen": before is not None and before[0] in mg.STOPPED,
++            }
++
++    def _close(self, address: tuple[int, int], ended_by: str, now: float) -> None:
++        run = self._open.pop(address)
++        start = run.pop("_start")
++        run.pop("_last")
++        run["seconds"] = round(now - start, 3)
++        run["longest_gap_s"] = round(run["longest_gap_s"], 3)
++        run["ended_by"] = ended_by
++        self.runs.append(run)
++
++    def on_link_lost(self) -> None:
++        """What a motor does from here on is not known."""
++        now = time.monotonic()
++        self.links_lost += 1
++        self.changes.append({"at": _now(), "device": None, "state": "link lost"})
++        for address in list(self._open):
++            self._close(address, "link lost, real end not known", now)
++        self._state.clear()
++        self._seen_now.clear()
++
++    def report(self) -> dict[str, Any]:
++        return {
++            "links_lost": self.links_lost,
++            "identity_fingerprints": dict(self.fingerprints),
++            "runs": list(self.runs),
++            "changes": list(self.changes),
++        }
++
++
++def identity(c: OneControlCoordinator, role: str) -> dict[str, Any] | None:
++    """Everything an approval would have to name, or None while something is missing."""
++    address = mg.ROLE_ADDRESS[role]
++    gateway = c.gateway_info
++    meta = c._metadata_raw.get(_label(address))
++    row = c.motor_guard.device_rows.get(_label(address))
++    if gateway is None or meta is None or row is None:
++        return None
++    return {
++        "role": role,
++        "device_table_crc": gateway.device_table_crc,
++        "metadata_crc": gateway.device_metadata_table_crc,
++        "table_id": address[0],
++        "device_id": address[1],
++        "function_name": meta.function_name,
++        "function_instance": meta.function_instance,
++        "hardware_row": row,
++    }
++
++
++def fingerprint(c: OneControlCoordinator) -> str | None:
++    """Short value for both identities. The same after every restart, or stop here."""
++    both = [identity(c, role) for role in mg.ROLE_ADDRESS]
++    if None in both:
++        return None
++    text = repr([sorted(one.items()) for one in both if one])
++    return hashlib.sha256(text.encode()).hexdigest()[:16]
++
++
++def note_identity(c: OneControlCoordinator) -> None:
++    """Count each fingerprint once per connection."""
++    value, observer = fingerprint(c), c.motor_guard.observer
++    if value and value not in observer._seen_now:
++        observer._seen_now.add(value)
++        observer.fingerprints[value] = observer.fingerprints.get(value, 0) + 1
++
++
++def validate(c: OneControlCoordinator) -> list[dict[str, Any]]:
++    """Every expectation as pass, fail or not_known. Reads only."""
++    checks: list[dict[str, Any]] = []
++
++    def check(name: str, result: bool | None, found: Any = None) -> None:
++        word = "not_known" if result is None else "pass" if result else "fail"
++        checks.append({"check": name, "result": word, "found": found})
++
++    guard, gateway, meta = c.motor_guard, c.gateway_info, c._metadata_raw
++    rows = guard.device_rows
++    live = bool(c._client and c._connected and c._authenticated)
++    check("gateway is connected", live)
++    check(
++        "legacy MyRvLink gateway, not CAN",
++        None if gateway is None else not (c._is_can_ble or c._can_ble_confirmed),
++    )
++    check(
++        f"protocol {mg.PROTOCOL}, device table {mg.TABLE}",
++        None if gateway is None
++        else (gateway.protocol_version, gateway.table_id) == (mg.PROTOCOL, mg.TABLE),
++        None if gateway is None else [gateway.protocol_version, gateway.table_id],
++    )
++    check(
++        "gateway gives checksums for both tables",
++        None if gateway is None
++        else bool(gateway.device_table_crc and gateway.device_metadata_table_crc),
++    )
++    for role, address in mg.ROLE_ADDRESS.items():
++        key, function = _label(address), mg.ROLE_FUNCTION[role]
++        found = meta.get(key)
++        check(
++            f"{role} awning: {key} has function {function}",
++            None if found is None else found.function_name == function,
++            None if found is None else [found.function_name, found.function_instance],
++        )
++        same = [k for k, m in meta.items() if m.function_name == function]
++        check(f"{role} awning: function {function} exists once", len(same) == 1 if meta else None, same)
++        row = rows.get(key)
++        check(
++            f"{role} awning: hardware row is there and unlike any other",
++            None if row is None else list(rows.values()).count(row) == 1,
++            row,
++        )
++        # Expected: [2][10][type][instance][product, 2][hardware address, 6].
++        raw = bytes.fromhex(row or "")
++        check(
++            f"{role} awning: hardware row holds a hardware address",
++            None if row is None else raw[:2] == b"\x02\x0a" and len(raw) == 12 and any(raw[6:]),
++        )
++        check(f"{role} awning: reports its state", None if not live else key in c.covers)
++    for address in sorted(mg.PROHIBITED):
++        key = _label(address)
++        found = meta.get(key)
++        check(
++            f"slide-out {key} is still a slide-out",
++            None if found is None else found.function_name in SLIDE_FUNCTIONS,
++            None if found is None else found.function_name,
++        )
++    awnings = {_label(a) for a in mg.ROLE_ADDRESS.values()}
++    others = sorted(k for k in c.covers if k not in awnings)
++    check(
++        "every other motor is refused",
++        all(guard._is_motor(*(int(part, 16) for part in k.split(":"))) for k in others),
++        others,
++    )
++    seen = guard.observer.fingerprints
++    check(
++        "same identity at every connection since the start",
++        None if sum(seen.values()) < 2 else len(seen) == 1,
++        dict(seen),
++    )
++    check("this build cannot send motor commands", not guard.movement_possible)
++    check("motor commands sent since the start: none", guard.motor_writes == 0, guard.motor_writes)
++    return checks
++
++
++def diagnostics(c: OneControlCoordinator) -> dict[str, Any]:
++    return {
++        "mode": "read-only" if not c.motor_guard.movement_possible else "movement build",
++        "checks": validate(c),
++        "identity": {role: identity(c, role) for role in mg.ROLE_ADDRESS},
++        "fingerprint": fingerprint(c),
++        "observed": c.motor_guard.observer.report(),
++    }
+diff --git a/custom_components/ha_onecontrol/sensor.py b/custom_components/ha_onecontrol/sensor.py
+index 1c17b78..4b9b085 100644
+--- a/custom_components/ha_onecontrol/sensor.py
++++ b/custom_components/ha_onecontrol/sensor.py
+@@ -649,7 +649,7 @@ class OneControlCoverStateSensor(OneControlDeviceEntity, _OneControlSensorBase):
+             return {}
+         attrs: dict[str, Any] = {
+             "raw_status": f"0x{cov.status:02X}",
+-            "control_disabled": True,
++            "control_disabled": not self.coordinator.motor_guard.movement_possible,
+         }
+         if cov.position is not None:
+             attrs["position"] = cov.position

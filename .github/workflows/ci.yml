@@ -55,3 +55,19 @@ jobs:
       - run: cp deploy/env.example deploy/.env
       - run: docker compose -f deploy/docker-compose.yml --env-file deploy/.env config -q
       - run: docker compose -f deploy/docker-compose.yml --env-file deploy/.env build
+
+  onecontrol:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: integrations/onecontrol
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: ./build.sh build
+      - run: sh checks/test_argus.sh "$PWD/build"
+      - run: pip install pytest bleak ha-ble-pinning voluptuous voluptuous-serialize
+      - run: PYTHONPATH=. python ../../checks/run_tests.py
+        working-directory: integrations/onecontrol/build/source

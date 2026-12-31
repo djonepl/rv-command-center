@@ -4,6 +4,9 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Added
+- `integrations/onecontrol`: patch for the OneControl integration on Argus, with installation, rollback and a validation checklist. It only watches the motors and checks the identity of the awnings, and sends no motor command. RVCC itself does not change.
+
 ## [0.55.0] - 2026-12-31
 Awnings: how far off an estimated position may be, and how good the estimates were. Monitoring only, nothing here can move an awning. No migration.
 
