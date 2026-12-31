@@ -1,6 +1,7 @@
 """Weather for a position (read-only, internet).
 
   forecast()  Open-Meteo (free, no key): current conditions and a daily forecast in the local time zone.
+  along()     Open-Meteo hourly forecasts for several places in one request (the weather along a route).
   alerts()    US National Weather Service active alerts for a point (api.weather.gov, free, no key).
               Only covers the US; elsewhere it returns an empty list.
 
@@ -136,6 +137,43 @@ async def forecast(lat: float, lon: float, *, base_url: str = OPEN_METEO_URL, da
         "wind_speed_unit": "kmh",
     }, "Weather (Open-Meteo)", timeout, transport)
     return from_open_meteo(data)
+
+
+ALONG = {  # our name -> Open-Meteo's
+    "temperature_c": "temperature_2m", "wind_kph": "wind_speed_10m", "gust_kph": "wind_gusts_10m", "wind_from": "wind_direction_10m",
+    "rain_mm": "precipitation", "rain_pct": "precipitation_probability", "snow_cm": "snowfall", "visibility_m": "visibility",
+    "code": "weather_code",
+}
+
+
+def from_along(data: Any, count: int) -> list[dict]:
+    """One {"timezone", "hours"} for each place. The hours are keyed by the time stamp at their end (seconds, UTC)."""
+    places = data if isinstance(data, list) else [data]  # a single place comes without a list
+    if len(places) != count:
+        raise AdapterError("Open-Meteo sent an incomplete forecast for the route.")
+    out = []
+    for p in places:
+        h = p.get("hourly") if isinstance(p, dict) else None
+        if not isinstance(h, dict) or not h.get("time"):
+            raise AdapterError("Open-Meteo gave no hourly forecast for the route.")
+        hours = {}
+        for i, t in enumerate(h["time"]):
+            row = {k: (h.get(name) or [])[i] if i < len(h.get(name) or []) else None for k, name in ALONG.items()}
+            if row["gust_kph"] is None and row["temperature_c"] is None:
+                continue  # beyond the end of the forecast
+            hours[int(t)] = row | {"condition": condition(row["code"]), "thunder": row["code"] in THUNDER}
+        out.append({"timezone": p.get("timezone"), "hours": hours})
+    return out
+
+
+async def along(places: list[tuple[float, float]], *, base_url: str = OPEN_METEO_URL, days: int = 3, timeout: float = 20.0,
+                transport: httpx.AsyncBaseTransport | None = None) -> list[dict]:
+    data = await _get(base_url.rstrip("/") + "/v1/forecast", {
+        "latitude": ",".join(f"{lat:.4f}" for lat, _ in places), "longitude": ",".join(f"{lon:.4f}" for _, lon in places),
+        "timezone": "auto", "timeformat": "unixtime", "forecast_days": max(1, min(16, days)), "hourly": ",".join(ALONG.values()),
+        "wind_speed_unit": "kmh",
+    }, "Weather (Open-Meteo)", timeout, transport)
+    return from_along(data, len(places))
 
 
 def from_nws(data: dict) -> list[dict]:
