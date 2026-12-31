@@ -25,7 +25,7 @@ Release the switch when the awning reaches its end: the motor status does not sa
 - With three or more runs, one that is more than 10% from the median, and far outside the usual scatter, is an **outlier**: flagged and left out. An interrupted run is compared with the uninterrupted ones in the same way. When only two runs disagree by more than 12%, both are flagged and both count, because nobody can tell which one is wrong.
 - Three or more: the **median**. Two: the average. One: that one.
 
-Tick or untick a measurement to decide yourself, and **Let RVCC decide** to go back. Leaving out never deletes. After a repair or a new fabric, leave out the older sessions. The time in use changes only when an adult presses **Use** there, or saves a new calibration.
+Tick or untick a measurement to decide yourself, and **Let RVCC decide** to go back. Leaving out never deletes. After a repair or a new fabric, leave out the older sessions. The time in use changes only when an adult presses **Use** there, or saves a new calibration. A travel time saved by 0.50.0 therefore keeps saying *One measurement* until then, although all measurements are there.
 
 | | Shows |
 |---|---|
@@ -94,12 +94,23 @@ The 60 seconds are not a travel time. The motor has no limit switch and RVCC can
 The **command log** (`awning_commands`) records every command, allowed or refused: who, what, how it ended, how long, and whether the stop was confirmed. It is never cleaned up.
 
 ### Before real motors
-Each needs a test at the RV, and then the owner's separate approval and a new version:
-1. **Isolation.** The integration can allow the two awnings **without** slide-outs, leveling, landing gear, hydraulics and stabilizers. Today its permission covers the whole gateway.
-2. **Fail-safe.** The motor stops within a safe time when, during a movement, the phone, RVCC, Home Assistant, the network or the gateway fails. RVCC's watch is software and does not prove this: if RVCC itself stops, nobody sends the STOP. Test each failure, with somebody at the factory switch.
+Each needs proof, and then the owner's separate approval and a new version:
+1. **Isolation.** The OneControl integration can move the two awnings **without** slide-outs, leveling, landing gear, hydraulics and stabilizers. Version 1.0.62 cannot: its permission covers the whole gateway. A changed copy that can was tested against a simulated gateway only, and is not installed.
+2. **Fail-safe.** The motor stops within a safe time when the phone, RVCC, Home Assistant, the network or the gateway fails during a movement. RVCC's watch is software and does not prove this: if RVCC itself stops, nobody sends the STOP. Faults are only tested with a **test lamp in place of the disconnected motor**, never on a moving awning.
 3. **Owner's approval** of real operation.
 
-Never: movement started by weather, by voice, by presence, by a single tap or with nobody there, and never slide-outs, leveling, landing gear, hydraulics or stabilizers. Atlas has no tool for any of it.
+What is known about this RV (diagnostics of December 31, 2026):
+
+| | |
+|---|---|
+| Gateway | Legacy MyRvLink, protocol 6, device table 4 |
+| Front awning / rear awning | 04:07 / 04:06 |
+| Slide-outs, never to be moved | 04:05, 04:04, 04:1a, 04:03 |
+| Position | Never reported |
+| Does a command expire by itself? | **Not known.** The "about one second" in the integration's source is about CAN gateways |
+| Factory switches | Lippert's Compass Connect manual (CCD-0003913, page 11) says manual switches are locked out while somebody has the function open in the app, and that pressing any manual switch ends the lockout. Whether that first press also stops a running motor is **not known** |
+
+Not offered: movement started by weather, by voice, by presence, by a single tap or with nobody there. Atlas has no tool for any of it. Voice requests and emergency retraction are a long-term goal and depend on the three points above. **Never, under any setting:** slide-outs, leveling, landing gear, hydraulics, stabilizers or unidentified motors.
 
 ## Deploying
 1. Make a database backup ([DEPLOYMENT.md](DEPLOYMENT.md#backups)).

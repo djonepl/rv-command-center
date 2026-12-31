@@ -283,12 +283,12 @@ async def test_failure_is_retried_later_and_said_in_the_rv(admin, app, argus):  
     assert d.status == "queued" and d.attempts == 1 and "Trying again" in d.detail and d.next_attempt_at > datetime.now(UTC)
     said = await everything(Delivery, channel="speech")
     assert len(said) == 1 and said[0].fallback and "could not be reached" in said[0].detail
-    argus.service_status = 200
-    await work(app, datetime.now(UTC) - timedelta(seconds=5))
-    assert len(pushed(argus)) == 1  # not before its time
     async with db.session() as s:
         await s.execute(text("update notifications_items set expires_at = now() + interval '1 hour'"))
         await s.commit()
+    argus.service_status = 200
+    await work(app, datetime.now(UTC) - timedelta(seconds=5))
+    assert len(pushed(argus)) == 1  # not before its time
     await work(app, datetime.now(UTC) + timedelta(seconds=30))
     assert (await everything(Delivery, channel="push"))[0].status == "accepted"
     assert len(await everything(Delivery, channel="speech")) == 1

@@ -4,6 +4,12 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+### Documentation
+- Awnings: what is confirmed about this RV's motor gateway, what is still unknown, and that faults are only tested with a lamp in place of the motor.
+
+### Fixed
+- A notification test depended on today's date and failed from December 31, 2026. The app itself is not affected.
+
 ## [0.54.0] - 2026-12-30
 Household presence: Atlas knows when nobody is home. Also a look around after you leave, a welcome when you are back, and Pet Mode. Set-up: [docs/PRESENCE.md](docs/PRESENCE.md).
 
