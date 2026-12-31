@@ -119,11 +119,12 @@ async def main(tree: Path, mode: str, out: Path, scenario=None, gateway_type=Gat
             return
 
         # The factory app extends the front awning; the integration only watches.
-        c._process_frame(bytes([0x0D, T, FRONT, 0xC2, 0xFF]))
+        c._process_frame(bytes([0x0E, T, FRONT, 0xC2, 0xFF, 5, 0x20, 0, 0]))
         await asyncio.sleep(0.2)
         opening = {s.entity_id: s.state for s in hass.states.async_all() if "front_awning" in s.entity_id}
-        c._process_frame(bytes([0x0D, T, FRONT, 0xC0, 0xFF]))
+        c._process_frame(bytes([0x0E, T, FRONT, 0xC0, 0xFF, 0, 0, 0, 0]))
         await hass.async_block_till_done()
+        loads = {s.entity_id: s.attributes["recent_runs"] for s in hass.states.async_all() if "recent_runs" in s.attributes}
 
         # A harmless load, to show that ordinary control still leaves the integration.
         switches = [s.entity_id for s in hass.states.async_all("switch")]
@@ -151,6 +152,7 @@ async def main(tree: Path, mode: str, out: Path, scenario=None, gateway_type=Gat
             "covers": covers,
             "services": sorted(hass.services.async_services().get(DOMAIN, {})),
             "opening": opening,
+            "loads": loads,
             "switches": switches,
             "motor_commands": [r for r in gateway.sent if r[4:6] == "41"],
             "switch_commands": [r for r in gateway.sent if r[4:6] == "40"],

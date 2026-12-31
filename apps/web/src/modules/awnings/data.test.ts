@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { apron, basisText, brief, consistencyText, cycleNote, drawn, errorText, eventText, figuresText, headline, livePosition, percent, restText, scaleOf, sessionsOf, speedText, stopwatch, travelText, weatherProblem, when } from "./data";
-import type { Awning, AwningWeather, Cycle, HistoryItem } from "./types";
+import { apron, basisText, brief, consistencyText, cycleNote, drawn, errorText, eventText, figuresText, headline, livePosition, loadText, percent, restText, scaleOf, sessionsOf, speedText, stopwatch, travelText, trendText, weatherProblem, when } from "./data";
+import type { Awning, AwningWeather, Cycle, HistoryItem, LoadRun, LoadSummary } from "./types";
 
 const T = Date.parse("2026-12-30T18:00:00Z");
 const awning = (x: Partial<Awning>) => ({ status: "partial", position: 70, confidence: "estimated", motor: "stopped", place: { x: 50, y: 80, width: 30, reach: 30, side: "down" }, ...x }) as Awning;
@@ -119,5 +119,18 @@ describe("an awning that is slower than its calibration", () => {
   it("tells how much slower", () => {
     expect(speedText({ change_pct: 11.1, count: 2, widened_pct: 11.7 })).toBe("The last 2 full runs took about 11.1% longer than the calibrated times.");
     expect(speedText({ change_pct: null, count: 0, widened_pct: null })).toBeNull();
+  });
+});
+
+describe("motor load", () => {
+  it("never says that an awning is in", () => {
+    const r = (x: Partial<LoadRun>) => loadText({ faults: [], rise: true, went_on_after_s: null, ...x } as LoadRun);
+    expect([r({}), r({ rise: false, went_on_after_s: 0.27 }), r({ rise: null }), r({ faults: [0x1234] })])
+      .toEqual(["Load rose at the end", "No rise at the end, went on after 0.3 s", "End not known", "Reported code 0x1234"]);
+  });
+  it("compares only with enough runs", () => {
+    const t = (x: Partial<LoadSummary>) => trendText({ usual: 5.12, before: null, change: null, ...x } as LoadSummary);
+    expect([t({ usual: null }), t({}), t({ before: 4.5, change: 0.138 }), t({ before: 5.12, change: 0 })])
+      .toEqual(["Not known yet", "5.1 A. More runs are needed for a comparison", "5.1 A, 14% more than before (4.5 A)", "5.1 A, the same as before (5.1 A)"]);
   });
 });

@@ -5,7 +5,14 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 ## [Unreleased]
 
 ### Added
-- `integrations/onecontrol`: patch for the OneControl integration on Argus, with installation, rollback and a validation checklist. It only watches the motors and checks the identity of the awnings, and sends no motor command. Revision rvcc5 corrects the STOP confirmation for a later build and the configuration check before installing. Revision rvcc6 records the identities of this RV and waits for its real reporting rate. Revision rvcc7 reports an unacknowledged STOP after a fixed time, however slow Bluetooth is, and keeps sending it until it is confirmed. Revision rvcc8 adds the measurements with the factory switches and ends a hold that no report confirms. Revision rvcc9 no longer waits for answers to movement commands, which the gateway does not give while a motor runs. RVCC itself does not change. Revision rvcc10 records motor reports as received, with voltage and rest time, to find out whether they carry the motor current.
+- `integrations/onecontrol`: patch for the OneControl integration on Argus, with installation, rollback and a validation checklist. It only watches the motors and checks the identity of the awnings, and sends no motor command. Revision rvcc5 corrects the STOP confirmation for a later build and the configuration check before installing. Revision rvcc6 records the identities of this RV and waits for its real reporting rate. Revision rvcc7 reports an unacknowledged STOP after a fixed time, however slow Bluetooth is, and keeps sending it until it is confirmed. Revision rvcc8 adds the measurements with the factory switches and ends a hold that no report confirms. Revision rvcc9 no longer waits for answers to movement commands, which the gateway does not give while a motor runs. RVCC itself does not change. Revision rvcc10 records motor reports as received, with voltage and rest time, to find out whether they carry the motor current. Revision rvcc11 keeps each longer silence of the gateway with motor and direction, and gives the awning sensors their last runs.
+
+## [0.61.0] - 2026-12-31
+Motor load of the awnings. Set-up: install rvcc11 of the OneControl test copy on Argus, see [integrations/onecontrol](integrations/onecontrol/README.md). Migration 0043. Still monitoring only.
+
+### Added
+- *Awnings › Motor load*: load and voltage of every run as graphs, with direction, compared with the run before. It shows whether the load rose at the end, and which runs were interrupted.
+- The usual load lately against earlier runs, for maintenance. No alert, and no effect on the position.
 
 ## [0.60.0] - 2026-12-31
 Awning calibration tells the first run after a rest from repeated ones. Set-up: open *Compare measurements* for each awning and press *Use … for the estimate* where it is offered. No migration, nothing is deleted. Still monitoring only.
