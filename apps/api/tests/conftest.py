@@ -88,16 +88,21 @@ async def clean_tables():
 @pytest.fixture(autouse=True)
 def no_internet_lookups(monkeypatch):
     """Tests never call the internet weather and place services; tests that need them fake them."""
-    from rvcc.adapters import AdapterError, geocode, weather
+    from rvcc.adapters import AdapterError, geocode, routing, weather
     from rvcc.modules import location
 
     async def offline(*a, **k):
         raise AdapterError("offline in tests")
 
-    for mod, names in ((geocode, ("reverse", "context")), (weather, ("forecast", "alerts"))):
+    for mod, names in ((geocode, ("reverse", "context")), (weather, ("forecast", "alerts", "along")), (routing, ("route",))):
         for name in names:
             monkeypatch.setattr(mod, name, offline)
     monkeypatch.setattr(location, "_lookup", {"at": -1e9, "failed": False})
+
+    from rvcc.modules.trips import route_weather
+
+    monkeypatch.setattr(route_weather, "_last", {})
+    monkeypatch.setattr(route_weather, "NAME_PAUSE", 0)
 
     from rvcc.modules import network
 

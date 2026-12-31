@@ -8,6 +8,7 @@ import { useCCSettings, useControlCenterLiveSync, useLocationNow } from "../cont
 import { dateShort, distance, duration } from "../control_center/format";
 import { useTripOverview } from "./data";
 import { PlaceSearch } from "./PlaceSearch";
+import { RouteWeatherPanel } from "./RouteWeather";
 import { TripMap } from "./TripMap";
 import type { TripLeg, TripStop } from "./types";
 import { PageHeader } from "../../core/PageHeader";
@@ -86,6 +87,7 @@ export function TripsPage() {
               </div>
             </div>
           )}
+          <RouteWeatherPanel units={units} canEdit={canEdit} />
           <div className="trv-stats">
             <Stat icon="pin" label="Places" value={d.totals.places} />
             <Stat icon="moon" label="Nights" value={d.totals.nights} />

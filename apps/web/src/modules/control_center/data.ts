@@ -81,6 +81,7 @@ const TELEMETRY_KEYS: Record<string, string[][]> = {
   power: [["cc", "power"], ["cc", "equipment"]],
   rv_sensors: [["cc", "sensors"], ["cc", "equipment"]],
   location: [["cc", "location"], ["trips"]],
+  trips: [["trips"]],
   weather: [["cc", "weather"]],
   network: [["cc", "network"]],
   starlink: [["cc", "starlink"], ["cc", "network"]],

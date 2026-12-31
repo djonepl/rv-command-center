@@ -126,6 +126,7 @@ _CONTROL = re.compile(
     r"raise|lower|empty|dump)\b"
     r"|^(please |can you |could you |would you |will you |atlas |hey |now )*(bring|roll|pull|take|put|move|stow)\b.*\b(awnings?|slides?)\b"
     r"|\b(wlacz|wylacz|zgas|zapal|otworz|zamknij|ustaw|uruchom|zatrzymaj|odpal|wysun|wsun)\b")
+_ROUTE = re.compile(r"\b(route|drive|on the road|along the (way|road)|on the way|(for|during) (the|our|todays|tomorrows) trip|tras\w*|drodze|drog[aei])\b")  # with the weather
 _FOLLOW_UP = re.compile(r"^(and|what about|how about|also|then|or|ok and|okay and|a|i|co z|jak z|jak)\b")
 _SMALL_TALK = ("help", "who", "thanks", "hello")
 
@@ -228,6 +229,8 @@ def _settle(found: dict[str, int], t: str, area: tuple[str, ...]) -> None:
         found.pop("temperature", None)  # "is it cold and rainy": the weather answers both
         if re.search(r"\blight (rain|snow)\b", t):
             found.pop("lights", None)
+        if _ROUTE.search(t):
+            found.pop("trips", None)
     if "temperature" in found and "weather" not in found and re.search(r"\b(tomorrow|jutro|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b", t):
         found["weather"] = found.pop("temperature")  # only a forecast knows
     if "trips" in found:
@@ -271,6 +274,8 @@ def _detail(kind: str, t: str) -> str | None:
         return next((f"job:{k}" for k, rx in _JOBS.items() if re.search(rf"\b({rx})\b", t)), None)
     if kind == "battery" and re.search(r"\b(percent\w*|full|charged?|level|left|procent\w*|naladowan\w*)\b", t):
         return "percent"
+    if kind == "weather" and _ROUTE.search(t):
+        return "route"
     if kind == "weather" and re.search(r"\b(rain\w*|umbrella|deszcz\w*|pada\w*)\b", t):
         return "rain"
     if kind == "weather" and re.search(r"\b(wind\w*|gusts?|wiatr\w*)\b", t):

@@ -66,3 +66,58 @@ export interface StayVisit {
   departed_at: string | null;
   current: boolean;
 }
+
+export interface RoutePoint {
+  latitude: number;
+  longitude: number;
+  km: number;
+  name: string;
+  at: string; // when the RV is expected there
+  timezone: string;
+  wind_side: "side" | "front" | "behind" | null;
+  flags: string[];
+  weather: {
+    temperature_c: number | null; wind_kph: number | null; gust_kph: number | null; rain_mm: number | null; rain_pct: number | null;
+    snow_cm: number | null; visibility_m: number | null; condition: string | null; thunder: boolean;
+  } | null;
+}
+
+export interface RouteHazard {
+  kind: string;
+  level: 0 | 1 | 2;
+  text: string;
+  places: number[];
+  headline?: string;
+  instruction?: string | null;
+}
+
+export interface RouteReport {
+  stay_id: string;
+  name: string;
+  on: string;
+  travel_day: boolean;
+  on_road: boolean;
+  leave: string;
+  arrive: string;
+  basis: "chosen" | "check_out" | "assumed" | "now" | "on_road";
+  tz: string;
+  built_at: string;
+  old: boolean;
+  for_rv: boolean;
+  height_in: number | null;
+  distance_km: number;
+  drive_seconds: number;
+  alerts_checked: boolean;
+  summary: string;
+  level: 0 | 1 | 2;
+  hazards: RouteHazard[];
+  gaps: string[];
+  points: RoutePoint[];
+}
+
+export interface RouteWeather {
+  state: "off" | "none" | "later" | "ask" | "pending" | "ready" | "no_coordinates" | "no_position" | "no_weather";
+  trip: { stay_id: string; name: string; on: string; travel_day: boolean; on_road: boolean } | null;
+  report: RouteReport | null;
+  error: string | null;
+}

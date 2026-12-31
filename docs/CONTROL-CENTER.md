@@ -171,6 +171,24 @@ Routes between places use the saved route points. Where there are none (places a
 
 Adults and admins can **add past places by hand** (find them by name, use the RV's current position, or type coordinates), and rename, add notes to, or delete any place. Admins can add a few **demo places** to try the map, and remove them again with one button.
 
+### Weather along the route on a travel day
+
+Since 0.57.0. On the day of a trip, RVCC works out the drive from the RV's position to the next stay and shows the weather along it at the top of **Trips**, and in short on the **Trip map** card.
+
+It needs a real GPS position, a next stay with a place on the map, and the Weather module set to *open_meteo*. Nothing else has to be set up.
+
+- **Which day:** the arrival day of the next stay, the day you leave the current stay for one that starts within two days, or any time you are on the road to it. For a trip in the coming week, **Check the route weather now** shows it earlier.
+- **Leaving time:** the check-out time of the current stay, otherwise 10:00. Change it under *Leaving at*. Once that time has passed it counts from now, and on the road from where the RV is.
+- **When you pass each place:** driving time at up to 65 mph, plus a 15-minute break after every 2 hours. Both are settings. Traffic and fuel stops are not known.
+- **What is pointed out:** gusts from 30 mph (serious from 40), and whether they come from the side; thunderstorms, freezing rain, snow, heavy rain, fog; and official US weather alerts that apply where and when you pass. These limits are a help, not a statement that less wind is harmless.
+- **The message:** one in the morning from 7:00 (or an hour before leaving, if that is earlier), another only when something worse shows up. It goes through **Notifications**, category *Weather warnings*. With the default levels, phones only get it when something stands out.
+
+The report is renewed every 30 minutes. Without internet the last one stays, with its age.
+
+**The route** comes from the public [Valhalla](https://valhalla.github.io/valhalla/) server of FOSSGIS, with OpenStreetMap data. It is asked for a truck route with the height and width from *Equipment*, so it avoids low bridges and weight limits that are on that map. Many are missing there. Follow the signs and your RV navigation, not this line. When there is no such route the report says that it shows a car route.
+
+What is sent: the RV's position, the stay's position and the RV's size to the route server; places along the route to Open-Meteo, the National Weather Service and Nominatim. No names. Turn it off with **Travel day: weather along the route to the next stay**, or enter your own server under **Route server**.
+
 ### One name for a place and its stay
 
 A place and a stay belong together when they are within a mile and the RV arrived during the stay (or the evening before), or slept there on one of its nights. The departure day does not count, so on moving day the new place never gets the name of the campground you just left.
