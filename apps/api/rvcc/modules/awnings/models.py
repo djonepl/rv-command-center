@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Uuid, func
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, UniqueConstraint, Uuid, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from rvcc.core.models import JsonType
@@ -48,6 +48,20 @@ class AwningMovement(Base):
     end_known: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
+class AwningLoad(Base):
+    """What the controller reported about the motor's load during one run. Kept for good. See load.py."""
+
+    __tablename__ = "awning_loads"
+    __table_args__ = (UniqueConstraint("awning", "started_at", name="uq_awning_loads_run"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    awning: Mapped[str] = mapped_column(String(16))
+    direction: Mapped[str] = mapped_column(String(8))
+    started_at: Mapped[datetime] = _at()
+    seconds: Mapped[float] = mapped_column(Float)
+    data: Mapped[dict[str, Any]] = mapped_column(JsonType, default=dict)  # load.Report.data
+
+
 class AwningEvent(Base):
     """Confirmations, confidence changes, interruptions, calibrations and weather warnings."""
 
@@ -65,6 +79,7 @@ class AwningCycle(Base):
     """One measured full travel from a supervised calibration."""
 
     __tablename__ = "awning_calibration_cycles"
+    rest = None  # timedelta since the last run in this direction. Not stored: cycles_of works it out from the movements
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     awning: Mapped[str] = mapped_column(String(16), index=True)

@@ -14,6 +14,7 @@ history. When that has no answer either, the position becomes uncertain instead 
 import asyncio
 import logging
 import uuid
+from bisect import bisect_right
 from collections import deque
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -40,8 +41,8 @@ from rvcc.modules.homeassistant import MODULE as HA
 from rvcc.modules.homeassistant import NotSetUp, connection_info, history_points
 from rvcc.modules.homeassistant import cache as ha_cache
 
-from . import accuracy, control, control_api, engine, protect, speed
-from .models import AwningCycle, AwningEvent, AwningMovement, AwningProfile, AwningState
+from . import accuracy, control, control_api, engine, load, protect, speed
+from .models import AwningCycle, AwningEvent, AwningLoad, AwningMovement, AwningProfile, AwningState
 
 log = logging.getLogger("rvcc.awnings")
 
@@ -254,6 +255,7 @@ async def _history(session: AsyncSession, registry, entity_id: str, since: datet
 # ---- following the motors ------------------------------------------------------------------------------------------
 _lock = asyncio.Lock()
 _saved: dict[str, datetime] = {}
+_loads_seen: dict[str, datetime] = {}  # the latest run whose load is written down
 
 
 async def profiles(session: AsyncSession) -> dict[tuple[str, str], AwningProfile]:
@@ -270,13 +272,29 @@ async def cycles_of(session: AsyncSession, key: str | None = None) -> Cycles:
     out: Cycles = {}
     for c in (await session.execute(q.where(AwningCycle.awning == key) if key else q)).scalars():
         out.setdefault((c.awning, c.direction), []).append(c)
+    await _add_rests(session, out)
     return out
+
+
+async def _add_rests(session: AsyncSession, all_runs: Cycles) -> None:
+    """How long the motor had rested before each uninterrupted cycle, from the movements RVCC saw. Works for old cycles too."""
+    for (awning, direction), cycles in all_runs.items():
+        m = AwningMovement
+        rows = (await session.execute(select(m.direction, m.started_at, m.ended_at, m.seconds).where(
+            m.awning == awning, m.direction == direction, m.ended_at <= max(c.at for c in cycles)).order_by(m.ended_at))).all()
+        moves = [speed.Move(*r) for r in rows]
+        rested, ends = speed.rests(moves), [x.ended_at for x in moves]
+        for c in cycles:
+            i = bisect_right(ends, c.at) - 1  # the cycle was saved right after its movement
+            same = i >= 0 and c.parts <= 1 and moves[i].seconds is not None and abs(moves[i].seconds - c.seconds) < 0.5
+            c.rest = rested[i] if same else None
 
 
 def combined(cycles: list[AwningCycle], p: AwningProfile | None = None) -> engine.Combined:
     """p: the travel time in use. It knows since when measurements count."""
     since = _since(p)
-    return engine.combine([engine.Sample(str(c.id), c.seconds, c.parts, c.choice, since is not None and c.at < since) for c in cycles])
+    return engine.combine([engine.Sample(str(c.id), c.seconds, c.parts, c.choice, since is not None and c.at < since, speed.is_first(c.rest))
+                           for c in cycles])
 
 
 def _since(p: AwningProfile | None) -> datetime | None:
@@ -295,12 +313,14 @@ def differs(c: engine.Combined, p: AwningProfile | None) -> bool:
 def _combined_out(c: engine.Combined, cycles: list[AwningCycle]) -> dict:
     return {"seconds": c.seconds, "samples": c.samples, "spread_pct": round(c.spread * 100, 1), "quality": c.quality, "consistency": c.consistency,
             "method": c.method, "sessions": len({x.session_id for x in cycles if str(x.id) in c.used}),
+            "first_pct": None if c.first is None else round(c.first * 100, 1),
             "review": sum(1 for x in cycles if x.choice == "auto" and {"outlier", "disagree"} & set(c.flags[str(x.id)]))}
 
 
 def _share(p: AwningProfile | None) -> float:
     """How much of a distance the travel time may be wrong by."""
-    return engine.SHARE_FEW if p is None or p.samples < 3 else max(engine.SHARE, p.spread)
+    first = abs(p.detail.get("first") or 0.0) if p is not None and p.detail else 0.0  # the next run may be the first after a rest
+    return max(engine.SHARE_FEW if p is None or p.samples < 3 else max(engine.SHARE, p.spread), first)
 
 
 RUNS = 60  # how many movements to look through for the latest ones over the whole travel
@@ -323,7 +343,8 @@ async def speed_of(session: AsyncSession, s: AwningSettings, key: str, prof: dic
     return speed.judge(speed.full_runs(
         [speed.Move(m.direction, m.started_at, m.ended_at, m.seconds, m.from_position) for m in moves[len(moves) > RUNS:]],
         [(at, d.get("position")) for at, d in looks if earlier is None or at >= earlier],
-        config_for(s, key, prof), {d: p.created_at for d, p in mine.items()}))
+        config_for(s, key, prof), {d: p.created_at for d, p in mine.items()},
+        {d: f for d, p in mine.items() if (f := (p.detail or {}).get("first"))}))
 
 
 def _speed_out(v: speed.Speed) -> dict:
@@ -405,6 +426,18 @@ async def _row(session: AsyncSession, key: str) -> AwningState:
     return row
 
 
+async def _keep_loads(session: AsyncSession, key: str, attributes: dict | None, swap: bool) -> bool:
+    """Write down the finished runs the sensor carries, each once. True when there was a new one."""
+    found = {r.at: r for r in load.read(attributes)}
+    if not found or max(found) == _loads_seen.get(key):
+        return False
+    known = set((await session.execute(select(AwningLoad.started_at).where(AwningLoad.awning == key, AwningLoad.started_at.in_(found)))).scalars())
+    new = [r for at, r in found.items() if at not in known]
+    session.add_all(AwningLoad(id=uuid.uuid4(), awning=key, direction=r.direction(swap), started_at=r.at, seconds=r.seconds, data=r.data()) for r in new)
+    _loads_seen[key] = max(found)
+    return bool(new)
+
+
 async def process(session: AsyncSession, registry, now: datetime | None = None) -> bool:
     """Take the motors' states into account. True when something happened. While Home Assistant is not reachable nothing is
     assumed: what happened meanwhile comes from its history afterwards."""
@@ -433,7 +466,9 @@ async def process(session: AsyncSession, registry, now: datetime | None = None) 
             _store(session, key, effects)
             if news or now - _saved.get(key, now - SAVE_EVERY) >= SAVE_EVERY:
                 row.data, _saved[key] = st.dump(), now
-            any_news = any_news or news
+            e = cached.get(s.awning(key).entity_id or "")
+            loads = e is not None and e.present and await _keep_loads(session, key, e.attributes, s.awning(key).swap_directions)
+            any_news = any_news or news or loads
         await session.commit()
         return any_news
 
@@ -586,7 +621,7 @@ def awning_out(p: Picture, key: str) -> dict:
 
 def _alone(w: engine.Wizard, cycles: list[AwningCycle]) -> speed.Session:
     mine = [c for c in cycles if c.session_id == w.id]
-    return speed.session([c.seconds for c in mine], [c.parts for c in mine])
+    return speed.session([c.seconds for c in mine], [c.parts for c in mine], [speed.is_first(c.rest) for c in mine])
 
 
 def _wizard_out(w: engine.Wizard | None, found: dict[str, dict], known: dict[str, tuple[list[AwningCycle], AwningProfile | None]]) -> dict | None:
@@ -903,7 +938,7 @@ async def _use_combined(db: AsyncSession, key: str, found: dict[str, tuple[engin
     for direction, (c, cycles) in found.items():
         o = _combined_out(c, cycles)
         await _use(db, key, direction, c.seconds, c.samples, c.spread, c.quality, user, now,
-                   {"cycles": c.used, "method": c.method, "sessions": o["sessions"]}, since)
+                   {"cycles": c.used, "method": c.method, "sessions": o["sessions"], "first": c.first}, since)
         done[DIRECTIONS[direction]] = {k: o[k] for k in ("seconds", "samples", "sessions", "quality", "method")}
     if since:
         done["replaced"] = True
@@ -963,6 +998,7 @@ async def _calibrations(db: AsyncSession, key: str) -> dict:
         in_profile = (active.detail.get("cycles") if active else None) or []
         cycles += [{"id": str(x.id), "session": x.session_id, "direction": name, "seconds": x.seconds, "parts": x.parts, "continuous": x.parts <= 1,
                     "choice": x.choice, "used": str(x.id) in c.used, "in_use": str(x.id) in in_profile, "flags": c.flags[str(x.id)],
+                    "first": speed.is_first(x.rest), "rest_minutes": None if x.rest is None else round(x.rest.total_seconds() / 60, 1),
                     "diff_pct": round((x.seconds / c.seconds - 1) * 100, 1) if c.seconds else None, "at": x.at, "by": who.get(x.user_id)} for x in mine]
     cycles.sort(key=lambda x: x["at"], reverse=True)
     return {"cycles": cycles, "combined": result,
@@ -1040,6 +1076,23 @@ async def accuracy_report(key: Key, _: User = Depends(current_user), db: AsyncSe
     return {"items": items[:100], "all": _figures_out(r.all), "extend": _figures_out(r.extend), "retract": _figures_out(r.retract), "both": _figures_out(r.both),
             "not_seen": r.not_seen, "scale": round(r.scale, 2),
             "travel": {DIRECTIONS[d]: {"points": c.points, "needed": c.needed, "result": c.result, "bulge": _r(c.bulge)} for d, c in r.curves.items()}}
+
+
+LOADS = 60  # runs that go to the page
+
+
+@router.get("/{key}/loads")
+async def loads(key: Key, _: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict:
+    """The motor load of the latest runs. For looking at only: no position, confidence or travel time follows from it."""
+    rows = (await db.execute(select(AwningLoad).where(AwningLoad.awning == key).order_by(AwningLoad.started_at.desc()).limit(LOADS))).scalars().all()[::-1]
+    runs = [load.Run(x.direction, x.started_at, x.seconds, load.analyze(x.seconds, x.data)) for x in rows]
+    pauses = [load.went_on(r, runs[i + 1] if i + 1 < len(runs) else None) for i, r in enumerate(runs)]
+    items = [{"id": str(x.id), "at": x.started_at, "direction": DIRECTIONS[x.direction], "seconds": x.seconds, "ended_by": x.data.get("ended_by"),
+              "rested_s": x.data.get("rested_s"), "gap_s": x.data.get("gap_s"), "silence_s": x.data.get("silence_s"), "faults": x.data.get("faults") or [],
+              "amps": x.data.get("amps") or [], "volts": x.data.get("volts") or [], "usual": r.load.usual, "peak": r.load.peak, "end": r.load.end,
+              "end_before_s": r.load.end_before, "rise": r.load.rise, "volts_range": r.load.volts, "went_on_after_s": pause}
+             for x, r, pause in zip(rows, runs, pauses, strict=True)][::-1]
+    return {"items": items, "summary": {name: vars(load.summarize(runs, d)) for d, name in DIRECTIONS.items()}, "rise_factor": load.RISE}
 
 
 class Choice(BaseModel):

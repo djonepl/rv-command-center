@@ -5,7 +5,7 @@
 # restarts Home Assistant and never changes an option.  It stops when anything is unexpected.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-version=1.0.62+rvcc9
+version=1.0.62+rvcc11
 C=${HA_CONFIG:-}
 if [ -z "$C" ]; then for d in /config /homeassistant; do [ -d "$d/custom_components" ] && C=$d && break; done; fi
 [ -n "$C" ] && [ -d "$C/custom_components/ha_onecontrol" ] || { echo "STOP: OneControl was not found"; exit 1; }
@@ -32,6 +32,8 @@ which_copy() {
   elif matches "$1" "$here/earlier-1.0.62+rvcc6.sha256"; then echo earlier
   elif matches "$1" "$here/earlier-1.0.62+rvcc7.sha256"; then echo earlier
   elif matches "$1" "$here/earlier-1.0.62+rvcc8.sha256"; then echo earlier
+  elif matches "$1" "$here/earlier-1.0.62+rvcc9.sha256"; then echo earlier
+  elif matches "$1" "$here/earlier-1.0.62+rvcc10.sha256"; then echo earlier
   else echo other; fi
 }
 

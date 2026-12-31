@@ -14,11 +14,13 @@ export interface Profile {
 /** What the measurements of all sessions say together. */
 export interface Combined {
   seconds: number | null; samples: number; spread_pct: number; quality: Quality; consistency: Consistency; method: Method | null; sessions: number; review: number;
+  first_pct: number | null; // how much longer the first run after a rest took than the repeated ones
 }
-export type Flag = "excluded" | "superseded" | "interrupted" | "outlier" | "disagree";
+export type Flag = "excluded" | "superseded" | "interrupted" | "after_rest" | "outlier" | "disagree";
 export interface Cycle {
   id: string; session: string; direction: Direction; seconds: number; parts: number; continuous: boolean; choice: "auto" | "use" | "exclude";
   used: boolean; in_use: boolean; flags: Flag[]; diff_pct: number | null; at: string; by: string | null;
+  first: boolean; rest_minutes: number | null; // first: the motor had rested before it. null: not known
 }
 /** The latest runs over the whole travel against the times in use. change_pct: two or more in a row differ the same way, above 0: slower. */
 export interface Speed { change_pct: number | null; count: number; widened_pct: number | null }
@@ -91,3 +93,16 @@ export interface CommandItem {
   id: string; at: string; awning: Key | "both"; action: "arm" | "retract" | "stop"; outcome: string; outcome_text: string | null; by: string | null;
   practice: boolean | null; seconds: number | null; stop_confirmed: boolean | null; why: string | null;
 }
+
+/** One run with what the controller reported about the motor's load. Pairs are [seconds since the start, value]. */
+export interface LoadRun {
+  id: string; at: string; direction: Direction; seconds: number; ended_by: string; rested_s: number | null; gap_s: number | null; silence_s: number | null;
+  faults: number[]; amps: [number, number | null][]; volts: [number | null, number][];
+  usual: number | null; peak: number | null; end: number | null; end_before_s: number | null; volts_range: [number, number] | null;
+  rise: boolean | null; // null: cannot be told
+  went_on_after_s: number | null; // the switch was let go in between
+}
+export interface LoadSummary {
+  runs: number; interrupted: number; interrupted_rise: number; others: number; others_rise: number; usual: number | null; before: number | null; change: number | null;
+}
+export interface Loads { items: LoadRun[]; summary: Record<Direction, LoadSummary>; rise_factor: number }

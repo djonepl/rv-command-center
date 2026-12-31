@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, post, put } from "../../core/api";
-import type { Accuracy, Awning, AwningsNow, AwningWeather, Calibrations, Combined, ConfirmBody, Consistency, Cycle, Direction, Figures, HistoryItem, Key, Place, Profile, Quality, Readiness, Speed, WizardAction } from "./types";
+import type { Accuracy, Awning, AwningsNow, AwningWeather, Calibrations, Combined, ConfirmBody, Consistency, Cycle, Direction, Figures, HistoryItem, Key, Place, Profile, Quality, Readiness, Speed, WizardAction, LoadRun, Loads, LoadSummary } from "./types";
 
 /** How far this device's clock is behind the server's. Movements are timed by the server. */
 let skew = 0;
@@ -48,6 +48,22 @@ export const useCalibrations = (key: Key | null) =>
   useQuery<Calibrations>({ queryKey: ["awnings", "calibrations", key], queryFn: () => api(`/api/awnings/${key}/calibrations`), enabled: key !== null });
 export const useAccuracy = (key: Key | null) =>
   useQuery<Accuracy>({ queryKey: ["awnings", "accuracy", key], queryFn: () => api(`/api/awnings/${key}/accuracy`), enabled: key !== null });
+export const useLoads = (key: Key | null) =>
+  useQuery<Loads>({ queryKey: ["awnings", "loads", key], queryFn: () => api(`/api/awnings/${key}/loads`), enabled: key !== null });
+export const amps = (v: number | null) => (v === null ? "—" : `${v.toFixed(1)} A`);
+/** What one run's load says, and no more than that. */
+export function loadText(r: LoadRun): string {
+  if (r.faults.length) return `Reported code ${r.faults.map((x) => `0x${x.toString(16).toUpperCase().padStart(4, "0")}`).join(", ")}`;
+  const end = r.rise === null ? "End not known" : r.rise ? "Load rose at the end" : "No rise at the end";
+  return r.went_on_after_s === null ? end : `${end}, went on after ${r.went_on_after_s.toFixed(1)} s`;
+}
+/** Whether the usual load has changed. Needs three runs on each side. */
+export function trendText(s: LoadSummary): string {
+  if (s.usual === null) return "Not known yet";
+  if (s.change === null || s.before === null) return `${amps(s.usual)}. More runs are needed for a comparison`;
+  const pct = Math.round(s.change * 100);
+  return `${amps(s.usual)}, ${pct === 0 ? "the same as" : `${Math.abs(pct)}% ${pct > 0 ? "more" : "less"} than`} before (${amps(s.before)})`;
+}
 export function useChoice(key: Key) {
   const qc = useQueryClient();
   return useMutation({
@@ -156,8 +172,16 @@ export function cycleNote(c: Cycle): { text: string; review: boolean } | null {
   const odd = c.flags.includes("outlier") ? `far from the others${pct}` : c.flags.includes("disagree") ? "the two measurements disagree" : null;
   if (c.choice === "exclude") return { text: "Left out by hand", review: false };
   if (c.flags.includes("superseded") && !c.used) return { text: "Kept, but a newer calibration took its place", review: false };
+  if (c.flags.includes("after_rest") && !c.used) return { text: `First run after a rest, kept apart from the repeated ones${pct}`, review: false };
   const parts = [odd && `${c.choice === "auto" ? "Please review: " : ""}${odd}`, !c.continuous && !c.used && "not counted, an uninterrupted one is better", c.choice === "use" && "counted by hand"].filter(Boolean).join(", ");
   return parts ? { text: parts[0].toUpperCase() + parts.slice(1), review: !!odd && c.choice === "auto" } : null;
+}
+/** How long the motor had rested before a run, in its own direction. */
+export function restText(c: Pick<Cycle, "first" | "rest_minutes">): string | null {
+  const m = c.rest_minutes;
+  if (m === null) return null;
+  const t = m < 1 ? "under 1 min" : m < 90 ? `${Math.round(m)} min` : m < 2880 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} days`;
+  return c.first ? `First run after ${t} of rest` : `${t} after the last one`;
 }
 /** Sessions, newest first, numbered from the oldest. */
 export function sessionsOf(cycles: Cycle[]): { id: string; n: number; at: string; by: string | null; cycles: Cycle[] }[] {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { apron, basisText, brief, consistencyText, cycleNote, drawn, errorText, eventText, figuresText, headline, livePosition, percent, scaleOf, sessionsOf, speedText, stopwatch, travelText, weatherProblem, when } from "./data";
-import type { Awning, AwningWeather, Cycle, HistoryItem } from "./types";
+import { apron, basisText, brief, consistencyText, cycleNote, drawn, errorText, eventText, figuresText, headline, livePosition, loadText, percent, restText, scaleOf, sessionsOf, speedText, stopwatch, travelText, trendText, weatherProblem, when } from "./data";
+import type { Awning, AwningWeather, Cycle, HistoryItem, LoadRun, LoadSummary } from "./types";
 
 const T = Date.parse("2026-12-30T18:00:00Z");
 const awning = (x: Partial<Awning>) => ({ status: "partial", position: 70, confidence: "estimated", motor: "stopped", place: { x: 50, y: 80, width: 30, reach: 30, side: "down" }, ...x }) as Awning;
@@ -81,6 +81,12 @@ describe("awning calibration", () => {
     expect(cycleNote({ ...odd, choice: "exclude" })?.review).toBe(false);
     expect(cycleNote({ ...odd, choice: "use", used: true })).toEqual({ text: "Far from the others (+21.5%), counted by hand", review: false });
   });
+  it("keeps a first run after a rest apart, without asking for a review", () => {
+    const first = run({ seconds: 26.1, used: false, flags: ["after_rest"], diff_pct: 12.7, first: true, rest_minutes: 38 });
+    expect(cycleNote(first)).toEqual({ text: "First run after a rest, kept apart from the repeated ones (+12.7%)", review: false });
+    expect([first, run({ first: false, rest_minutes: 1.4 }), run({ first: true, rest_minutes: 600 }), run({ first: false, rest_minutes: null })].map(restText))
+      .toEqual(["First run after 38 min of rest", "1 min after the last one", "First run after 10 h of rest", null]);
+  });
   it("says what a time is made of", () => {
     expect(basisText({ quality: "high", samples: 3, method: "median", sessions: 2 })).toBe("Median of 3 measurements from 2 sessions");
     expect([basisText({ quality: "low", samples: 1 }), basisText({ quality: "manual", samples: 0 })]).toEqual(["One measurement", "Entered by hand"]);
@@ -113,5 +119,18 @@ describe("an awning that is slower than its calibration", () => {
   it("tells how much slower", () => {
     expect(speedText({ change_pct: 11.1, count: 2, widened_pct: 11.7 })).toBe("The last 2 full runs took about 11.1% longer than the calibrated times.");
     expect(speedText({ change_pct: null, count: 0, widened_pct: null })).toBeNull();
+  });
+});
+
+describe("motor load", () => {
+  it("never says that an awning is in", () => {
+    const r = (x: Partial<LoadRun>) => loadText({ faults: [], rise: true, went_on_after_s: null, ...x } as LoadRun);
+    expect([r({}), r({ rise: false, went_on_after_s: 0.27 }), r({ rise: null }), r({ faults: [0x1234] })])
+      .toEqual(["Load rose at the end", "No rise at the end, went on after 0.3 s", "End not known", "Reported code 0x1234"]);
+  });
+  it("compares only with enough runs", () => {
+    const t = (x: Partial<LoadSummary>) => trendText({ usual: 5.12, before: null, change: null, ...x } as LoadSummary);
+    expect([t({ usual: null }), t({}), t({ before: 4.5, change: 0.138 }), t({ before: 5.12, change: 0 })])
+      .toEqual(["Not known yet", "5.1 A. More runs are needed for a comparison", "5.1 A, 14% more than before (4.5 A)", "5.1 A, the same as before (5.1 A)"]);
   });
 });

@@ -650,7 +650,7 @@ async def test_there_is_no_way_to_move_an_awning(rig):
     paths = rig.app.openapi()["paths"]
     mine = {p: set(m) for p, m in paths.items() if p.startswith("/api/awnings")}
     assert set(mine) == {"/api/awnings/current", "/api/awnings/readiness", "/api/awnings/history", "/api/awnings/places", "/api/awnings/{key}/confirm",
-                         "/api/awnings/{key}/calibration", "/api/awnings/{key}/accuracy", "/api/awnings/{key}/times", "/api/awnings/{key}/calibrations",
+                         "/api/awnings/{key}/calibration", "/api/awnings/{key}/accuracy", "/api/awnings/{key}/loads", "/api/awnings/{key}/times", "/api/awnings/{key}/calibrations",
                          "/api/awnings/{key}/calibrations/choice", "/api/awnings/{key}/calibrations/apply",
                          # practice with simulated awnings: tests/test_awnings_control.py
                          *(f"/api/awnings/control{x}" for x in ("", "/arm", "/hold", "/renew", "/release", "/stop", "/scenario", "/log"))}
@@ -832,3 +832,39 @@ async def test_a_validated_calibration_replaces_the_earlier_ones(rig):
     assert next(x for x in h["cycles"] if x["id"] == old)["used"]
     r = await rig.admin.post(f"{url}/apply", json={"extend_seconds": h["combined"]["extend"]["seconds"]})
     assert r.status_code == 200, r.text
+
+
+async def test_a_first_run_after_a_rest_is_kept_apart(rig):
+    """The front awning on 2026-12-31: one full round, a rest, then a calibration with three cycles."""
+    async def step(action):
+        r = await rig.admin.post("/api/awnings/front/calibration", json={"action": action})
+        assert r.status_code == 200, r.text
+        return r.json()["awnings"][0]
+
+    await rig.confirm("front")
+    await rig.run(F, "Opening", 26.519)
+    await rig.run(F, "Closing", 33.629)
+    await rig.poll(2400)
+    await rig.confirm("front")
+    await step("start")
+    await step("reached")
+    for n, (out, back) in enumerate([(26.1, 30.78), (23.161, 29.909), (23.522, 30.351)]):
+        if n:
+            await step("cycle")
+        await rig.run(F, "Opening", out)
+        await step("reached")
+        await rig.run(F, "Closing", back)
+        await step("reached")
+    c = (await step("finish"))["calibration"]
+    assert (c["extend"]["seconds"], c["extend"]["samples"]) == (23.34, 2) and c["status"] == "calibrated"
+    assert (c["retract"]["seconds"], c["retract"]["samples"], c["retract"]["quality"]) == (30.35, 3, "high")  # alike, so all of them count
+    h = (await rig.admin.get("/api/awnings/front/calibrations")).json()
+    first = next(x for x in h["cycles"] if x["seconds"] == 26.1)
+    assert first["first"] and first["flags"] == ["after_rest"] and not first["used"] and 40 <= first["rest_minutes"] < 45
+    assert sum(x["first"] for x in h["cycles"]) == 2 and len(h["cycles"]) == 6
+    assert h["combined"]["extend"]["first_pct"] == 11.8 and h["combined"]["retract"]["first_pct"] == 2.2
+    async with db.session() as s:
+        prof = await awnings.profiles(s)
+        cfg = awnings.config_for(awnings.settings_from(awnings._registry), "front", prof)
+    assert cfg.extend_share == 0.118 and cfg.retract_share == 0.03 and cfg.reliable  # the next run may be a first one
+    assert not [q for q in rig.fake.requests if q.method != "GET"]

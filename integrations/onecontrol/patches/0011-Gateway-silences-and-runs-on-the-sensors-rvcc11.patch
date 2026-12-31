@@ -1,0 +1,609 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RVCC <rvcc@localhost>
+Date: Thu, 31 Dec 2026 20:22:58 +0000
+Subject: [PATCH] Keep each longer gateway silence, and give the awning sensors
+ their runs (rvcc11)
+
+Read-only. Silences of the whole gateway are kept one by one, with the motor,
+the direction and how late Home Assistant itself was. The two awning sensors
+carry their last five finished runs with load and voltage, for display.
+No limit changes. Adds the measurements of A15.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_019aVcQNS34MqYtNGMKgjs8p
+---
+ .../ha_onecontrol/coordinator.py              |   2 +-
+ custom_components/ha_onecontrol/manifest.json |   2 +-
+ .../ha_onecontrol/motor_guard.py              |   4 +-
+ .../ha_onecontrol/motor_validation.py         |  79 +++-
+ custom_components/ha_onecontrol/sensor.py     |   4 +
+ tests/fixtures/a15_runs.json                  |  12 +
+ tests/test_a15_measurements.py                | 337 ++++++++++++++++++
+ 7 files changed, 430 insertions(+), 10 deletions(-)
+ create mode 100644 tests/fixtures/a15_runs.json
+ create mode 100644 tests/test_a15_measurements.py
+
+diff --git a/custom_components/ha_onecontrol/coordinator.py b/custom_components/ha_onecontrol/coordinator.py
+index 40704b6..e0cc996 100755
+--- a/custom_components/ha_onecontrol/coordinator.py
++++ b/custom_components/ha_onecontrol/coordinator.py
+@@ -5734,7 +5734,7 @@ class OneControlCoordinator(DataUpdateCoordinator[dict[str, Any]]):
+         # Track data freshness
+         self._last_event_time = time.monotonic()
+         self._last_frame_time = self._last_event_time
+-        self.motor_guard.on_frame()
++        self.motor_guard.on_frame(frame[0])
+         self.motor_guard.observer.on_report(frame)
+ 
+         event_type = frame[0]
+diff --git a/custom_components/ha_onecontrol/manifest.json b/custom_components/ha_onecontrol/manifest.json
+index ee38272..caed779 100644
+--- a/custom_components/ha_onecontrol/manifest.json
++++ b/custom_components/ha_onecontrol/manifest.json
+@@ -33,5 +33,5 @@
+     "bleak-retry-connector>=3.1.0",
+     "ha-ble-pinning>=0.1.0,<1"
+   ],
+-  "version": "1.0.62+rvcc10"
++  "version": "1.0.62+rvcc11"
+ }
+diff --git a/custom_components/ha_onecontrol/motor_guard.py b/custom_components/ha_onecontrol/motor_guard.py
+index 6c7abdf..97e37ce 100644
+--- a/custom_components/ha_onecontrol/motor_guard.py
++++ b/custom_components/ha_onecontrol/motor_guard.py
+@@ -129,10 +129,10 @@ class MotorGuard:
+ 
+     # ── What the gateway tells us ─────────────────────────────────────
+ 
+-    def on_frame(self) -> None:
++    def on_frame(self, kind: int | None = None) -> None:
+         """Any complete message from the gateway."""
+         self._heard = time.monotonic()
+-        self.observer.on_frame()
++        self.observer.on_frame(kind)
+ 
+     def on_device_rows(self, frame: bytes) -> None:
+         """Keep each GetDevices row as raw bytes, to recognise hardware later.
+diff --git a/custom_components/ha_onecontrol/motor_validation.py b/custom_components/ha_onecontrol/motor_validation.py
+index 571fca4..d15e06a 100644
+--- a/custom_components/ha_onecontrol/motor_validation.py
++++ b/custom_components/ha_onecontrol/motor_validation.py
+@@ -16,8 +16,9 @@ every value read that way, and nothing decides anything by it.
+ 
+ from __future__ import annotations
+ 
++import asyncio
+ from collections import deque
+-from datetime import datetime, timezone
++from datetime import datetime, timedelta, timezone
+ import hashlib
+ import time
+ from typing import TYPE_CHECKING, Any
+@@ -45,6 +46,10 @@ _NAMES = {0x00: "stopped", 0xC0: "stopped", 0xC2: "extending", 0xC3: "retracting
+ 
+ _REPORTS = (0x0D, 0x0E)  # a motor's state report
+ SAMPLES = 80  # reports kept as they came, per run
++# Silences of the whole gateway from this length on are kept one by one.
++NOTED = {"running_s": 1.0, "at_rest_s": 3.0}
++TICK_S = 0.1  # how often Home Assistant's own delay is measured while a motor runs
++RECENT = 5  # finished runs that the awning sensors carry
+ _KINDS = 20  # different reports kept per motor at rest
+ 
+ 
+@@ -79,6 +84,9 @@ class MotorObserver:
+         # Longest time without any message from the gateway, at rest and while a motor runs.
+         self.silence = {"at_rest_s": 0.0, "running_s": 0.0}
+         self._frame_at: float | None = None
++        self.silences = {kind: deque(maxlen=100) for kind in NOTED}
++        self._due: float | None = None  # next tick, while a motor runs
++        self._late = 0.0  # how late Home Assistant itself was since the last message
+         self.links_lost = 0
+         self.fingerprints: dict[str, int] = {}  # value -> connections it was seen on
+         self._seen_now: set[str] = set()
+@@ -104,13 +112,53 @@ class MotorObserver:
+             if len(run["supply"]) < SAMPLES:
+                 run["supply"].append({"s": round(now - run["_start"], 3), **self._supply})
+ 
+-    def on_frame(self) -> None:
++    def on_frame(self, kind: int | None = None) -> None:
+         now = time.monotonic()
+-        if self._frame_at is not None:
+-            kind = "running_s" if self._open else "at_rest_s"
+-            self.silence[kind] = max(self.silence[kind], round(now - self._frame_at, 3))
++        self._heard(now, "unknown" if kind is None else f"message 0x{kind:02x}")
+         self._frame_at = now
+ 
++    def _heard(self, now: float, ended_by: str) -> None:
++        """Something ended the silence since the last message."""
++        since, late = self._frame_at, self._late
++        self._late = 0.0
++        if since is None:
++            return
++        if self._due is not None:  # a tick that is still waiting behind this message
++            late = max(late, now - self._due)
++        seconds, kind = round(now - since, 3), "running_s" if self._open else "at_rest_s"
++        self.silence[kind] = max(self.silence[kind], seconds)
++        for run in self._open.values():
++            run["longest_silence_s"] = max(run["longest_silence_s"], seconds)
++        if seconds < NOTED[kind]:
++            return
++        ended = datetime.now(timezone.utc)
++        self.silences[kind].append({
++            "from": (ended - timedelta(seconds=seconds)).isoformat(timespec="milliseconds"),
++            "to": ended.isoformat(timespec="milliseconds"),
++            "seconds": seconds,
++            # Below 0: the silence began before the gateway reported the start.
++            "motors": [
++                {"device": run["device"], "state": run["state"], "s_into_run": round(since - run["_start"], 3)}
++                for run in self._open.values()
++            ],
++            "ended_by": ended_by,
++            # Near the length of the silence: Home Assistant was busy, not the gateway silent.
++            "home_assistant_late_s": round(late, 3) if self._due is not None else None,
++        })
++
++    def _tick(self) -> None:
++        now = time.monotonic()
++        if self._due is not None:
++            self._late = max(self._late, now - self._due)
++        self._due = None
++        if self._open:
++            try:
++                loop = asyncio.get_running_loop()
++            except RuntimeError:
++                return
++            self._due = now + TICK_S
++            loop.call_later(TICK_S, self._tick)
++
+     def on_status(self, table_id: int, device_id: int, status: int) -> None:
+         address, now = (table_id, device_id), time.monotonic()
+         before = self._state.get(address)
+@@ -139,7 +187,7 @@ class MotorObserver:
+             rested = self._stopped_at.pop(address, None)
+             self._open[address] = {
+                 "device": _label(address), "state": name, "at": _now(), "reports": 1,
+-                "longest_gap_s": 0.0, "_start": now, "_last": now,
++                "longest_gap_s": 0.0, "longest_silence_s": 0.0, "_start": now, "_last": now,
+                 # Without a "stopped" just before, the start was not seen.
+                 "start_seen": before is not None and before[0] in mg.STOPPED,
+                 # Since this motor's last run that ended with "stopped". None: not seen.
+@@ -149,6 +197,8 @@ class MotorObserver:
+             if self._supply is not None:  # from before the start, so without a time
+                 self._open[address]["supply"].append({"s": None, **self._supply})
+             self._sample(self._open[address], report, now)
++            if self._due is None:
++                self._tick()
+ 
+     @staticmethod
+     def _sample(run: dict[str, Any], report: bytes | None, now: float) -> None:
+@@ -173,6 +223,7 @@ class MotorObserver:
+         """What a motor does from here on is not known."""
+         now = time.monotonic()
+         self.links_lost += 1
++        self._heard(now, "link lost")
+         self.changes.append({"at": _now(), "device": None, "state": "link lost"})
+         for address in list(self._open):
+             self._close(address, "link lost, real end not known", now)
+@@ -182,6 +233,21 @@ class MotorObserver:
+         self._frame_at = None
+         self._seen_now.clear()
+ 
++    def recent(self, table_id: int, device_id: int) -> list[dict[str, Any]]:
++        """The latest finished runs of one motor, small enough for an entity. Oldest first."""
++        mine = [run for run in self.runs if run["device"] == _label((table_id, device_id))]
++        return [
++            {
++                "at": run["at"], "state": run["state"], "seconds": run["seconds"], "ended_by": run["ended_by"],
++                "start_seen": run["start_seen"], "rested_s": run["rested_s"],
++                "longest_gap_s": run["longest_gap_s"], "longest_silence_s": run["longest_silence_s"],
++                "amps_unverified": [[at, amps] for at, amps, _fault in run["unverified"]],
++                "fault_codes_unverified": sorted({fault for _at, _amps, fault in run["unverified"] if fault}),
++                "volts": [[one["s"], round(one["volts"], 3)] for one in run["supply"] if one["volts"] is not None],
++            }
++            for run in mine[-RECENT:]
++        ]
++
+     def report(self) -> dict[str, Any]:
+         return {
+             "links_lost": self.links_lost,
+@@ -189,6 +255,7 @@ class MotorObserver:
+             # A STOP can only be confirmed if a motor at rest keeps reporting.
+             "reports_at_rest": dict(self.idle),
+             "longest_silence": dict(self.silence),
++            "silences": {kind: list(ones) for kind, ones in self.silences.items()},
+             "report_lengths": dict(self.lengths),
+             # Everything from the state byte on: state, position, and what nobody has confirmed here.
+             "reports_at_rest_as_received": {motor: dict(kinds) for motor, kinds in self.at_rest.items()},
+diff --git a/custom_components/ha_onecontrol/sensor.py b/custom_components/ha_onecontrol/sensor.py
+index 4b9b085..f042a9d 100644
+--- a/custom_components/ha_onecontrol/sensor.py
++++ b/custom_components/ha_onecontrol/sensor.py
+@@ -44,6 +44,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
+ from .const import DOMAIN
+ from .coordinator import MetadataCommitted, OneControlCoordinator
+ from .entity import DeviceEntityAdder, OneControlDeviceEntity
++from .motor_guard import ROLE_ADDRESS
+ from .protocol.events import CoverStatus, GeneratorStatus, HourMeter, LevelerStatus, TankAlert, TankLevel
+ 
+ _LOGGER = logging.getLogger(__name__)
+@@ -618,6 +619,7 @@ class OneControlCoverStateSensor(OneControlDeviceEntity, _OneControlSensorBase):
+     """
+ 
+     _attr_icon = "mdi:blinds-horizontal"
++    _unrecorded_attributes = frozenset({"recent_runs"})  # not for Home Assistant's database
+ 
+     def __init__(
+         self,
+@@ -653,6 +655,8 @@ class OneControlCoverStateSensor(OneControlDeviceEntity, _OneControlSensorBase):
+         }
+         if cov.position is not None:
+             attrs["position"] = cov.position
++        if (self._table_id, self._device_id) in ROLE_ADDRESS.values():  # the two awnings only
++            attrs["recent_runs"] = self.coordinator.motor_guard.observer.recent(self._table_id, self._device_id)
+         return attrs
+ 
+     async def async_will_remove_from_hass(self) -> None:
+diff --git a/tests/fixtures/a15_runs.json b/tests/fixtures/a15_runs.json
+new file mode 100644
+index 0000000..ec5420b
+--- /dev/null
++++ b/tests/fixtures/a15_runs.json
+@@ -0,0 +1,12 @@
++[
++  {"device": "04:07", "state": "extending", "at": "2026-12-31T19:11:02.213+00:00", "seconds": 23.382, "rested_s": null, "longest_gap_s": 4.051, "start_seen": true, "ended_by": "stopped", "reports": [[0.0, "c2ff00050000"], [0.191, "c2ff047b0000"], [0.462, "c2ff02af0000"], [2.563, "c2ff01f80000"], [6.554, "c2ff01d00000"], [10.601, "c2ff01ab0000"], [14.652, "c2ff01950000"], [18.673, "c2ff01810000"], [22.693, "c2ff01300000"], [23.382, "c0ff01070000"]], "volts": [[null, 14.125], [0.041, 14.125], [1.543, 14.0], [3.043, 14.0], [4.541, 14.0], [6.041, 14.0], [7.546, 14.0], [9.043, 14.0], [10.549, 14.0], [12.074, 14.0], [13.574, 14.0], [15.074, 14.0], [16.574, 14.0], [18.074, 14.0], [19.603, 14.0], [21.073, 14.0], [22.574, 14.0]]},
++  {"device": "04:07", "state": "retracting", "at": "2026-12-31T19:11:32.137+00:00", "seconds": 29.738, "rested_s": 6.5, "longest_gap_s": 4.652, "start_seen": true, "ended_by": "stopped", "reports": [[0.0, "c3ff00050000"], [0.269, "c3ff05ba0000"], [0.539, "c3ff06110000"], [0.928, "c3ff05df0000"], [1.26, "c3ff060f0000"], [1.758, "c3ff05f30000"], [3.899, "c3ff04fc0000"], [4.171, "c3ff051f0000"], [5.818, "c3ff04e80000"], [6.1, "c3ff05060000"], [6.361, "c3ff04cf0000"], [10.44, "c3ff04a90000"], [14.44, "c3ff04620000"], [18.42, "c3ff04330000"], [23.072, "c3ff03f40000"], [23.454, "c3ff04040000"], [23.527, "c3ff03f80000"], [23.537, "c3ff040b0000"], [23.668, "c3ff03ff0000"], [27.242, "c3ff02f80000"], [27.599, "c3ff03020000"], [28.92, "c3ff04620000"], [29.19, "c3ff0a0f0000"], [29.459, "c3ff102b0000"], [29.738, "c0ff029f0000"]], "volts": [[null, 14.125], [0.18, 14.125], [1.71, 13.8125], [3.181, 13.875], [4.681, 13.875], [6.188, 13.875], [7.677, 13.875], [9.18, 13.875], [10.686, 13.875], [12.183, 13.875], [13.71, 13.9375], [15.211, 13.9375], [16.71, 13.875], [18.22, 13.9375], [19.711, 13.9375], [23.07, 13.9375], [23.256, 13.9375], [24.21, 13.9375], [25.741, 13.9375], [27.238, 13.9375], [28.738, 13.9375]]},
++  {"device": "04:07", "state": "extending", "at": "2026-12-31T19:12:05.348+00:00", "seconds": 23.339, "rested_s": 3.5, "longest_gap_s": 4.049, "start_seen": true, "ended_by": "stopped", "reports": [[0.0, "c2ff00050000"], [0.269, "c2ff03fb0000"], [0.625, "c2ff01aa0000"], [1.804, "c2ff02180000"], [2.37, "c2ff01d40000"], [6.419, "c2ff018c0000"], [10.439, "c2ff018f0000"], [14.459, "c2ff017d0000"], [18.48, "c2ff01570000"], [22.497, "c2ff01270000"], [23.099, "c2ff00fa0000"], [23.339, "c0ff00170000"]], "volts": [[null, 14.125], [0.029, 14.125], [1.529, 14.0], [3.254, 14.0], [4.547, 14.0], [6.038, 14.0], [7.56, 14.0], [9.059, 14.0], [10.577, 14.0], [12.059, 14.0], [13.559, 14.0], [15.059, 14.0], [16.567, 14.0], [18.058, 14.0], [19.559, 14.0], [21.669, 14.0625], [22.617, 14.0]]},
++  {"device": "04:07", "state": "retracting", "at": "2026-12-31T19:12:33.667+00:00", "seconds": 29.909, "rested_s": 5.0, "longest_gap_s": 4.252, "start_seen": true, "ended_by": "stopped", "reports": [[0.0, "c3ff00de0000"], [0.259, "c3ff05fb0000"], [0.992, "c3ff06120000"], [1.62, "c3ff05f70000"], [5.872, "c3ff058e0000"], [5.938, "c3ff04ff0000"], [6.392, "c3ff056e0000"], [6.722, "c3ff04fe0000"], [7.156, "c3ff05060000"], [7.41, "c3ff04f70000"], [7.986, "c3ff050d0000"], [8.25, "c3ff04f00000"], [8.589, "c3ff051d0000"], [8.76, "c3ff04f10000"], [9.042, "c3ff05370000"], [9.601, "c3ff04e80000"], [9.948, "c3ff05000000"], [10.201, "c3ff04d70000"], [12.378, "c3ff05000000"], [12.512, "c3ff04d10000"], [12.779, "c3ff05070000"], [13.299, "c3ff04f80000"], [17.342, "c3ff04990000"], [21.391, "c3ff04300000"], [21.636, "c3ff03ff0000"], [23.56, "c3ff04020000"], [24.119, "c3ff03fc0000"], [27.541, "c3ff02ff0000"], [27.823, "c3ff031c0000"], [29.139, "c3ff042b0000"], [29.399, "c3ff08eb0000"], [29.671, "c3ff0f8d0000"], [29.909, "c0ff05a00000"]], "volts": [[null, 14.125], [0.311, 14.0625], [1.771, 13.8125], [3.312, 13.8125], [4.771, 13.8125], [6.397, 13.8125], [7.771, 13.875], [9.3, 13.875], [10.801, 13.875], [12.384, 13.875], [13.799, 13.875], [15.301, 13.875], [16.8, 13.875], [18.301, 13.875], [19.831, 13.875], [21.31, 13.9375], [22.83, 13.9375], [24.332, 13.875], [25.831, 13.9375], [27.331, 13.9375], [29.071, 13.9375]]},
++  {"device": "04:06", "state": "extending", "at": "2026-12-31T19:13:07.592+00:00", "seconds": 23.765, "rested_s": null, "longest_gap_s": 4.052, "start_seen": true, "ended_by": "stopped", "reports": [[0.0, "c2ff00050000"], [0.317, "c2ff057a0000"], [0.903, "c2ff02bf0000"], [4.385, "c2ff02060000"], [4.716, "c2ff01ff0000"], [8.735, "c2ff01e20000"], [12.754, "c2ff01cc0000"], [16.806, "c2ff01c90000"], [20.793, "c2ff01ca0000"], [23.765, "c0ff00f30000"]], "volts": [[null, 14.125], [0.924, 14.0], [2.469, 14.0], [3.935, 14.0], [5.435, 14.0], [6.935, 14.0], [8.436, 14.0], [10.46, 14.0], [11.433, 14.0], [12.934, 14.0], [14.436, 14.0], [15.945, 14.0], [17.467, 14.0], [18.934, 14.0], [20.463, 13.9375], [21.97, 14.0], [23.465, 14.0]]},
++  {"device": "04:06", "state": "retracting", "at": "2026-12-31T19:13:35.946+00:00", "seconds": 13.113, "rested_s": 4.6, "longest_gap_s": 4.106, "start_seen": true, "ended_by": "stopped", "reports": [[0.0, "c3ff00050000"], [0.272, "c3ff053f0000"], [4.378, "c3ff05920000"], [8.341, "c3ff05650000"], [12.362, "c3ff05200000"], [13.113, "c0ff02d90000"]], "volts": [[null, 14.125], [1.111, 13.8125], [2.612, 13.8125], [4.373, 13.8125], [5.643, 13.8125], [7.141, 13.8125], [8.642, 13.75], [10.202, 13.8125], [11.673, 13.8125]]},
++  {"device": "04:06", "state": "retracting", "at": "2026-12-31T19:13:49.333+00:00", "seconds": 17.696, "rested_s": 0.3, "longest_gap_s": 3.615, "start_seen": true, "ended_by": "stopped", "reports": [[0.0, "c3ff001a0000"], [0.237, "c3ff05820000"], [0.744, "c3ff04fb0000"], [1.196, "c3ff05080000"], [2.298, "c3ff04f50000"], [2.996, "c3ff05110000"], [3.684, "c3ff04f30000"], [7.298, "c3ff04750000"], [9.536, "c3ff03ff0000"], [9.896, "c3ff04020000"], [10.143, "c3ff03f70000"], [10.466, "c3ff04000000"], [10.705, "c3ff03c20000"], [13.706, "c3ff02ff0000"], [15.547, "c3ff030c0000"], [16.614, "c3ff04030000"], [16.886, "c3ff09040000"], [17.157, "c3ff105b0000"], [17.426, "c3ff11300000"], [17.696, "c0ff012a0000"]], "volts": [[null, 13.875], [1.256, 13.8125], [3.004, 13.8125], [4.256, 13.8125], [5.785, 13.875], [7.286, 13.8125], [8.838, 13.875], [10.287, 13.875], [11.786, 13.875], [13.286, 13.9375], [14.846, 13.9375], [16.284, 13.9375]]},
++  {"device": "04:06", "state": "extending", "at": "2026-12-31T19:14:08.347+00:00", "seconds": 23.193, "rested_s": 1.3, "longest_gap_s": 4.082, "start_seen": true, "ended_by": "stopped", "reports": [[0.0, "c2ff00050000"], [0.96, "c2ff04ad0000"], [0.971, "c2ff01e40000"], [4.562, "c2ff01860000"], [8.644, "c2ff01990000"], [12.663, "c2ff01940000"], [16.712, "c2ff01830000"], [20.703, "c2ff01ad0000"], [23.193, "c0ff014c0000"]], "volts": [[null, 13.375], [0.963, 14.0625], [1.832, 14.0], [3.3, 14.0], [4.803, 14.0], [6.301, 14.0], [7.804, 14.0], [9.302, 14.0], [10.832, 14.0], [12.302, 14.0], [13.817, 14.0], [15.332, 14.0], [17.05, 14.0], [18.332, 14.0], [19.833, 14.0], [21.332, 14.0], [22.832, 14.0]]},
++  {"device": "04:06", "state": "retracting", "at": "2026-12-31T19:14:33.940+00:00", "seconds": 0.987, "rested_s": 2.4, "longest_gap_s": 0.687, "start_seen": true, "ended_by": "stopped", "reports": [[0.0, "c3ff00050000"], [0.3, "c3ff05350000"], [0.987, "c0ff039e0000"]], "volts": [[null, 14.125], [0.269, 14.125]]},
++  {"device": "04:06", "state": "retracting", "at": "2026-12-31T19:14:35.353+00:00", "seconds": 28.407, "rested_s": 0.4, "longest_gap_s": 4.053, "start_seen": true, "ended_by": "stopped", "reports": [[0.0, "c3ff00230000"], [0.376, "c3ff060a0000"], [0.394, "c3ff05820000"], [1.946, "c3ff04fe0000"], [2.215, "c3ff05400000"], [3.326, "c3ff04fc0000"], [4.045, "c3ff05130000"], [4.375, "c3ff04f40000"], [4.946, "c3ff050c0000"], [5.425, "c3ff04f50000"], [6.625, "c3ff05070000"], [7.18, "c3ff04fa0000"], [7.885, "c3ff05000000"], [8.185, "c3ff04e30000"], [8.906, "c3ff05090000"], [9.175, "c3ff04e00000"], [13.194, "c3ff04740000"], [17.247, "c3ff04470000"], [18.573, "c3ff03fa0000"], [18.967, "c3ff04070000"], [19.199, "c3ff03f60000"], [23.246, "c3ff03230000"], [23.665, "c3ff02fc0000"], [26.889, "c3ff03030000"], [27.598, "c3ff04200000"], [27.896, "c3ff0d200000"], [28.167, "c3ff10be0000"], [28.407, "c0ff00ae0000"]], "volts": [[null, 14.125], [0.384, 13.875], [1.857, 13.875], [3.343, 13.875], [4.855, 13.875], [6.429, 13.875], [7.856, 13.875], [9.386, 13.875], [11.037, 13.875], [12.355, 13.875], [13.855, 13.875], [15.386, 13.875], [16.865, 13.875], [18.386, 13.875], [19.886, 13.9375], [21.939, 13.9375], [22.943, 13.9375], [24.387, 14.0], [25.916, 14.0], [27.416, 13.9375]]}
++]
+diff --git a/tests/test_a15_measurements.py b/tests/test_a15_measurements.py
+new file mode 100644
+index 0000000..376b06a
+--- /dev/null
++++ b/tests/test_a15_measurements.py
+@@ -0,0 +1,337 @@
++"""A15 with rvcc10 on 2026-12-31: motor load, two short stops, and a silent gateway.
++
++The tests at the end replay the complete reports from the diagnostics file.  The others use
++its main figures and fill in the rest plainly.  Simulated clock and gateway only.
++"""
++
++from __future__ import annotations
++
++import asyncio
++import json
++from pathlib import Path
++
++import pytest
++
++from custom_components.ha_onecontrol import motor_guard as mg, motor_validation as mv
++from custom_components.ha_onecontrol.motor_guard import MotorDenied
++
++from .test_factory_switches import Finger, gaps, status
++from .test_motor_guard import FRONT, REAR, SLIDE, T, approve, denied, rig, run  # noqa: F401
++from .test_motor_reports import EXTEND, RETRACT, STOPPED, frame, quiet, report, supply  # noqa: F401
++
++# Retractions to the end: motor, highest amps, that report before "stopped" in seconds.
++ENDS = [(FRONT, 16.17, 0.279), (FRONT, 15.55, 0.238), (REAR, 17.19, 0.270), (REAR, 16.74, 0.240)]
++# The switch let go by accident, rear awning retracting: ran, stood still, ran on, last amps before.
++SHORT_STOPS = [(13.113, 0.274, 17.696, 5.12), (0.987, 0.426, 28.407, 5.21)]
++VOLTS = (13.75, 14.125)
++LONGEST_GAP, LONGEST_SILENCE = 4.652, 2.366
++LINKS_LOST, REPORTS, COMMANDS = 0, 156, 0
++
++
++@pytest.mark.parametrize(("motor", "amps", "before"), ENDS)
++def test_the_load_at_the_end_is_kept(rig, motor, amps, before) -> None:  # noqa: F811
++    async def go():
++        send = rig.c._process_frame
++        send(supply(VOLTS[1]))
++        send(frame(motor, STOPPED))
++        send(frame(motor, RETRACT, 5.1))
++        await asyncio.sleep(4)
++        send(supply(VOLTS[0]))
++        send(frame(motor, RETRACT, amps))
++        await asyncio.sleep(before)
++        send(frame(motor, STOPPED))
++
++    run(go())
++    one = rig.c.motor_guard.observer.recent(T, motor)[-1]
++    assert one["amps_unverified"][1] == [4.0, pytest.approx(amps, abs=0.003)]
++    assert one["amps_unverified"][-1] == [pytest.approx(4 + before), 0.0]
++    assert one["volts"] == [[None, 14.125], [4.0, 13.75]]
++    assert (one["state"], one["ended_by"]) == ("retracting", "stopped")  # nothing more is said about where it is
++    assert rig.writes == []
++
++
++@pytest.mark.parametrize(("ran", "still", "on", "amps"), SHORT_STOPS)
++def test_a_short_stop_makes_two_runs(rig, ran, still, on, amps) -> None:  # noqa: F811
++    async def go():
++        send = rig.c._process_frame
++        send(frame(REAR, STOPPED))
++        for seconds in (ran, on):
++            send(frame(REAR, RETRACT, amps))
++            await asyncio.sleep(seconds)
++            send(frame(REAR, STOPPED))
++            await asyncio.sleep(still)
++
++    run(go())
++    first, second = rig.c.motor_guard.observer.recent(T, REAR)
++    assert (first["seconds"], second["seconds"]) == (pytest.approx(ran, abs=0.002), pytest.approx(on, abs=0.002))
++    assert second["rested_s"] == round(still, 1) and second["start_seen"]
++
++
++@pytest.mark.parametrize(("ran", "still", "on", "amps"), SHORT_STOPS)
++def test_a_hold_would_end_at_the_short_stop(rig, monkeypatch, ran, still, on, amps) -> None:  # noqa: F811
++    """The report of the stop came, so a hold ends there and does not go on by itself."""
++    approve(rig, monkeypatch)
++    finger = Finger(rig, REAR)
++
++    async def go():
++        held = asyncio.ensure_future(finger.hold(ran + 5))
++        await asyncio.sleep(0.1)
++        for gap in [1.0] * int(ran) + [ran % 1]:
++            status(rig, REAR, RETRACT)
++            await asyncio.sleep(gap)
++        status(rig, REAR, STOPPED)
++        stopped = asyncio.get_running_loop().time()
++        await asyncio.sleep(still)
++        status(rig, REAR, RETRACT)  # the motor runs on, whoever does it
++        await asyncio.wait({held})
++        assert isinstance(held.exception(), MotorDenied) and rig.moves(0x80)
++        assert finger.last(0x83) <= stopped + 0.01
++
++    run(go())
++
++
++async def _talk(rig, seconds: float, motor: int) -> None:  # noqa: F811
++    """The gateway says something every 0.4 s, now and then about the motor."""
++    for n in range(round(seconds / 0.4)):
++        rig.c.motor_guard.on_frame(0x06)
++        if n % 5 == 0:
++            status(rig, motor, RETRACT)
++        await asyncio.sleep(0.4)
++
++
++@pytest.mark.parametrize("motor", [FRONT, REAR])
++def test_the_measured_silence_would_end_a_hold(rig, monkeypatch, caplog, motor) -> None:  # noqa: F811
++    """2.366 s without any message, with the motor running all the time: the limit of 1.5 s ends the hold.
++
++    That is the safe side. The limit is not changed.
++    """
++    assert mg.ANSWER_S == 1.5 < LONGEST_SILENCE
++    approve(rig, monkeypatch)
++    finger = Finger(rig, motor)
++    finger.quiet = True
++
++    async def go():
++        clock = asyncio.get_running_loop().time
++        held = asyncio.ensure_future(finger.hold(20))
++        await asyncio.sleep(0.05)
++        await _talk(rig, 6, motor)
++        last = clock() - 0.4
++        assert not held.done()
++        await asyncio.sleep(LONGEST_SILENCE - 0.4)
++        assert held.done() and "the gateway has gone silent" in caplog.text
++        assert mg.ANSWER_S - 0.6 <= finger.last(0x83) - last <= mg.ANSWER_S + 0.1
++        first_stop = min(t for t, r in rig.writes if r[5] == 0x80)
++        assert first_stop - last <= mg.ANSWER_S + 0.1  # before the gateway is heard again
++        moves = len(rig.moves(0x83))
++        await _talk(rig, 4, motor)  # it comes back, and says the awning still retracts
++        assert len(rig.moves(0x83)) == moves and rig.c.motor_guard._debts
++        with pytest.raises(MotorDenied):
++            await rig.c.async_cover_hold(T, motor, 2, 1.0)  # nothing goes on until the STOP is confirmed
++        status(rig, motor, STOPPED)
++        await asyncio.sleep(5)
++        status(rig, motor, STOPPED)
++        await asyncio.sleep(0.1)
++        assert not rig.c.motor_guard._debts
++
++    run(go())
++
++
++@pytest.mark.parametrize("silence", [0.39, 1.0, 1.4])
++def test_a_shorter_silence_does_not_end_a_hold(rig, monkeypatch, silence) -> None:  # noqa: F811
++    approve(rig, monkeypatch)
++    finger = Finger(rig, REAR)
++    finger.quiet = True
++
++    async def go():
++        held = asyncio.ensure_future(finger.hold(10))
++        await asyncio.sleep(0.05)
++        await _talk(rig, 4, REAR)
++        await asyncio.sleep(silence - 0.4)
++        await _talk(rig, 3, REAR)
++        assert not held.done() and not rig.moves(0x80)
++        await asyncio.wait({held})
++
++    run(go())
++
++
++@pytest.mark.parametrize(("quiet_for", "error"), [(LONGEST_SILENCE, False), (3.2, True)])
++def test_a_stop_in_the_middle_of_the_silence(rig, monkeypatch, quiet_for, error) -> None:  # noqa: F811
++    """The STOP is sent at once.  Its answer comes only with the end of the silence, 0.6 s before the deadline."""
++    approve(rig, monkeypatch)
++    guard = rig.c.motor_guard
++
++    async def go():
++        loop = asyncio.get_running_loop()
++        silent = [False]
++
++        async def write(_uuid, _data, response=False) -> None:
++            raw = rig.last_raw
++            rig.writes.append((loop.time(), raw))
++            if raw[5] == 0x80 and not silent[0]:
++                guard.on_answer(bytes([2, raw[0], raw[1], 0x81]))
++
++        rig.c._client.write_gatt_char = write
++        await rig.c.async_cover_hold(T, REAR, 2, 1.0)
++        await asyncio.sleep(0.1)
++        status(rig, REAR, RETRACT)
++        silent[0], pressed = True, loop.time()
++        stop = asyncio.ensure_future(rig.c.async_cover(T, REAR, 0))
++        await asyncio.sleep(0.01)
++        assert min(t for t, r in rig.writes if r[5] == 0x80) - pressed < 0.01
++        await asyncio.sleep(quiet_for)
++        silent[0] = False
++        await asyncio.sleep(0.5)
++        assert (stop.done() and stop.exception() is not None) == error
++        await asyncio.sleep(2)
++        status(rig, REAR, STOPPED)
++        await asyncio.wait({stop})
++        assert (stop.exception() is not None) == error
++
++    run(go())
++
++
++# ── The new list of silences ──────────────────────────────────────────────
++
++
++def test_a_silence_is_written_down_with_motor_and_direction(rig) -> None:  # noqa: F811
++    async def go():
++        send = rig.c._process_frame
++        send(frame(REAR, STOPPED))
++        await asyncio.sleep(2.9)  # short of the limit at rest
++        send(frame(REAR, RETRACT, 5.1))
++        await asyncio.sleep(0.9)
++        send(supply(13.9))
++        await asyncio.sleep(LONGEST_SILENCE)
++        send(frame(REAR, RETRACT, 5.1))
++        await asyncio.sleep(0.5)
++        send(frame(REAR, STOPPED))
++        await asyncio.sleep(3.5)
++        send(supply(13.9))
++
++    run(go())
++    found = report(rig)["silences"]
++    one, = found["running_s"]
++    assert (one["seconds"], one["ended_by"]) == (LONGEST_SILENCE, "message 0x0e")
++    assert one["motors"] == [{"device": "04:06", "state": "retracting", "s_into_run": 0.9}]
++    assert one["home_assistant_late_s"] < 0.1 and one["from"] < one["to"]
++    rest, = found["at_rest_s"]
++    assert (rest["seconds"], rest["motors"], rest["home_assistant_late_s"]) == (3.5, [], None)
++    assert report(rig)["runs"][0]["longest_silence_s"] == LONGEST_SILENCE
++
++
++def test_a_busy_home_assistant_is_told_apart(rig) -> None:  # noqa: F811
++    """The same silence, but this time nothing in Home Assistant could run."""
++
++    async def go():
++        send = rig.c._process_frame
++        send(frame(REAR, STOPPED))
++        send(frame(REAR, RETRACT))
++        await asyncio.sleep(0.9)
++        send(supply(13.9))
++        asyncio.get_running_loop().now += LONGEST_SILENCE
++        send(frame(REAR, RETRACT))
++        send(frame(REAR, STOPPED))
++
++    run(go())
++    one, = report(rig)["silences"]["running_s"]
++    assert one["seconds"] == LONGEST_SILENCE and one["home_assistant_late_s"] > LONGEST_SILENCE - 0.2
++
++
++def test_a_silence_before_a_lost_link_counts(rig) -> None:  # noqa: F811
++    async def go():
++        rig.c._process_frame(frame(FRONT, STOPPED))
++        rig.c._process_frame(frame(FRONT, EXTEND))
++        await asyncio.sleep(6)
++        rig.c.motor_guard.observer.on_link_lost()
++
++    run(go())
++    one, = report(rig)["silences"]["running_s"]
++    assert (one["seconds"], one["ended_by"], one["motors"][0]["state"]) == (6.0, "link lost", "extending")
++
++
++def test_only_the_latest_runs_of_that_motor_go_to_the_sensor(rig) -> None:  # noqa: F811
++    async def go():
++        for motor in (FRONT, SLIDE):
++            rig.c._process_frame(frame(motor, STOPPED))
++        for n in range(8):
++            for motor in (FRONT, SLIDE):
++                rig.c._process_frame(frame(motor, EXTEND, n))
++                await asyncio.sleep(1 + n)
++                rig.c._process_frame(frame(motor, STOPPED))
++
++    run(go())
++    found = rig.c.motor_guard.observer.recent(T, FRONT)
++    assert [one["seconds"] for one in found] == [4.0, 5.0, 6.0, 7.0, 8.0] and len(found) == mv.RECENT
++
++
++def test_the_longest_gap_fits_the_limit() -> None:
++    assert LONGEST_GAP < 4.781 < mg.MOVING_S
++    assert sum(gaps(30, 20, LONGEST_GAP, "middle")) == pytest.approx(30)
++
++
++# ── The complete file ─────────────────────────────────────────────────────
++
++RUNS = json.loads((Path(__file__).parent / "fixtures" / "a15_runs.json").read_text())
++
++
++async def _replay(rig, one: dict, extra: tuple = ()) -> None:  # noqa: F811
++    """Every message of one run at the time it came.  extra: moments with a message of another kind."""
++    motor, clock = int(one["device"][3:], 16), asyncio.get_running_loop().time
++    todo = [(t, 1, bytes([0x0E, T, motor]) + bytes.fromhex(raw)) for t, raw in one["reports"]]
++    todo += [(t, 0, supply(v)) for t, v in one["volts"] if t is not None] + [(t, 0, None) for t in extra]
++    start = clock()
++    for at, _, raw in sorted(todo, key=lambda x: x[:2]):
++        await asyncio.sleep(max(0.0, start + at - clock()))
++        rig.c.motor_guard.on_frame(0x06) if raw is None else rig.c._process_frame(raw)
++
++
++def test_the_whole_session_reads_the_same_again(rig) -> None:  # noqa: F811
++    async def go():
++        for motor in (FRONT, REAR):
++            rig.c._process_frame(frame(motor, STOPPED))
++        for one in RUNS:
++            await asyncio.sleep(one["rested_s"] or 4)
++            await _replay(rig, one)
++
++    run(go())
++    found = report(rig)["runs"]
++    assert sum(r["reports"] for r in found) == REPORTS and len(found) == len(RUNS) == 10
++    for seen, was in zip(found, RUNS):
++        assert [seen[k] for k in ("device", "state", "ended_by")] == [was[k] for k in ("device", "state", "ended_by")]
++        assert seen["seconds"] == pytest.approx(was["seconds"], abs=0.002)
++        assert seen["longest_gap_s"] == pytest.approx(was["longest_gap_s"], abs=0.002) and seen["longest_gap_s"] < mg.MOVING_S
++        assert [x for _, x in seen["as_received"]] == [x for _, x in was["reports"]]
++        assert all(fault == 0 for _, _, fault in seen["unverified"])
++    assert max(r["longest_gap_s"] for r in found) == pytest.approx(LONGEST_GAP, abs=0.002)
++    assert rig.writes == []
++
++
++def test_where_the_long_silence_was(rig) -> None:  # noqa: F811
++    """Only one place in the ten runs has room for 2.366 s: the first retraction of the front awning.
++
++    It ended with a voltage message 23.070 s into the run, so the last message before was at 20.704 s.
++    """
++    room = []
++    for one in RUNS:
++        times = sorted([t for t, _ in one["reports"]] + [t for t, _ in one["volts"] if t is not None])
++        room += [(one, a, b) for a, b in zip(times, times[1:]) if b - a >= LONGEST_SILENCE]
++    (one, before, end), = room
++    assert (one["device"], one["state"], before, end) == ("04:07", "retracting", 19.711, 23.07)
++
++    async def go():
++        rig.c._process_frame(frame(FRONT, STOPPED))
++        await _replay(rig, one, extra=(end - LONGEST_SILENCE,))
++
++    run(go())
++    longest = max(report(rig)["silences"]["running_s"], key=lambda s: s["seconds"])
++    assert (longest["seconds"], longest["ended_by"]) == (pytest.approx(LONGEST_SILENCE, abs=0.002), "message 0x07")
++    assert longest["motors"] == [{"device": "04:07", "state": "retracting", "s_into_run": pytest.approx(20.7, abs=0.05)}]
++
++
++def test_the_messages_of_the_silence_were_late_and_not_lost() -> None:
++    """The voltage comes every 1.5 s.  None is missing, but two came late, and then all is on time again."""
++    one = RUNS[1]
++    times = [t for t, _ in one["volts"] if t is not None]
++    late = [t - times[0] - 1.5 * n for n, t in enumerate(times)]
++    assert [n for n, x in enumerate(late) if x > 0.1] == [14, 15]
++    assert late[14] == pytest.approx(1.89, abs=0.01) and late[15] == pytest.approx(0.576, abs=0.01)
+-- 
+2.43.0
+
