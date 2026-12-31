@@ -1,0 +1,125 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RVCC <rvcc@localhost>
+Date: Thu, 31 Dec 2026 16:22:32 +0000
+Subject: [PATCH] Tests: the whole travel with the factory switches
+
+---
+ tests/test_factory_switches.py  | 21 ++++++++++++++------
+ tests/test_recorded_commands.py | 35 ++++++++++++++++++++++++++++-----
+ 2 files changed, 45 insertions(+), 11 deletions(-)
+
+diff --git a/tests/test_factory_switches.py b/tests/test_factory_switches.py
+index 7ce005a..11477b0 100644
+--- a/tests/test_factory_switches.py
++++ b/tests/test_factory_switches.py
+@@ -23,7 +23,15 @@ RUNS = [  # motor, state, seconds, reports, longest gap
+     (REAR, EXTEND, 4.261, 5, 2.210),
+     (REAR, RETRACT, 5.616, 9, 1.625),
+ ]
+-RETRACTIONS = [one for one in RUNS if one[1] == RETRACT]
++FULL_RUNS = [  # the whole travel, later the same day (A14)
++    (FRONT, EXTEND, 26.519, 17, 4.291),
++    (FRONT, RETRACT, 33.629, 28, 4.148),
++    (REAR, EXTEND, 26.412, 13, 4.050),
++    (REAR, RETRACT, 33.738, 30, 4.781),
++]
++LONGEST = max(one[4] for one in RUNS + FULL_RUNS)
++AT_REST = 5.179  # the longest silence of a motor at rest
++RETRACTIONS = [one for one in RUNS + FULL_RUNS if one[1] == RETRACT]
+ 
+ 
+ def gaps(seconds: float, reports: int, longest: float, place: str) -> list[float]:
+@@ -35,6 +43,7 @@ def gaps(seconds: float, reports: int, longest: float, place: str) -> list[float
+ 
+ 
+ def status(rig, motor: int, state: int) -> None:  # noqa: F811
++    rig.c._last_event_time = asyncio.get_running_loop().time()  # as the coordinator does for every event
+     rig.c.motor_guard.on_status(T, motor, state)
+ 
+ 
+@@ -46,13 +55,13 @@ async def play(rig, motor, state, between) -> None:  # noqa: F811
+ 
+ 
+ @pytest.mark.parametrize("place", ["first", "middle", "last"])
+-def test_the_diagnostics_show_the_four_runs_as_measured(rig, place) -> None:  # noqa: F811
++def test_the_diagnostics_show_the_runs_as_measured(rig, place) -> None:  # noqa: F811
+     observer = rig.c.motor_guard.observer
+ 
+     async def go():
+         for motor in (FRONT, REAR, *SLIDES):
+             status(rig, motor, STOPPED)
+-        for motor, state, seconds, reports, longest in RUNS:
++        for motor, state, seconds, reports, longest in RUNS + FULL_RUNS:
+             await play(rig, motor, state, gaps(seconds, reports, longest, place))
+             await asyncio.sleep(3)
+ 
+@@ -64,7 +73,7 @@ def test_the_diagnostics_show_the_four_runs_as_measured(rig, place) -> None:  #
+     names = {EXTEND: "extending", RETRACT: "retracting"}
+     assert found == [
+         (f"04:{m:02x}", names[state], pytest.approx(s, abs=0.002), n, pytest.approx(g, abs=0.002), True, "stopped")
+-        for m, state, s, n, g in RUNS
++        for m, state, s, n, g in RUNS + FULL_RUNS
+     ]
+     assert observer.links_lost == 0 and rig.writes == []
+ 
+@@ -233,5 +242,5 @@ def test_after_home_assistant_was_stuck_no_old_hold_goes_on(rig, monkeypatch, st
+ 
+ 
+ def test_the_limits_fit_the_measurements() -> None:
+-    longest = max(one[4] for one in RUNS)
+-    assert longest * 1.25 < mg.MOVING_S < mg.FRESH_S
++    assert LONGEST < mg.MOVING_S < mg.FRESH_S
++    assert max(one[2] for one in FULL_RUNS) * 1.5 < mg.MAX_RUN_S
+diff --git a/tests/test_recorded_commands.py b/tests/test_recorded_commands.py
+index 1590d4a..a048ac9 100644
+--- a/tests/test_recorded_commands.py
++++ b/tests/test_recorded_commands.py
+@@ -15,8 +15,8 @@ import pytest
+ from custom_components.ha_onecontrol import motor_guard as mg
+ from custom_components.ha_onecontrol.motor_guard import MotorDenied
+ 
+-from .test_factory_switches import RETRACT, STOPPED, status
+-from .test_motor_guard import FRONT, T, approve, denied, rig, run  # noqa: F401
++from .test_factory_switches import AT_REST, LONGEST, RETRACT, STOPPED, Finger, status
++from .test_motor_guard import FRONT, REAR, T, approve, denied, rig, run  # noqa: F401
+ 
+ # Seconds after the first command: moving reported, STOP.
+ # Seconds after STOP: movement answered, STOP answered, stopped reported.
+@@ -232,6 +232,31 @@ def test_the_silence_limit_fits_the_recording() -> None:
+     assert mg.ANSWER_S > 3 * max(SILENCE.values())
+ 
+ 
+-def test_the_limit_for_motor_reports_is_neither_too_short_nor_too_long() -> None:
+-    """Longest measured: 3.604 s while running.  At rest it grew from 4.178 to 5.179 s."""
+-    assert 3.604 * 1.25 < mg.MOVING_S <= 5.0
++def test_the_limit_for_motor_reports_is_not_raised_and_still_fits() -> None:
++    """Longest measured: 4.781 s, over eight runs.  Only 0.219 s are left.
++
++    The limit is not raised for that.  A report later than this ends a good hold too early,
++    which is the safe side.
++    """
++    assert LONGEST == 4.781 < mg.MOVING_S == 5.0
++
++
++@pytest.mark.parametrize(("gap", "ends"), [(LONGEST, False), (4.9, False), (AT_REST, True)])
++def test_a_late_report_during_a_full_retraction(rig, monkeypatch, gap, ends) -> None:  # noqa: F811
++    """What a report as late as at rest does: the hold ends with STOP, part of the way in."""
++    approve(rig, monkeypatch)
++    finger = Finger(rig, REAR)
++
++    async def go():
++        held = asyncio.ensure_future(finger.hold(33.738))
++        await asyncio.sleep(0.5)
++        for wait in (2.0,) * 7 + (gap,) + (2.0,) * 6:
++            status(rig, REAR, RETRACT)
++            await asyncio.sleep(wait)
++        await asyncio.wait({held})
++        assert (held.exception() is not None) == ends == bool(rig.moves(0x80))
++        while rig.c.motor_guard._debts:
++            await asyncio.sleep(2.0)
++            status(rig, REAR, STOPPED)
++
++    run(go())
+-- 
+2.43.0
+

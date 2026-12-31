@@ -747,3 +747,88 @@ async def test_a_calibration_does_not_prove_itself(rig):
     await step("finish")
     r = (await rig.admin.get("/api/awnings/front/accuracy")).json()
     assert [x["note"] for x in r["items"]] == ["calibration", "calibration"] and r["all"]["count"] == 0
+
+
+# ---- slower than calibrated (Luke's awnings, 2026-12-31) --------------------------------------------------------------------
+async def test_a_motor_that_got_slower(rig):
+    await rig.times("front", 24.0, 30.1)
+    await rig.times("rear", 23.9, 30.49)
+    await rig.confirm("front")
+    await rig.run(F, "Opening", 26.519)
+    await rig.go(5, F, "Closing")
+    await rig.go(31)
+    a = await rig.current()
+    assert a["status"] == "moving" and a["position"] == 0 and a["past_end"]
+    await rig.admin.put("/api/modules/atlas/settings", json={"intensity": 0, "family_names": "never", "chat_per_minute": 60})
+    said = await ask(rig, "Is the front awning extended?")
+    assert "still retracting" in said and "only a look can tell" in said
+    await rig.go(2.629, F, "Stopped")
+    a = await rig.current()
+    v = a["calibration"]["speed"]
+    assert v["change_pct"] == 11.1 and v["count"] == 2 and v["widened_pct"] == 11.7
+    assert a["status"] == "estimated_retracted" and a["doubtful"] and not a["past_end"] and a["exposure"] == "unsure" and 20 < a["error"] < 25
+    assert "may not be fully retracted" in await ask(rig, "Is the front awning extended?")
+    assert not (await rig.admin.get("/api/awnings/readiness")).json()["items"][0]["ok"]
+    assert a["calibration"]["extend"]["seconds"] == 24.0  # nothing is changed by itself
+    h = (await rig.admin.get("/api/awnings/front/calibrations")).json()
+    assert [(r["direction"], r["seconds"], r["change_pct"], r["confirmed"]) for r in h["speed"]["runs"]] == [("retract", 33.63, 11.7, False), ("extend", 26.52, 10.5, False)]
+    # The other awning has its own.
+    assert (await rig.current("rear"))["calibration"]["speed"] == {"change_pct": None, "count": 0, "widened_pct": None}
+    # A look ends the doubt about the position, not about the speed.
+    await rig.confirm("front")
+    a = await rig.current()
+    assert a["status"] == "confirmed_retracted" and a["error"] == 0 and a["calibration"]["speed"]["change_pct"] == 11.1
+    # The next movement starts with the larger error.
+    await rig.run(F, "Opening", 12)
+    assert 5.5 < (await rig.current())["error"] < 7
+    # New travel times: the runs before them say nothing about them.
+    await rig.times("front", 26.5, 33.6)
+    assert (await rig.current())["calibration"]["speed"]["change_pct"] is None
+    assert not [q for q in rig.fake.requests if q.method != "GET"]
+
+
+async def test_a_validated_calibration_replaces_the_earlier_ones(rig):
+    await two_sessions("front")
+    url = "/api/awnings/front/calibrations"
+
+    async def step(action, status=200, **kw):
+        r = await rig.admin.post("/api/awnings/front/calibration", json={"action": action, **kw})
+        assert r.status_code == status, r.text
+        return r.json()["awnings"][0] if status == 200 else r.json()["detail"]["code"]
+
+    await step("start")
+    await step("reached")
+    await rig.run(F, "Opening", 26.519)
+    await step("reached")
+    await rig.run(F, "Closing", 33.629)
+    w = (await step("reached"))["wizard"]
+    assert w["alone"]["extend"] == {"seconds": 26.52, "samples": 1, "valid": False, "change_pct": 11.0, "differs": True} and not w["replace"]
+    assert await step("finish", 409, replace=True) == "not_validated"
+    await step("cycle")
+    await rig.run(F, "Opening", 26.6)
+    await step("reached")
+    await rig.run(F, "Closing", 33.5)
+    w = (await step("reached"))["wizard"]
+    assert w["replace"] and w["alone"]["retract"]["valid"] and w["alone"]["retract"]["change_pct"] == 10.0
+    c = (await step("finish", replace=True))["calibration"]
+    assert (c["extend"]["seconds"], c["extend"]["samples"], c["extend"]["sessions"], c["extend"]["quality"]) == (26.56, 2, 1, "medium")
+    assert c["retract"]["seconds"] == 33.56 and not c["update"] and c["speed"]["change_pct"] is None
+
+    h = (await rig.admin.get(url)).json()
+    assert len(h["cycles"]) == 8 and len(h["profiles"]) == 4  # everything is still there
+    assert sum(x["used"] for x in h["cycles"]) == 4 and sum("superseded" in x["flags"] for x in h["cycles"]) == 4
+    new = next(p for p in h["profiles"] if p["active"] and p["direction"] == "extend")
+    assert new["change_pct"] == 11.1 and new["replaced"]
+    items = (await rig.admin.get("/api/awnings/history?awning=front")).json()["items"]
+    assert next(i for i in items if i["type"] == "calibrated")["replaced"]
+
+    # It stays that way with the next calibration, and after times entered by hand.
+    await rig.times("front", 25, 32)
+    h = (await rig.admin.get(url)).json()
+    assert h["combined"]["extend"]["seconds"] == 26.56 and not any(p["replaced"] for p in h["profiles"][:2])
+    # An old measurement counts again when a person says so.
+    old = next(x["id"] for x in h["cycles"] if x["seconds"] == 23.91)
+    h = (await rig.admin.put(f"{url}/choice", json={"ids": [old], "choice": "use"})).json()
+    assert next(x for x in h["cycles"] if x["id"] == old)["used"]
+    r = await rig.admin.post(f"{url}/apply", json={"extend_seconds": h["combined"]["extend"]["seconds"]})
+    assert r.status_code == 200, r.text

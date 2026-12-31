@@ -1,0 +1,715 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RVCC <rvcc@localhost>
+Date: Thu, 31 Dec 2026 14:04:49 +0000
+Subject: [PATCH] STOP confirmation: sent, acknowledged, then reported, per
+ request (rvcc5)
+
+Corrects the ordering fault from the independent review of rvcc4: a stopped
+report from before the acknowledgment could confirm a STOP. Answers and states
+from before an outage no longer count. The timing tests run on a simulated clock.
+Movement stays off in this build.
+---
+ custom_components/ha_onecontrol/manifest.json |   2 +-
+ .../ha_onecontrol/motor_guard.py              | 108 ++++--
+ .../ha_onecontrol/motor_validation.py         |   7 +
+ tests/simulated_clock.py                      |  51 +++
+ tests/test_motor_guard.py                     |   9 +-
+ tests/test_motor_stop_order.py                | 356 ++++++++++++++++++
+ 6 files changed, 493 insertions(+), 40 deletions(-)
+ create mode 100644 tests/simulated_clock.py
+ create mode 100644 tests/test_motor_stop_order.py
+
+diff --git a/custom_components/ha_onecontrol/manifest.json b/custom_components/ha_onecontrol/manifest.json
+index 6cd9781..9b4cea2 100644
+--- a/custom_components/ha_onecontrol/manifest.json
++++ b/custom_components/ha_onecontrol/manifest.json
+@@ -33,5 +33,5 @@
+     "bleak-retry-connector>=3.1.0",
+     "ha-ble-pinning>=0.1.0,<1"
+   ],
+-  "version": "1.0.62+rvcc4"
++  "version": "1.0.62+rvcc5"
+ }
+diff --git a/custom_components/ha_onecontrol/motor_guard.py b/custom_components/ha_onecontrol/motor_guard.py
+index 75f59da..a9ad3cd 100644
+--- a/custom_components/ha_onecontrol/motor_guard.py
++++ b/custom_components/ha_onecontrol/motor_guard.py
+@@ -13,9 +13,9 @@ As shipped (MOVEMENT_BUILD False) no motor command leaves at all, STOP included:
+ the integration only watches, see motor_validation.py.  In a movement build STOP is
+ always allowed.  A movement that has begun owes a confirmed STOP: until
+ the controller confirms it, no new movement starts, and after a lost link the
+-STOP goes out as soon as the gateway is back.  A confirmed STOP means the controller answered and
+-reports "stopped"; it is not proof that the awning is closed, nor that the
+-controller would stop without being told.
++STOP goes out as soon as the gateway is back.  A confirmed STOP means the controller
++answered and then, more than CONFIRM_S later, reports "stopped"; it is not proof that
++the awning is closed, nor that the controller would stop without being told.
+ """
+ 
+ from __future__ import annotations
+@@ -51,7 +51,7 @@ _HBRIDGE_TYPES = frozenset({5, 6, 32, 33})
+ # Measured on this gateway with the factory app on 2026-12-31: it repeats every 0.57 s
+ # or so, once left a gap of 1.207 s, and sends STOP on release, sometimes twice.  Across
+ # that gap the gateway reported "opening" 0.836 s after a command, so a state report
+-# can be late, and CONFIRM_S has to be longer than that.  This shows normal operation
++# can be late, and CONFIRM_S has to be longer than that.  How late at most is not known.  This shows normal operation
+ # only: whether a command ever expires by itself is not known.
+ REPEAT_S = 0.5
+ WATCH_S = 0.05  # how often a hold is checked in between
+@@ -62,7 +62,9 @@ QUIET_S = 1.0
+ WRITE_TIMEOUT_S = 0.5
+ STOP_RETRY_S = 0.25
+ STOP_ATTEMPTS = 12
+-CONFIRM_S = 1.0  # a "stopped" report sooner than this may be from before the STOP
++# A "stopped" report counts only when it comes more than this after the controller
++# acknowledged the STOP.  A report sooner than that may be from before it.
++CONFIRM_S = 1.0
+ ANSWER_S = 1.5  # a hold ends when the controller has answered nothing for this long
+ STOP_ROUNDS = 5
+ SETTLE_S = 0.25  # how often an owed STOP looks for a usable link
+@@ -87,7 +89,13 @@ class MotorGuard:
+         self._deadline = 0.0
+         self._task: asyncio.Task | None = None
+         self._owed: tuple[int, int] | None = None  # started, STOP not confirmed yet
+-        self._stop_accepted: float | None = None  # when the controller took the owed STOP
++        self._owed_since = 0.0  # only a STOP sent after this can settle the debt
++        # STOPs on their way, command id -> (motor, sent), and acknowledged ones,
++        # motor -> [(sent, acknowledged)].  Every waiting STOP request reads the same
++        # record, and each looks only at STOPs sent after it was made.
++        self._stops_sent: dict[int, tuple[tuple[int, int], float]] = {}
++        self._stops_taken: dict[tuple[int, int], list[tuple[float, float]]] = {}
++        self._stop_written: dict[tuple[int, int], float] = {}
+         self._settling: asyncio.Task | None = None
+         self._moving_write = False
+         self._closing = False
+@@ -132,21 +140,39 @@ class MotorGuard:
+         self.observer.on_status(table_id, device_id, status)
+         now = time.monotonic()
+         self._status[(table_id, device_id)] = (status, now)
++        if status not in STOPPED:
++            # Moving again, or still, well after a STOP was taken: that STOP proves nothing.
++            taken = self._stops_taken.get((table_id, device_id), [])
++            taken[:] = [one for one in taken if now <= one[1] + CONFIRM_S]
+         # The report may come after the last attempt, or only when something changes.
+-        accepted = self._stop_accepted
+-        if (
+-            self._owed == (table_id, device_id)
+-            and self._run is None
+-            and accepted is not None
+-            and now > accepted + CONFIRM_S
+-            and status in STOPPED
+-        ):
++        self._settle_debt()
++
++    def _stop_confirmed(self, address: tuple[int, int], since: float) -> bool:
++        """STOP sent after ``since``, then acknowledged, then reported as stopped. In that order."""
++        if self._moving_write:
++            return False  # a movement command may still land after the STOP
++        if address == self._owed:
++            if self._run is not None:
++                return False
++            since = max(since, self._owed_since)
++        taken = [ack for sent, ack in self._stops_taken.get(address, []) if sent >= since]
++        status, at = self._status.get(address, (None, 0.0))
++        return bool(taken) and status in STOPPED and at > min(taken) + CONFIRM_S
++
++    def _settle_debt(self) -> None:
++        if self._owed is not None and self._stop_confirmed(self._owed, self._owed_since):
+             self._owed = None
+ 
+     def on_answer(self, frame: bytes) -> None:
+         """Remember the gateway's answer (0x81 accepted, 0x82 refused)."""
+         if len(frame) >= 4 and frame[0] == 0x02 and frame[3] in (0x81, 0x82):
+-            self._answers[frame[1] | (frame[2] << 8)] = frame[3]
++            command = frame[1] | (frame[2] << 8)
++            stop = self._stops_sent.pop(command, None)
++            if stop is not None and frame[3] == 0x81:
++                taken = self._stops_taken.setdefault(stop[0], [])
++                taken.append((stop[1], time.monotonic()))
++                del taken[:-64]
++            self._answers[command] = frame[3]
+             while len(self._answers) > 64:
+                 self._answers.pop(next(iter(self._answers)))
+ 
+@@ -156,6 +182,10 @@ class MotorGuard:
+         self.observer.on_link_lost()
+         self._rows.clear()
+         self._status.clear()
++        # Answers and reports from before the outage say nothing about now.
++        self._answers.clear()
++        self._stops_sent.clear()
++        self._stops_taken.clear()
+ 
+     @property
+     def device_rows(self) -> dict[str, str]:
+@@ -322,11 +352,21 @@ class MotorGuard:
+         covers = self._c.covers
+         if f"{address[0]:02x}:{address[1]:02x}" not in covers:
+             raise self._deny("the awning has not reported its state")
+-        if any(cover.status not in STOPPED for cover in covers.values()):
++        # The coordinator keeps states across an outage, the guard does not.
++        now = [self._status.get((c.table_id, c.device_id), (None,))[0] for c in covers.values()]
++        if any(status not in STOPPED for status in now) or any(
++            cover.status not in STOPPED for cover in covers.values()
++        ):
+             raise self._deny("a motor is moving or its state is not known")
+ 
+     async def _write(self, address: tuple[int, int], direction: int) -> int:
+         raw = self._c._cmd.build_action_hbridge(*address, direction)
++        if direction == 0x00:
++            # Before the write: the answer can come before the write returns.
++            now = self._stop_written[address] = time.monotonic()
++            self._stops_sent[raw[0] | (raw[1] << 8)] = (address, now)
++            while len(self._stops_sent) > 64:
++                self._stops_sent.pop(next(iter(self._stops_sent)))
+         async with asyncio.timeout(WRITE_TIMEOUT_S):
+             await self._c.async_send_command(raw)
+         return raw[0] | (raw[1] << 8)
+@@ -334,7 +374,7 @@ class MotorGuard:
+     async def _repeat(self, address: tuple[int, int]) -> None:
+         now = time.monotonic()
+         end, sent, answered = now + MAX_RUN_S, [], now
+-        self._owed, self._stop_accepted = address, None
++        self._owed, self._owed_since = address, now
+         try:
+             due = now
+             while (now := time.monotonic()) < min(self._deadline, end):
+@@ -345,6 +385,7 @@ class MotorGuard:
+                         sent.append(await self._write(address, 0x02))
+                     finally:
+                         self._moving_write = False
++                        self._owed_since = time.monotonic()
+                 await asyncio.sleep(min(WATCH_S, max(0.0, self._deadline - time.monotonic())))
+                 if self._status.get(address, (None, 0.0))[0] == EXTENDING:
+                     raise MotorDenied("the awning reports that it is extending")
+@@ -409,27 +450,24 @@ class MotorGuard:
+                 raise result
+ 
+     async def _stop_sequence(self, address: tuple[int, int]) -> None:
+-        """Repeat STOP until it is accepted and a newer status says stopped."""
++        """Repeat STOP until it is acknowledged and a later report says stopped.
++
++        Several requests can run at once.  Each sends its first STOP immediately, then
++        they share one rhythm, and none is satisfied by a STOP sent before it was made.
++        """
+         self._stopping += 1
+-        self._last_stop = started = time.monotonic()
+-        sent: set[int] = set()
++        self._last_stop = since = time.monotonic()
+         try:
+-            for _ in range(STOP_ATTEMPTS):
+-                try:
+-                    late = self._moving_write  # a movement write may still land after this
+-                    command = await self._write(address, 0x00)
+-                    if not late:
+-                        sent.add(command)
+-                except Exception as exc:  # noqa: BLE001 - keep trying
+-                    _LOGGER.warning("STOP write failed: %s", exc)
++            for attempt in range(STOP_ATTEMPTS):
++                last = self._stop_written.get(address)
++                if not attempt or last is None or time.monotonic() - last >= STOP_RETRY_S * 0.9:
++                    try:
++                        await self._write(address, 0x00)
++                    except Exception as exc:  # noqa: BLE001 - keep trying
++                        _LOGGER.warning("STOP write failed: %s", exc)
+                 await asyncio.sleep(STOP_RETRY_S)
+-                status, at = self._status.get(address, (None, 0.0))
+-                accepted = any(self._answers.get(c) == 0x81 for c in sent)
+-                if accepted and self._owed == address and self._stop_accepted is None:
+-                    self._stop_accepted = started
+-                if accepted and at > started + CONFIRM_S and status in STOPPED:
+-                    if self._owed == address:
+-                        self._owed = None
++                self._settle_debt()
++                if self._stop_confirmed(address, since):
+                     return
+             raise StopUnconfirmed(
+                 "STOP is not confirmed by the controller. Use the panel and look at the awning."
+diff --git a/custom_components/ha_onecontrol/motor_validation.py b/custom_components/ha_onecontrol/motor_validation.py
+index a109b47..43cb267 100644
+--- a/custom_components/ha_onecontrol/motor_validation.py
++++ b/custom_components/ha_onecontrol/motor_validation.py
+@@ -54,6 +54,7 @@ class MotorObserver:
+         self.runs: deque[dict[str, Any]] = deque(maxlen=100)
+         self._state: dict[tuple[int, int], tuple[int, float]] = {}
+         self._open: dict[tuple[int, int], dict[str, Any]] = {}
++        self.idle: dict[str, dict[str, Any]] = {}  # reports of a motor that stands still
+         self.links_lost = 0
+         self.fingerprints: dict[str, int] = {}  # value -> connections it was seen on
+         self._seen_now: set[str] = set()
+@@ -68,6 +69,10 @@ class MotorObserver:
+             run["longest_gap_s"] = max(run["longest_gap_s"], now - run["_last"])
+             run["_last"] = now
+         if before is not None and before[0] == status:
++            if status in mg.STOPPED:
++                idle = self.idle.setdefault(_label(address), {"reports": 0, "longest_gap_s": 0.0})
++                idle["reports"] += 1
++                idle["longest_gap_s"] = max(idle["longest_gap_s"], round(now - before[1], 3))
+             return
+         name = _NAMES.get(status, f"unknown 0x{status:02X}")
+         self.changes.append({"at": _now(), "device": _label(address), "state": name})
+@@ -104,6 +109,8 @@ class MotorObserver:
+         return {
+             "links_lost": self.links_lost,
+             "identity_fingerprints": dict(self.fingerprints),
++            # A STOP can only be confirmed if a motor at rest keeps reporting.
++            "reports_at_rest": dict(self.idle),
+             "runs": list(self.runs),
+             "changes": list(self.changes),
+         }
+diff --git a/tests/simulated_clock.py b/tests/simulated_clock.py
+new file mode 100644
+index 0000000..014aa57
+--- /dev/null
++++ b/tests/simulated_clock.py
+@@ -0,0 +1,51 @@
++"""An event loop whose time moves only when every task waits.
++
++Waiting takes no real time, so a busy computer cannot change the order of events, and
++the coordinator, the guard and the tests all read the same clock.
++"""
++
++from __future__ import annotations
++
++import asyncio
++import time
++from unittest import mock
++
++
++class _Selector:
++    def __init__(self, loop: SimulatedLoop, real) -> None:
++        self._loop, self._real = loop, real
++
++    def __getattr__(self, name: str):
++        return getattr(self._real, name)
++
++    def select(self, timeout=None):
++        events = self._real.select(0)
++        if not events:
++            if timeout is None:
++                raise RuntimeError("every task waits for something that never comes")
++            self._loop.now += max(timeout, 0.0)
++        return events
++
++
++class SimulatedLoop(asyncio.SelectorEventLoop):
++    def __init__(self) -> None:
++        self.now = time.monotonic()
++        super().__init__()
++        self._selector = _Selector(self, self._selector)
++
++    def time(self) -> float:
++        return self.now
++
++
++def run(coro):
++    """asyncio.run on the simulated clock, for time.monotonic() too."""
++    loops: list[SimulatedLoop] = []
++
++    def factory() -> SimulatedLoop:
++        loops.append(SimulatedLoop())
++        return loops[-1]
++
++    with asyncio.Runner(loop_factory=factory) as runner:
++        loop = runner.get_loop()
++        with mock.patch.object(time, "monotonic", lambda: loop.now):
++            return runner.run(coro)
+diff --git a/tests/test_motor_guard.py b/tests/test_motor_guard.py
+index accdb9a..e8f89f4 100644
+--- a/tests/test_motor_guard.py
++++ b/tests/test_motor_guard.py
+@@ -14,6 +14,8 @@ from custom_components.ha_onecontrol.motor_guard import MotorDenied, StopUnconfi
+ from custom_components.ha_onecontrol.protocol.commands import CommandBuilder
+ from custom_components.ha_onecontrol.protocol.events import CoverStatus, DeviceMetadata, GatewayInformation
+ 
++from .simulated_clock import run
++
+ # The owner's real table: addresses from the diagnostics of 2026-12-31.
+ T = 4
+ FRONT, REAR, SLIDE, SLIDE2, SLIDE3, SLIDE4 = 0x07, 0x06, 0x05, 0x04, 0x1A, 0x03
+@@ -61,6 +63,9 @@ class Rig:
+         c.motor_guard = mg.MotorGuard(c)
+         rows = b"".join(bytes([2, 10, 33, 0, 0, 163, 1, 2, 3, 4, 5, d]) for d in range(0, 0x20))
+         c.motor_guard.on_device_rows(bytes([2, 1, 0, 1, T, 0, 0x20]) + rows)
++        for cover in c.covers.values():  # reported on this connection
++            c.motor_guard.on_status(cover.table_id, cover.device_id, cover.status)
++        c.motor_guard.observer = type(c.motor_guard.observer)()
+         self.writes: list[tuple[float, bytes]] = []
+         self.fail = self.silent = False
+ 
+@@ -108,10 +113,6 @@ def approve(rig: Rig, monkeypatch, **change) -> None:
+     monkeypatch.setattr(ma, "APPROVED", (one("front", FRONT), one("rear", REAR)))
+ 
+ 
+-def run(coro):
+-    return asyncio.run(coro)
+-
+-
+ async def denied(awaitable) -> None:
+     with pytest.raises(MotorDenied):
+         await awaitable
+diff --git a/tests/test_motor_stop_order.py b/tests/test_motor_stop_order.py
+new file mode 100644
+index 0000000..65ebf9d
+--- /dev/null
++++ b/tests/test_motor_stop_order.py
+@@ -0,0 +1,356 @@
++"""When a STOP counts as confirmed: sent, then acknowledged, then reported as stopped.
++
++The first test is the ordering fault found in the independent review of rvcc4.
++Simulated clock and gateway only.
++"""
++
++from __future__ import annotations
++
++import asyncio
++import random
++
++import pytest
++
++from custom_components.ha_onecontrol import motor_guard as mg
++from custom_components.ha_onecontrol.motor_guard import MotorDenied, StopUnconfirmed
++
++from .test_motor_guard import FRONT, REAR, T, _drop, approve, denied, rig, run  # noqa: F401
++
++ACCEPTED, REFUSED = 0x81, 0x82
++A = (T, FRONT)
++
++
++class Hand:
++    """Answers and reports are given by hand, at chosen moments."""
++
++    def __init__(self, rig) -> None:
++        self.rig, self.guard = rig, rig.c.motor_guard
++        rig.silent = True
++
++    def stops(self) -> list[bytes]:
++        return [r for _t, r in self.rig.writes if r != b"disconnect" and r[2] == 0x41 and r[5] == 0x80]
++
++    def answer(self, raw: bytes, code: int = ACCEPTED) -> None:
++        self.guard.on_answer(bytes([2, raw[0], raw[1], code]))
++
++    def report(self, status: int) -> None:
++        self.guard.on_status(T, FRONT, status)
++
++    def ask(self) -> asyncio.Task:
++        return asyncio.ensure_future(self.rig.c.async_cover(T, FRONT, 0))
++
++    async def moving(self) -> None:
++        await self.rig.c.async_cover_hold(T, FRONT, 2, 1.0)
++        await asyncio.sleep(0.1)
++        self.report(0xC3)
++
++
++@pytest.fixture
++def hand(rig, monkeypatch) -> Hand:  # noqa: F811
++    approve(rig, monkeypatch)
++    return Hand(rig)
++
++
++def test_a_stopped_report_before_the_acknowledgment_does_not_count(hand) -> None:
++    async def go():
++        await hand.moving()
++        stop = hand.ask()
++        await asyncio.sleep(mg.CONFIRM_S + 0.15)  # past the threshold, counted from the request
++        hand.report(0xC0)
++        await asyncio.sleep(0.02)
++        hand.answer(hand.stops()[0])
++        await asyncio.sleep(mg.CONFIRM_S + 0.1)
++        assert not stop.done() and hand.guard._owed == A
++        hand.report(0xC0)
++        await asyncio.sleep(mg.STOP_RETRY_S)
++        assert stop.done() and stop.exception() is None and hand.guard._owed is None
++
++    run(go())
++
++
++@pytest.mark.parametrize("after,counts", [(0.0, False), (0.836, False), (0.99, False), (1.01, True)])
++def test_the_threshold_runs_from_the_acknowledgment(hand, after, counts) -> None:
++    async def go():
++        await hand.moving()
++        stop = hand.ask()
++        await asyncio.sleep(0.9)
++        hand.answer(hand.stops()[0])
++        await asyncio.sleep(after)
++        hand.report(0xC0)
++        await asyncio.sleep(mg.STOP_RETRY_S)
++        assert (hand.guard._owed is None) is counts and stop.done() is counts
++        stop.cancel()
++
++    run(go())
++
++
++def test_the_debt_follows_the_same_order_without_a_request(hand) -> None:
++    """The hold ends by itself; the reports come after all attempts."""
++
++    async def go():
++        await hand.moving()
++        await asyncio.sleep(30)
++        hand.report(0xC0)
++        assert hand.guard._owed == A  # never acknowledged
++        hand.answer(hand.stops()[-1])
++        assert hand.guard._owed == A  # the report is older than the answer
++        await asyncio.sleep(mg.CONFIRM_S + 0.01)
++        assert hand.guard._owed == A
++        hand.report(0xC0)
++        assert hand.guard._owed is None
++
++    run(go())
++
++
++@pytest.mark.parametrize("what", ["refused", "movement answer", "unknown command"])
++def test_other_answers_are_not_an_acknowledgment(hand, what) -> None:
++    async def go():
++        await hand.moving()
++        first = hand.rig.writes[0][1]
++        stop = hand.ask()
++        for _ in range(11):
++            await asyncio.sleep(0.25)
++            if what == "refused":
++                hand.answer(hand.stops()[-1], REFUSED)
++            elif what == "movement answer":
++                hand.answer(first)
++            else:
++                hand.answer(bytes([0xEE, 0xEE]))
++            hand.report(0xC0)
++        with pytest.raises(StopUnconfirmed):
++            await stop
++        assert hand.guard._owed == A
++
++    run(go())
++
++
++def test_moving_long_after_the_acknowledgment_voids_it(hand) -> None:
++    async def go():
++        await hand.moving()
++        await asyncio.sleep(1.0)
++        hand.answer(hand.stops()[0])
++        await asyncio.sleep(mg.CONFIRM_S + 0.2)
++        hand.report(0xC3)
++        await asyncio.sleep(0.1)
++        hand.report(0xC0)
++        assert hand.guard._owed == A
++        hand.answer(hand.stops()[-1])  # a later STOP
++        await asyncio.sleep(mg.CONFIRM_S + 0.01)
++        hand.report(0xC0)
++        assert hand.guard._owed is None
++
++    run(go())
++
++
++def test_a_late_moving_report_only_delays_the_confirmation(hand) -> None:
++    async def go():
++        await hand.moving()
++        stop = hand.ask()
++        await asyncio.sleep(0.05)
++        hand.answer(hand.stops()[0])
++        await asyncio.sleep(0.8)
++        hand.report(0xC3)  # from before the STOP
++        await asyncio.sleep(0.3)
++        assert not stop.done()
++        hand.report(0xC0)
++        await stop
++
++    run(go())
++
++
++# ── Several STOPs at once ─────────────────────────────────────────────────
++
++
++def test_a_request_is_not_satisfied_by_an_earlier_stop(hand) -> None:
++    async def go():
++        await hand.moving()
++        first = hand.ask()
++        await asyncio.sleep(0.05)
++        hand.answer(hand.stops()[0])
++        await asyncio.sleep(0.6)
++        second, before = hand.ask(), len(hand.stops())
++        await asyncio.sleep(0)
++        await asyncio.sleep(0)
++        assert len(hand.stops()) == before + 1  # sent at once, not after the first request
++        await asyncio.sleep(0.5)
++        hand.report(0xC0)
++        await asyncio.sleep(mg.STOP_RETRY_S)
++        assert first.done() and hand.guard._owed is None and not second.done()
++        hand.answer(hand.stops()[-1])
++        await asyncio.sleep(mg.CONFIRM_S + 0.01)
++        hand.report(0xC0)
++        await second
++
++    run(go())
++
++
++def test_requests_share_one_rhythm(hand) -> None:
++    async def go():
++        await hand.moving()
++        asked = [hand.ask() for _ in range(5)]
++        await asyncio.sleep(2.0)
++        assert len(hand.stops()) <= 5 + 1 + 2.0 / (mg.STOP_RETRY_S * 0.9)
++        await asyncio.gather(*asked, return_exceptions=True)
++        assert hand.guard._stopping == 0 or hand.guard._owed == A
++
++    run(go())
++
++
++def test_two_requests_do_not_clear_each_others_debt(hand) -> None:
++    """A STOP for the other awning says nothing about the one that ran."""
++
++    async def go():
++        await hand.moving()
++        both = asyncio.ensure_future(hand.rig.c.async_cover(T, REAR, 0))
++        await asyncio.sleep(0.05)
++        for raw in hand.stops():
++            if raw[4] == REAR:
++                hand.answer(raw)
++        await asyncio.sleep(mg.CONFIRM_S + 0.01)
++        hand.guard.on_status(T, REAR, 0xC0)
++        hand.report(0xC0)
++        await asyncio.sleep(mg.STOP_RETRY_S)
++        assert hand.guard._owed == A and not both.done()
++        both.cancel()
++
++    run(go())
++
++
++def test_a_stop_overtaken_by_a_movement_command_does_not_count(hand, monkeypatch) -> None:
++    """The movement write hangs, STOP is sent and acknowledged, then the movement may land."""
++    release, real = asyncio.Event(), hand.rig._write
++
++    async def slow(uuid, data, response=False) -> None:
++        raw = hand.rig.last_raw
++        await real(uuid, data, response)
++        if raw[2] == 0x41 and raw[5] == 0x83:
++            await release.wait()
++
++    hand.rig.c._client.write_gatt_char = slow
++
++    async def go():
++        await hand.rig.c.async_cover_hold(T, FRONT, 2, 1.0)
++        await asyncio.sleep(0.1)
++        stop = hand.ask()
++        await asyncio.sleep(0.05)
++        early = hand.stops()[0]
++        hand.answer(early)
++        await asyncio.sleep(0.25)
++        release.set()
++        await asyncio.sleep(0.8)
++        hand.report(0xC0)
++        await asyncio.sleep(0.02)
++        assert hand.guard._owed == A and not stop.done()
++        hand.answer(hand.stops()[-1])
++        await asyncio.sleep(mg.CONFIRM_S + 0.01)
++        hand.report(0xC0)
++        assert hand.guard._owed is None
++        await stop
++
++    run(go())
++
++
++# ── Across an outage ──────────────────────────────────────────────────────
++
++
++def test_an_acknowledgment_from_before_an_outage_does_not_count(hand) -> None:
++    async def go():
++        await hand.moving()
++        stop = hand.ask()
++        await asyncio.sleep(0.05)
++        old = hand.stops()[0]
++        hand.answer(old)
++        _drop(hand.rig)
++        await asyncio.sleep(1.5)
++        hand.rig.c._connected = hand.rig.c._authenticated = True
++        hand.answer(old)  # a leftover from the old connection
++        hand.report(0xC0)
++        await asyncio.sleep(0.05)
++        assert hand.guard._owed == A
++        with pytest.raises(StopUnconfirmed):
++            await stop
++        await asyncio.sleep(1.0)
++        hand.answer(hand.stops()[-1])
++        await asyncio.sleep(mg.CONFIRM_S + 0.01)
++        hand.report(0xC0)
++        assert hand.guard._owed is None
++
++    run(go())
++
++
++def test_states_from_before_an_outage_do_not_allow_a_start(hand) -> None:
++    """The coordinator still holds "stopped" for a slide that may be moving by now."""
++
++    async def go():
++        rows, covers = dict(hand.guard._rows), list(hand.rig.c.covers.values())
++        _drop(hand.rig)
++        hand.guard._rows.update(rows)
++        hand.rig.c._connected = hand.rig.c._authenticated = True
++        for cover in covers:
++            await denied(hand.rig.c.async_cover_hold(T, FRONT, 2, 1.0))
++            hand.guard.on_status(cover.table_id, cover.device_id, 0xC0)
++        await hand.rig.c.async_cover_hold(T, FRONT, 2, 1.0)
++
++    run(go())
++
++
++# ── Any order ─────────────────────────────────────────────────────────────
++
++
++@pytest.mark.parametrize("seed", range(200))
++def test_any_timing_confirms_only_a_motor_that_stopped(hand, seed) -> None:
++    """Random delays, lost and refused commands, several STOPs, a gateway without expiry.
++
++    State reports are up to CONFIRM_S late.  That is the assumption behind the threshold:
++    the longest delay seen is 0.836 s, and no upper limit is documented.
++    """
++    dice, rig, guard = random.Random(seed), hand.rig, hand.guard
++    log: list[tuple[str, float, int]] = []
++    running = False
++
++    async def write(_uuid, _data, response=False) -> None:
++        nonlocal running
++        raw, loop = rig.last_raw, asyncio.get_running_loop()
++        rig.writes.append((loop.time(), raw))
++        await asyncio.sleep(dice.choice([0, 0, 0.01, 0.2]))
++        if dice.random() < 0.3:
++            return  # lost
++        if dice.random() < 0.1:
++            loop.call_later(dice.uniform(0, 0.5), hand.answer, raw, REFUSED)
++            return
++        running = raw[5] == 0x83
++        if not running:
++            log.append(("stop", loop.time(), raw[0] | raw[1] << 8))
++        loop.call_later(dice.uniform(0, 1.5), hand.answer, raw)
++
++    async def reports() -> None:
++        loop = asyncio.get_running_loop()
++        while True:
++            await asyncio.sleep(dice.uniform(0.05, 0.6))
++            loop.call_later(dice.uniform(0, mg.CONFIRM_S), hand.report, 0xC3 if running else 0xC0)
++
++    rig.c._client.write_gatt_char = write
++
++    async def stop_and_look() -> None:
++        try:
++            await rig.c.async_cover(T, FRONT, 0)
++        except (StopUnconfirmed, MotorDenied):
++            return
++        assert not running and log
++
++    async def go():
++        telling = asyncio.ensure_future(reports())
++        await rig.c.async_cover_hold(T, FRONT, 2, 1.0)
++        await asyncio.sleep(dice.uniform(0, 1.2))
++        asked = []
++        for _ in range(dice.randint(0, 3)):
++            asked.append(asyncio.ensure_future(stop_and_look()))
++            await asyncio.sleep(dice.uniform(0, 0.8))
++        for _ in range(400):
++            await asyncio.sleep(0.05)
++            if guard._owed is None:
++                assert not running
++        await asyncio.gather(*asked)
++        telling.cancel()
++
++    run(go())
+-- 
+2.43.0
+
