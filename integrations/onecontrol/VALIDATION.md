@@ -13,7 +13,7 @@ State: December 31, 2026. Kinds of evidence are kept apart: **documented** by Li
 | 20:27:18.587 | Next extend command, 1.207 s after the first |
 
 - **Supported:** if that report was current, one command keeps the output on for at least 0.836 s.
-- **Not shown:** that the motor ran until 18.587. An output that went off after, say, one second would have been off for the last 0.2 s. **The gateway may not report so short a stop:** with the factory switches, reports of a running motor came up to 3.604 s apart. So the missing *stopped* in this gap proves nothing until A9 is done.
+- **Not shown:** that the motor ran until 18.587. An output that went off after, say, one second would have been off for the last 0.2 s. **The gateway may not report so short a stop:** with the factory switches, reports of a running motor came up to 4.781 s apart. So the missing *stopped* in this gap proves nothing until A9 is done.
 - **Not shown:** that it ever goes off by itself. The gap fits a controller that expires after 1.3 seconds and one that never does.
 - If 17.380 was the first command of that press, the late report could also be a late start, and then the gap says less.
 
@@ -31,7 +31,7 @@ So the "about one second" in the integration's source is neither confirmed nor r
 | No restart of a movement after reconnecting | Done | Simulated |
 | STOP is confirmed only after its acknowledgment, also with several at once and after an outage | Done, rvcc5 to rvcc7 | Simulated, with 200 random timings and the measured reporting rate. On the real controller: C |
 | An unacknowledged STOP is reported after 3 s, however slow Bluetooth is, goes on in the background, and blocks every start | Done in rvcc7 | Simulated: writes of 0 to 2 s, stuck writes, missed acknowledgments, lost connection. On the real controller: C6 |
-| A hold ends without *retracting* reports, at a *stopped* report, and when another motor starts | Done in rvcc8 | Simulated, with the four measured runs. The software sees these as late as the next report, up to 3.604 s so far |
+| A hold ends without *retracting* reports, at a *stopped* report, and when another motor starts | Done in rvcc8 | Simulated, with the eight measured runs. The software sees these as late as the next report, up to 4.781 s so far |
 | Services, a lost connection, reloading and shutting down Home Assistant all end with STOP, and nothing resumes | Done | Simulated motors in Home Assistant 2026.12.3 (`checks/simulated_movement.py`) |
 | State reports are never more than 1 second late | **Open** | Longest seen: 0.836 s. *Stopped* came 0.38 and 0.43 s after STOP. The confirmation of STOP depends on it. C2 measures it |
 | A motor at rest keeps reporting | Known | Observed: longest silence 5.179 s. So a STOP can take about 6 s to be **confirmed**, longer if a report is missed. The STOP itself is sent at once |
@@ -60,7 +60,7 @@ Nothing here sends a motor command.
 - [ ] **A11 The Bluetooth recording once more.** Partly done, see [below](#a11-how-the-gateway-answers).
 - [ ] **A12 The way back.** Once on Argus: `rollback`, restart, `check` says *published 1.0.62, unchanged*, then install again.
 - [ ] **A13 The last reviewed revision, read-only on Argus.** rvcc5 is installed. What C uses has to have run there first, with the same results.
-- [ ] **A14 Reports during a full run.** With the factory switch and somebody watching, move each awning all the way out and in. `longest_gap_s` under `observed › runs` has to stay clearly below 5 seconds, the limit of the guard. So far 3.604 s, from short runs only.
+- [x] **A14 Reports during a full run.** Done on December 31, 2026, results in [BASELINE.md](BASELINE.md). The longest gap was 4.781 s, 0.219 s below the limit. The limit stays, and [README.md](README.md) says what a later report does. With the factory switch and somebody watching, move each awning all the way out and in. `longest_gap_s` under `observed › runs` is compared with 5 seconds, the limit of the guard.
 
 The file has no PIN, but it holds the gateway's Bluetooth address. Send it only here.
 

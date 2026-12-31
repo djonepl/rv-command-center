@@ -34,6 +34,18 @@ Read by rvcc5 on December 31, 2026. Every start was seen, and every run ended wi
 
 The times are between reports. They are not the time the switch was held, and not a position.
 
+## The whole travel (A14)
+Later the same day, also with the factory panel and rvcc5. Every start and stop was seen, no connection was lost, and the fingerprint was the same.
+
+| Awning | Direction | Time | Reports | Longest time between two |
+|---|---|---|---|---|
+| Front, 04:07 | Extending | 26.519 s | 17 | 4.291 s |
+| Front, 04:07 | Retracting | 33.629 s | 28 | 4.148 s |
+| Rear, 04:06 | Extending | 26.412 s | 13 | 4.050 s |
+| Rear, 04:06 | Retracting | 33.738 s | 30 | **4.781 s** |
+
+All four took 10 to 12% longer than the calibration of the day before (24.00, 30.10, 23.90 and 30.49 s). Why is not known. These times are no limit for a motor, and the guard does not use them.
+
 **What the rows say.** They differ in one byte, `01` and `02`. The rest, with the address `000000363746`, is the same, so both awnings appear to be outputs 1 and 2 of one controller. This reading of the bytes is an assumption from the format. A second project describes the same layout, see [CONTROLLER.md](CONTROLLER.md). If it is right, the row recognizes a replaced controller and swapped output numbers. It **cannot** show which physical awning is wired to an output. Only moving each one with the factory switch does (A6 in [VALIDATION.md](VALIDATION.md)).
 
 **How it is used.** The values are in `motor_approval.py` as `BASELINE`. That is a record, **not an approval**: movement stays off, and no awning is approved. From rvcc6 on, the diagnostics compare the RV with it, and an approval that differs from it is ignored.

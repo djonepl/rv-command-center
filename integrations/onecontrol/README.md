@@ -61,10 +61,13 @@ rvcc9 corrects a wrong assumption about answers. rvcc8 expected an answer to eve
 
 The read-only part now measures the longest time without any message from the gateway, at rest and while a motor runs (`observed › longest_silence`). The 1.5 seconds depend on it. In the recording of the factory app it was 0.390 seconds at most.
 
-**Why the limit for motor reports stays at 5 seconds.** When the gateway goes on talking but no longer about the motor, a hold ends 5 seconds after the last *retracting* report: at 5.65 seconds in the independent simulation, now a test.
-- **Not shorter:** reports of a running motor came up to 3.604 seconds apart, in only four runs of 4 to 6 seconds. At rest the longest gap grew from 4.18 to 5.18 seconds with more reports. So 4 seconds would probably end good holds, to gain one second.
-- **Not longer:** that would lengthen the time in which nobody but the person watching knows what the motor does.
-- **It is a backup.** Letting go ends the hold at once. If full-length runs (A14) show gaps near 5 seconds, a hold would stop early, which is the safe side. Then the limit is looked at again.
+**Why the limit for motor reports stays at 5 seconds.** When the gateway goes on talking but no longer about the motor, a hold ends 5 seconds after the last *retracting* report: at 5.65 seconds in the independent simulation, now a test. The full runs (A14) brought the longest gap to **4.781 seconds**, so only 0.219 seconds are left. The limit was not raised:
+- **A report that is late costs little.** The hold ends with STOP and the awning stays partly out until STOP is confirmed and somebody presses again. The tests show it: a gap of 4.781 or 4.9 seconds passes, one of 5.179 seconds, the longest at rest, ends the hold.
+- **A longer limit costs more.** At full speed an awning retracts about 3% of its travel each second. With 5 seconds that is already 15% without knowing what the motor does.
+- **It will probably happen now and then.** The gaps grew with the length of the runs, and those of a running motor come close to those at rest. Eight runs are too few to say how often.
+- **It is a backup.** Letting go ends the hold at once, whatever the reports say.
+
+If early stops turn out to be a nuisance, the limit is a decision of its own, after the test with the lamp. Until it is known whether the controller stops by itself, there is no reason to make it longer.
 
 Every diagnostic build keeps movement off, and `build.sh` refuses to build anything else.
 
