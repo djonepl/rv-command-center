@@ -14,6 +14,7 @@ A patch for the Home Assistant integration [OneControl 1.0.62](https://github.co
 | `patches/0008-…` | Tests only, after the independent review of rvcc9. The installed files stay the same |
 | `patches/0009-…` | Tests only, the first full runs |
 | `patches/0010-…` | Revision rvcc10: motor reports as received, voltage and rest time, with tests |
+| `patches/0011-…` | Revision rvcc11: gateway silences one by one, runs on the awning sensors, with tests |
 | `stock-1.0.62.sha256`, `patched-….sha256`, `earlier-….sha256` | Checksums of every file: published, this revision, earlier ones |
 | `build.sh` | Gets the published 1.0.62, checks it, applies the patches, makes the file for Argus |
 | `argus.sh` | `check`, `install` and `rollback` on Argus |
@@ -26,12 +27,13 @@ A patch for the Home Assistant integration [OneControl 1.0.62](https://github.co
 | | |
 |---|---|
 | **rvcc4** | Patches 1 and 2 |
-| **rvcc5** | Adds patch 3, after an independent review. **Installed on Argus**, read-only |
+| **rvcc5** | Adds patch 3, after an independent review. Also read-only |
 | **rvcc6** | Adds patch 4, after the first check on Argus. Also read-only |
 | **rvcc7** | Adds patch 5, after the independent review of rvcc6. Also read-only |
 | **rvcc8** | Adds patch 6, after the factory switch check (A6). Also read-only |
 | **rvcc9** | Adds patch 7, after the independent decoding of the Bluetooth recording (A11). Also read-only. It measures one thing more, see below |
-| **rvcc10** | Adds patches 8 to 10. Also read-only. It records more, and decides nothing by it. **The one to install next** |
+| **rvcc10** | Adds patches 8 to 10. Also read-only. It records more, and decides nothing by it. **Installed on Argus** |
+| **rvcc11** | Adds patch 11, after A15. Also read-only. **The one to install next** |
 
 rvcc5 corrects how a STOP is confirmed. rvcc4 could take a *stopped* report from **before** the acknowledgment as confirmation. rvcc4 sends no motor command, so the fault has no effect there. rvcc5 also records how often a motor at rest reports, and its `argus.sh` installs only when exactly one valid, enabled OneControl configuration says that all cover options are off. The script of rvcc4 also says *off* when it finds no configuration, so look at the options yourself there.
 
@@ -65,6 +67,11 @@ rvcc9 corrects a wrong assumption about answers. rvcc8 expected an answer to eve
 The read-only part now measures the longest time without any message from the gateway, at rest and while a motor runs (`observed › longest_silence`). The 1.5 seconds depend on it. In the recording of the factory app it was 0.390 seconds at most.
 
 rvcc10 records what the integration threw away, for every run of every motor: each report as it came, the RV's voltage and temperature when the gateway sends them, and how long that motor had rested. It reads a current and a fault code from the reports the way another project does, and calls them `unverified`. [CONTROLLER.md](CONTROLLER.md#current-voltage-and-end-of-travel-in-the-existing-reports) says why that is likely, and what it cannot show. The guard does not look at any of it. Lights, tanks and entities are the same as before. It also has the independent review's and the full runs' tests.
+
+rvcc11 follows A15. No limit and no movement code changes.
+- **Every longer silence of the gateway is kept,** with time, motor, direction and how late Home Assistant itself was (`observed › silences`). Why: [VALIDATION.md](VALIDATION.md#the-silence-of-2366-seconds).
+- **The two awning sensors carry their last five finished runs** in the attribute `recent_runs`: load, voltage, time and direction. RVCC reads it for its *Motor load* page. No slide-out has it, no entity is added, and Home Assistant does not write it to its database.
+- The figures of A15 are tests now, also the two short stops: a hold would end at the first *stopped* report and not go on.
 
 **Why the limit for motor reports stays at 5 seconds.** When the gateway goes on talking but no longer about the motor, a hold ends 5 seconds after the last *retracting* report: at 5.65 seconds in the independent simulation, now a test. The full runs (A14) brought the longest gap to **4.781 seconds**, so only 0.219 seconds are left. The limit was not raised:
 - **A report that is late costs little.** The hold ends with STOP and the awning stays partly out until STOP is confirmed and somebody presses again. The tests show it: a gap of 4.781 or 4.9 seconds passes, one of 5.179 seconds, the longest at rest, ends the hold.
@@ -118,7 +125,7 @@ Home Assistant restarts, so Compass lights, tanks and awning states are missing 
    ```
 6. Check that the lights, tanks and both awning sensors are back, and that **Awnings** in RVCC says *Connected*. Then go on with part A of [VALIDATION.md](VALIDATION.md#a-read-only-on-argus).
 
-**From rvcc5, or any from rvcc4 to rvcc9:** the same steps. Download the diagnostics first, because the restart clears what the old revision measured. `check` then says *an earlier test copy*, and the published version saved the first time stays the way back. Each revision comes with its own `argus.sh`, so unpack it over the old folder.
+**From rvcc5, or any from rvcc4 to rvcc10:** the same steps. Download the diagnostics first, because the restart clears what the old revision measured. `check` then says *an earlier test copy*, and the published version saved the first time stays the way back. Each revision comes with its own `argus.sh`, so unpack it over the old folder.
 
 `install` saves the published version in `/config/rvcc-onecontrol/stock` first. It never restarts Home Assistant, changes an option or touches another integration.
 

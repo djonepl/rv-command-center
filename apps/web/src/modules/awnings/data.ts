@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, post, put } from "../../core/api";
-import type { Accuracy, Awning, AwningsNow, AwningWeather, Calibrations, Combined, ConfirmBody, Consistency, Cycle, Direction, Figures, HistoryItem, Key, Place, Profile, Quality, Readiness, Speed, WizardAction } from "./types";
+import type { Accuracy, Awning, AwningsNow, AwningWeather, Calibrations, Combined, ConfirmBody, Consistency, Cycle, Direction, Figures, HistoryItem, Key, Place, Profile, Quality, Readiness, Speed, WizardAction, LoadRun, Loads, LoadSummary } from "./types";
 
 /** How far this device's clock is behind the server's. Movements are timed by the server. */
 let skew = 0;
@@ -48,6 +48,22 @@ export const useCalibrations = (key: Key | null) =>
   useQuery<Calibrations>({ queryKey: ["awnings", "calibrations", key], queryFn: () => api(`/api/awnings/${key}/calibrations`), enabled: key !== null });
 export const useAccuracy = (key: Key | null) =>
   useQuery<Accuracy>({ queryKey: ["awnings", "accuracy", key], queryFn: () => api(`/api/awnings/${key}/accuracy`), enabled: key !== null });
+export const useLoads = (key: Key | null) =>
+  useQuery<Loads>({ queryKey: ["awnings", "loads", key], queryFn: () => api(`/api/awnings/${key}/loads`), enabled: key !== null });
+export const amps = (v: number | null) => (v === null ? "—" : `${v.toFixed(1)} A`);
+/** What one run's load says, and no more than that. */
+export function loadText(r: LoadRun): string {
+  if (r.faults.length) return `Reported code ${r.faults.map((x) => `0x${x.toString(16).toUpperCase().padStart(4, "0")}`).join(", ")}`;
+  const end = r.rise === null ? "End not known" : r.rise ? "Load rose at the end" : "No rise at the end";
+  return r.went_on_after_s === null ? end : `${end}, went on after ${r.went_on_after_s.toFixed(1)} s`;
+}
+/** Whether the usual load has changed. Needs three runs on each side. */
+export function trendText(s: LoadSummary): string {
+  if (s.usual === null) return "Not known yet";
+  if (s.change === null || s.before === null) return `${amps(s.usual)}. More runs are needed for a comparison`;
+  const pct = Math.round(s.change * 100);
+  return `${amps(s.usual)}, ${pct === 0 ? "the same as" : `${Math.abs(pct)}% ${pct > 0 ? "more" : "less"} than`} before (${amps(s.before)})`;
+}
 export function useChoice(key: Key) {
   const qc = useQueryClient();
   return useMutation({

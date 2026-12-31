@@ -70,7 +70,7 @@ def schedule_view(c: Cached, entity_id: str, minutes: int, now: datetime, connec
 
 
 def merge(settings: dict) -> dict:
-    """Stored settings with the stair lights as one light (migration 0043). Entries somebody already made for the same
+    """Stored settings with the stair lights as one light (migration 0044). Entries somebody already made for the same
     Home Assistant lights are not doubled: one for the group keeps its short id, name, room and place, and those for
     single steps give way to the steps of the one entry."""
     devices = settings.get("devices")

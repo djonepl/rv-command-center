@@ -87,6 +87,25 @@ Looked for before any hardware is added. **The board very probably reports the c
 - **It is not an endpoint sensor.** A motor report can come more than 4 seconds after the one before, so a short peak at the end can be missed. An obstacle, a gust on the fabric or a cold motor also raise the current.
 - **It does not answer the open question.** A current says what the motor drew when the report was made, not whether the board switches off when commands stop.
 
+### What A15 showed
+The figures are in [BASELINE.md](BASELINE.md#motor-load-short-stops-and-a-silent-gateway-a15).
+
+**Is it the motor current? Very likely, not proven.**
+- *For it:* it is zero at rest, jumps at the start, and falls away after a stop. A retraction draws about three times what an extension does. **The RV's voltage falls with it:** 14.125 V at rest, about 14.0 V at 1.5 to 2 A, 13.81 to 13.94 V at 3 to 6 A, and the only 13.375 V right after 17 A. The voltage comes in a message of its own, so this is a second, separate sign. The other project saw about 6 and 14 A for its awning, and the lights of this RV fit too. Slide 3, on a controller of its own, sends `ffff`, "no value".
+- *Against calling it proven:* nobody has compared it with a meter. The scale could be off. The value also falls only over a few tenths of a second after a stop (up to 5.62 A in the report that says *stopped*), so it seems to be smoothed, and the real peak can be higher. A clamp meter on one motor wire, once in the middle of a run, settles it.
+
+**The rise at the end**
+- All four retractions to the end show it, 3.2 to 4.1 times the mean of the run. It starts about 0.8 s before the stop and climbs over two or three reports. The two that were let go on the way do not: 5.12 and 5.21 A. While the load changes, a report comes about every 0.27 s, so a rise there would have shown.
+- **None of the four extensions shows a rise.** So the load says nothing about "fully out".
+- It fits an awning that has reached its stop. It fits an obstacle, a jammed arm or a gust as well, so it is **no proof of "retracted"**. Four retractions of two awnings on one day are few.
+- **Who stopped the motor is open, and worth knowing.** The 0.24 to 0.28 s before *stopped* say little: that is simply the distance between two reports while the load changes. In the first rear retraction the value was already above 15 A 0.54 s before the stop, so nothing cuts off at once at 15 A. No fault code came in any report. Both fit a hand that let go, and do not rule out that the board cut the output after a moment. Luke can tell: was the switch still held when the motor stopped?
+- Even if the board does cut at high load, **that is not the cutoff this project needs.** It says nothing about lost commands or a lost connection.
+
+**Position and maintenance**
+- *Position:* the rise at the end comes after a low of 3 A, in all four retractions. That shape, at about the expected time, is a second sign besides the running time. At most it could one day support the estimate. It must not replace a look, and RVCC changes no position or confidence by it.
+- *Maintenance:* this is where it can help most. A usual load that creeps up points to dry arms, a stiff gearbox or a tired motor. RVCC compares the latest three whole runs with those before, once there are three on each side. The two front retractions were 6% apart, so a change has to be clearly larger than that to mean something. It sends no alert, because the normal spread is not known yet.
+- *Protection by current* is not built, and not planned here.
+
 No decision uses these values. In the diagnostics they stand under `unverified`, next to the report as it came, so that another reading stays possible.
 
 ## Lamp test at the board

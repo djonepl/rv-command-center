@@ -56,6 +56,7 @@ function AwningTile({ a, d, now }: { a: Awning; d: AwningsNow; now: number }) {
           <button type="button" onClick={() => setOpen("calibrate")}>{a.wizard ? "Continue calibration" : cal.status === "none" ? "Calibrate" : "Recalibrate"}</button>
           <button type="button" onClick={() => setOpen(open === "times" ? null : "times")}>Enter times</button>
           {cal.measured > 0 && <Link className="button-link" to={`/awnings/calibration?awning=${a.key}`}>Compare measurements</Link>}
+          <Link className="button-link" to={`/awnings/load?awning=${a.key}`}>Motor load</Link>
         </div>
       )}
       {open === "times" && <TimesForm a={a} onDone={close} />}
