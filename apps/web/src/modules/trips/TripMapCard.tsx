@@ -2,7 +2,9 @@ import { Link } from "react-router-dom";
 import type { CardProps } from "../control_center/cards";
 import { distance } from "../control_center/format";
 import { useTripOverview } from "./data";
+import { RouteWeatherLines } from "./RouteWeather";
 import { TripMap } from "./TripMap";
+import "./travel.css";
 
 /** Dashboard and wall display card: the trip map with a one-line summary. */
 export function TripMapCard({ units, kiosk }: CardProps) {
@@ -15,6 +17,7 @@ export function TripMapCard({ units, kiosk }: CardProps) {
       {!d ? <p className="muted cc-empty">{q.isError ? "Trip map unavailable." : "Loading…"}</p> : (
         <>
           <TripMap data={d} compact fitKey={kiosk ? "kiosk" : "card"} />
+          <RouteWeatherLines />
           <p className="small">
             {d.totals.stops === 0 ? "No places logged yet." : `${d.totals.places} place${d.totals.places === 1 ? "" : "s"} · ${d.totals.nights} nights · ${distance(d.totals.distance_km, units)}`}
           </p>
