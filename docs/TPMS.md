@@ -13,10 +13,10 @@ The app connects **to the Repeater itself**, over Bluetooth. So tires in the Com
 ## Can we get it?
 | Wanted | From the OneControl gateway | From the Repeater directly |
 |---|---|---|
-| Pressure, temperature | **Open** | Yes with the first-generation Tire Linc, **open** for PRO |
-| Sensor IDs | **Open** | Yes with the first generation |
-| Tire positions | **Open** | Assigned by hand in the known integration |
-| Battery | **Open** | Not in the known integration. The app warns under 5% |
+| Pressure, temperature | Not found | Yes with the first-generation Tire Linc, **open** for PRO |
+| Sensor IDs | Not found | Yes with the first generation |
+| Tire positions | Not found | Assigned by hand in the known integration |
+| Battery | Not found | Not in the known integration. The app warns under 5% |
 | Time of the last update | When the message arrives | When it was asked |
 | Reads only | **Yes**, it only listens to a connection that is there already | **No**, it connects and sends a request each time |
 | Can disturb the monitor or the app | No additional connection | Possible: it takes a Bluetooth connection of the Repeater |
@@ -26,6 +26,17 @@ The app connects **to the Repeater itself**, over Bluetooth. So tires in the Com
 **The other way** is [k3vmcd/tirelinc](https://github.com/k3vmcd/tirelinc), made for Tire Linc. It is not installed and should not be for now: it is not known to work with PRO, and it writes to the Repeater to ask for data.
 
 Parked sensors report less often. The manual calls a sensor lost only after 45 minutes without a signal when parked, 10 minutes when rolling. A pressure can therefore be up to 45 minutes old and still be normal.
+
+## Result of the check, December 31, 2026
+**The gateway of this RV does not have the tire data**, as far as a parked RV can show:
+
+- Its device list has 27 devices and no Tire Linc (function 304). Two of them, 04:00 and 04:02, have no function name. By their hardware rows, they belong to the gateway and the main controller.
+- 1,548 messages held two types that OneControl does not know. Both never changed: `2c041900` from the "LOCAP Gateway" (04:19) and an all-zero `11` message from the leveler (04:01). Neither can hold the pressures the app showed.
+- The app said "Connecting To Repeater" before it showed the tires, so it has its own connection.
+
+The app showed four positions (left and right, axles 1 and 2) with pressure and temperature, and no signal from both left sensors.
+
+**Next, still without connecting:** see in Home Assistant's Bluetooth Advertisement Monitor whether Argus hears the Repeater, under which name, and whether it disappears while the app is connected. If it does, the Repeater probably takes one connection at a time, and polling it could lock the app or touchscreen out.
 
 ## The check, on Argus
 Osiris cannot do this: only Argus has the Bluetooth connection to the gateway. The check changes nothing on the RV and needs no restart. Debug logging writes more to the log while it is on.
