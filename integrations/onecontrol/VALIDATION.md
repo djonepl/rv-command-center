@@ -26,7 +26,7 @@ So the "about one second" in the integration's source is neither confirmed nor r
 | Checksums and hardware rows of this RV | Known | Observed on Argus, [BASELINE.md](BASELINE.md) |
 | They stay the same after restarts | Known | Observed on Argus after several restarts. A second connection within one run of Home Assistant is still open, A5 |
 | Address and physical awning belong together | Known | Observed with the factory switches, A6 |
-| Output on the board | Probably 15A Rev 1 (front) and 2 (rear) | Assumed, [CONTROLLER.md](CONTROLLER.md). B0 shows it |
+| Output on the board | Very probably 15A Rev 1 (front) and 2 (rear) | Strong inference: the board reports five motors numbered 1 to 5, awnings first, [CONTROLLER.md](CONTROLLER.md). B0 shows it |
 | Slides, leveling and other motors are refused | Done | Simulated |
 | No restart of a movement after reconnecting | Done | Simulated |
 | STOP is confirmed only after its acknowledgment, also with several at once and after an outage | Done, rvcc5 to rvcc7 | Simulated, with 200 random timings and the measured reporting rate. On the real controller: C |
@@ -69,9 +69,9 @@ This answers the decisive question with the installed controller and the factory
 1. Bring both awnings fully in and secure the one to be tested. No wind. Download the diagnostics.
 2. Disconnect shore power, solar and the battery. **Measure Batt 1 and Batt 2 against GND: both 0 V.**
 3. Photograph the terminals. Label the EXT and RET wires of that awning, take **both** off, and insulate each by itself.
-4. Connect a 12 V filament lamp of 21 W between EXT and RET, with a 5 A fuse in its own line. Not to ground. Nothing else is touched, above all not the 30 A outputs.
+4. Connect a 12 V filament lamp of 21 W between EXT and RET, with a 5 A fuse in its own line. Not to ground. Nothing else is touched, above all not the 30 A outputs: **three slide-outs are on them, and they are live once the power is on.**
 5. Turn the power on again. The lamp has to stay off. Pulling its fuse ends any test at once.
-6. Film the lamp and the phone together, with the phone's Bluetooth log on. Open only this awning in the app. Count from the **last command in that log** to the moment the lamp goes out. Hold for less than 20 seconds each time.
+6. Film the lamp and the phone together, with the phone's Bluetooth log on. Open only this awning in the app, never a slide. Keep the slides clear of people. Count from the **last command in that log** to the moment the lamp goes out. Hold for less than 20 seconds each time.
 
 **Afterwards:** power off and measured again, both wires back on the same terminals, power on. Move the awning briefly with the factory switch, with somebody watching: it goes the right way, and the fingerprint is the same.
 

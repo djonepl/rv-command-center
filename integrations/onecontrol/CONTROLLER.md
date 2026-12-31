@@ -2,7 +2,7 @@
 
 State: December 31, 2026. Found by Luke in the RV: **part number 2023018428, hardware 30606**. The same two numbers are on the label of the X270D pictured in Lippert's manual [CCD-0008343](https://lci-support-doc.s3.amazonaws.com/manuals/electronics/onecontrol/manuals/ccd-0008343.pdf) (rev. 08.21.25, page 5), so what that page says is about this board.
 
-**In short:** the awnings are very probably *15A Rev 1* and *15A Rev 2*. Current protection is documented for Lippert's Unity boards. **A cutoff when commands stop or the connection is lost is not documented anywhere I found.** The lamp test can be done at this board.
+**In short:** the front awning is very probably *15A Rev 1* and the rear one *15A Rev 2*. Three slide-outs are on the 30 A outputs of the same board. Current protection is documented for Lippert's Unity boards. **A cutoff when commands stop or the connection is lost is not documented anywhere I found.** The lamp test can be done at this board.
 
 ## Outputs on the label
 | Label | Terminals |
@@ -23,14 +23,25 @@ The manual does not say what each output drives. The RV's builder assigns that i
 | Device type in the hardware row | `21`: momentary reversing output, type 2 | the same | Assumed, from the row layout |
 | Number in the hardware row | `01` | `02` | Observed |
 | Product and controller | `00e8`, `000000363746` | the same | Observed. So one controller for both |
-| **Output on the board** | **15A Rev 1** | **15A Rev 2** | **Assumed** |
+| **Output on the board** | **15A Rev 1** | **15A Rev 2** | **Strong inference**, see the next table |
 
 The [row layout](https://github.com/abrauchli/rv-onecontrol/blob/HEAD/docs/MYRVLINK.md) (type, number, product, controller) is also described by a second project that studied Lippert's app.
 
-- **For it:** two numbers, two 15 A outputs, both with wires. On the related X1 board Lippert numbers the 15 A outputs 1 and 2 and the 30 A ones 3 to 5 ([CCD-0002697](https://lci-support-doc.s3.amazonaws.com/manuals/electronics/ccd-0002697.pdf), page 4).
-- **Against certainty:** the X270D label starts at 1 again for the 30 A outputs, so 1 and 2 could also mean those. The software number does not have to follow the label.
-- **Next check, nothing has to move:** `motor_guard › device_rows` in the diagnostics file has the rows of the slide-outs too. If a slide has the same controller and the number 3, 4 or 5, it is on a 30 A output and the numbering fits. If the slides have other controllers, they have modules of their own, as Lippert describes for its [M Series](https://lci-support-doc.s3.amazonaws.com/manuals/electronics/onecontrol/ccd-0002117.pdf).
-- **Final check:** B0 with the lamp.
+### All motors in this RV
+From the gateway's device list, the same in the diagnostics file and in Luke's message log of December 31, 2026:
+
+| Address | Motor | Hardware row | Number | Controller | Output |
+|---|---|---|---|---|---|
+| 04:07 | Front awning | `020a210100e8000000363746` | 1 | X270D | 15A Rev 1 |
+| 04:06 | Rear awning | `020a210200e8000000363746` | 2 | X270D | 15A Rev 2 |
+| 04:05 | Slide 1 | `020a210300e8000000363746` | 3 | X270D | **30A Rev 1, never** |
+| 04:04 | Slide 2 | `020a210400e8000000363746` | 4 | X270D | **30A Rev 2, never** |
+| 04:03 | Slide 4 | `020a210500e8000000363746` | 5 | X270D | **30A Rev 3, never** |
+| 04:1a | Slide 3 | `020a2100007800000031ad39` | 0 | Another one | Not on this board, **never** |
+
+- **Why this fits:** one controller reports exactly five reversing outputs, numbered 1 to 5, and the board has exactly five, two of 15 A and three of 30 A. The awnings are 1 and 2, the slide-outs 3 to 5. On the related X1 board Lippert numbers the 15 A outputs 1 and 2 and the 30 A ones 3 to 5 ([CCD-0002697](https://lci-support-doc.s3.amazonaws.com/manuals/electronics/ccd-0002697.pdf), page 4).
+- **What is left:** the output column is a strong inference. No Lippert page gives the numbering for the X270D. B0 with the lamp proves it for the awnings.
+- **What it means for safety:** three slide-outs are on the **same board** as the awnings, one address away in the commands and a few terminals away on the board. Cutting this board's power stops awnings and slides together, and cannot separate them. The separation is in the command only, so the guard checks address, function and hardware row every time.
 
 ## Protections
 | | Found | Kind of evidence |
@@ -68,4 +79,4 @@ What this board needs in particular:
 3. **Take off both wires, EXT and RET, of one awning.** One is not enough. Label and photograph them first, and insulate each by itself.
 4. **The lamp goes between EXT and RET, not to ground.** The output reverses its polarity, and the lamp lights both ways.
 5. **21 W filament lamp, with its own 5 A fuse.** It draws about 1.75 A. The M Series needs at least 0.03 A to see a load, which an LED may not reach.
-6. **The 30 A outputs and every other wire stay as they are.** Do not open the configurator and do not change a fuse value: Lippert warns that a wrong setting can make the board inoperable.
+6. **The 30 A outputs drive slide-outs 1, 2 and 4, and they are live during the test.** Nobody touches them, opens a slide in the app or uses a slide switch meanwhile. Keep the slides clear of people. Every other wire stays as it is. Do not open the configurator and do not change a fuse value: Lippert warns that a wrong setting can make the board inoperable.
