@@ -39,6 +39,30 @@
 .trv-sync-choice { margin: 12px 0; padding: 12px 14px; border-radius: 10px; background: var(--panel-2); }
 .trv-sync-choice p { margin: 8px 0 0; }
 
+/* Weather along the drive */
+.trv-route { border-left: 5px solid var(--accent-2); }
+.trv-route.lvl-1 { border-left-color: var(--warn); }
+.trv-route.lvl-2 { border-left-color: var(--bad); }
+.trv-route h2 { font-size: 20px; margin: 0; overflow-wrap: anywhere; }
+.trv-hazards .wx-banner { margin-bottom: 8px; }
+.trv-hazards summary { cursor: pointer; padding: 6px 0; font-weight: 400; }
+.trv-old { color: var(--warn); }
+.trv-points { list-style: none; margin: 12px 0; padding: 0; }
+.trv-points li { display: grid; grid-template-columns: 104px 38px minmax(0, 1fr) 48px 190px 110px; gap: 4px 12px; align-items: center; padding: 8px 6px; border-top: 1px solid var(--border); }
+.trv-points li.flagged { background: color-mix(in srgb, var(--warn) 9%, transparent); }
+.trv-pt-time { font-weight: 600; }
+.trv-pt-icon { display: grid; }
+.trv-pt-name { display: flex; flex-direction: column; overflow-wrap: break-word; }
+.trv-pt-temp { font-size: 18px; font-weight: 600; text-align: right; }
+.trv-pt-flags { display: flex; flex-wrap: wrap; gap: 4px; }
+.trv-flag { padding: 2px 8px; border-radius: 20px; font-size: 13px; font-weight: 600; color: var(--warn); border: 1px solid var(--warn); white-space: nowrap; }
+.trv-leave { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 14px 0; }
+.trv-leave label { display: flex; align-items: center; gap: 10px; }
+.trv-leave input { width: auto; }
+.trv-route-lines { margin-top: 10px; }
+.trv-route-lines p { margin: 6px 0; }
+.trv-route-lines svg { vertical-align: -3px; }
+
 /* Stays */
 .stay-grid > .stay.phase-current { grid-column: 1 / -1; background: linear-gradient(120deg, color-mix(in srgb, var(--good) 14%, var(--panel)), var(--panel) 60%); }
 @media (min-width: 1000px) { .stay.phase-current > .stay-facts { grid-template-columns: 74px 1fr 74px 1fr; } }
@@ -66,5 +90,10 @@ button.trv-hint svg { flex-shrink: 0; }
   .trv-hero-count { flex: 1 0 100%; flex-direction: row; align-items: baseline; justify-content: flex-start; gap: 8px; padding: 10px 0 0; border-left: 0; border-top: 1px solid var(--border); }
   .trv-hero-count strong { font-size: 26px; }
   .trv-card .good-badge { display: table; margin: 6px 0; }
+  .trv-points li { grid-template-columns: 66px 34px minmax(0, 1fr) 40px; gap: 4px 8px; padding: 8px 0; }
+  .trv-pt-time { font-size: 14px; }
+  .trv-pt-wind { grid-column: 3 / -1; }
+  .trv-pt-flags { grid-column: 3 / -1; }
+  .trv-pt-flags:empty, .trv-pt-wind:empty { display: none; }
   .trv-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 }

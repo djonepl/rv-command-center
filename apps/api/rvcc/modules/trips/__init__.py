@@ -8,18 +8,21 @@ reservations with coordinates are drawn as a dashed planned route.
 The map tiles come from a configurable tile server (OpenStreetMap by default, no API key).
 Without internet the map keeps the tiles the browser already cached; stops and routes are
 always drawn because they come from this server.
+
+On the day of a drive the weather along the road to the next stay is worked out as well (see route_weather.py).
 """
 
 import logging
 import uuid
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from rvcc.adapters import AdapterError, routing
 from rvcc.core import audit
 from rvcc.core.contract import CardSpec, JobContext, JobSpec, ModuleManifest, NavEntry
 from rvcc.core.deps import current_user, require_demo_mode, require_role
@@ -31,7 +34,7 @@ from rvcc.modules.control_center import telemetry
 from rvcc.modules.reservations import out as stay_out
 from rvcc.modules.reservations.models import Stay
 
-from . import names, tracker
+from . import names, route_weather, tracker
 from .models import TrackPoint, TripStop
 
 log = logging.getLogger("rvcc.trips")
@@ -54,6 +57,24 @@ class TripSettings(BaseModel):
     tile_max_zoom: int = Field(19, ge=1, le=22, title="Map tiles maximum zoom")
     dark_tiles: bool = Field(True, title="Darken the map in dark mode and on the wall display")
     check_seconds: int = Field(60, ge=10, le=3600, title="Check the GPS every (seconds)")
+    route_weather: bool = Field(True, title="Travel day: weather along the route to the next stay")
+    route_notify: bool = Field(True, title="Travel day: send the route weather in the morning, and again if it gets worse")
+    route_notify_time: str = Field("07:00", title="Travel day: earliest time for that message (HH:MM)")
+    route_leave_time: str = Field("10:00", title="Travel day: leaving time when no check-out time is known (HH:MM)")
+    route_top_speed_mph: int = Field(65, ge=30, le=85, title="Travel day: top speed when towing (mph)")
+    route_break_minutes: int = Field(15, ge=0, le=120, title="Travel day: break after every 2 hours of driving (minutes)")
+    route_gust_mph: int = Field(30, ge=10, le=100, title="Travel day: point out gusts from (mph)")
+    route_high_gust_mph: int = Field(40, ge=10, le=120, title="Travel day: serious gusts from (mph)")
+    route_refresh_minutes: int = Field(30, ge=10, le=240, title="Travel day: update the report every (minutes)")
+    route_server: str = Field(routing.VALHALLA_URL, pattern=r"^https?://", title="Route server (Valhalla)")
+
+    @field_validator("route_notify_time", "route_leave_time")
+    @classmethod
+    def _clock(cls, v: str) -> str:
+        try:
+            return time.fromisoformat(v.strip()).strftime("%H:%M")
+        except ValueError:
+            raise ValueError("Enter a time such as 07:00.") from None
 
     @model_validator(mode="after")
     def _distances(self):
@@ -61,6 +82,8 @@ class TripSettings(BaseModel):
             raise ValueError("The route point distance must not be larger than the stop distance.")
         if not all(k in self.tile_url for k in ("{z}", "{x}", "{y}")):
             raise ValueError("The tiles URL needs {z}, {x} and {y}.")
+        if self.route_high_gust_mph < self.route_gust_mph:
+            raise ValueError("Serious gusts can't start below the gusts that are pointed out.")
         return self
 
 
@@ -108,6 +131,19 @@ async def run_job(ctx: JobContext) -> None:
         except Exception:  # noqa: BLE001 - logged; the next run tries again
             await session.rollback()
             log.exception("trip log update failed")
+
+
+async def run_route_weather(ctx: JobContext) -> None:
+    s = TripSettings.model_validate(ctx.settings)
+    if not s.route_weather or ctx.registry is None:
+        return
+    async with database.session() as session:
+        try:
+            await route_weather.step(session, ctx.registry, s)
+            await session.commit()
+        except Exception:  # noqa: BLE001 - logged; the next run tries again
+            await session.rollback()
+            log.exception("route weather failed")
 
 
 async def _on_stay_changed(event: Any, db: AsyncSession) -> None:
@@ -205,6 +241,12 @@ def build_legs(stops: list[TripStop], points: list[TrackPoint], use_track: bool,
     return legs
 
 
+def _rest_of(road: list[list[float]], here: list[float]) -> list[list[float]]:
+    """The road from here on: what was driven since the route was looked up is left out."""
+    near = min(range(len(road)), key=lambda i: tracker.km(road[i][0], road[i][1], here[0], here[1]))
+    return [here, *road[near + 1:]] if near < len(road) - 1 else [here, road[-1]]
+
+
 router = APIRouter(prefix="/api/trips", tags=["trips"])
 Adult = Depends(require_role(Role.adult))
 
@@ -254,8 +296,12 @@ async def overview(request: Request, days: int | None = Query(None, ge=0, le=365
         origin = current or (
             {"latitude": stops[-1].latitude, "longitude": stops[-1].longitude} if stops else None)
         chain = ([origin] if origin else []) + planned
+        road = await route_weather.stored(db) if s.route_weather and current else None
         for a, b in zip(chain, chain[1:]):
             line = [_p(a["latitude"], a["longitude"]), _p(b["latitude"], b["longitude"])]
+            if (road and road["stay_id"] == b["id"] and road["end"] == [b["latitude"], b["longitude"]]
+                    and (a is current or tracker.km(*road["start"], *line[0]) <= route_weather.AT_STAY_KM)):
+                line = _rest_of(road["line"], line[0])  # the road, when it was looked up for the route weather
             legs.append({"from_id": a.get("id"), "to_id": b["id"], "departed_at": None, "arrived_at": None,
                          "kind": "planned", "distance_km": round(_length(line), 1), "hours": None, "points": line})
 
@@ -348,6 +394,39 @@ async def delete_stop(stop_id: uuid.UUID, user: User = Adult, db: AsyncSession =
     await db.commit()
 
 
+# ---- weather along the route -----------------------------------------------------------------
+class RouteCheckIn(BaseModel):
+    """leave_at: a new leaving time. reset: back to the time RVCC works out by itself. Neither: just look again."""
+
+    leave_at: datetime | None = None
+    reset: bool = False
+
+    @field_validator("leave_at")
+    @classmethod
+    def _zone(cls, v: datetime | None) -> datetime | None:
+        if v is not None and v.tzinfo is None:
+            raise ValueError("The time needs a time zone.")
+        return v
+
+
+@router.get("/route-weather")
+async def get_route_weather(request: Request, _: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict:
+    return await route_weather.view(db, request.app.state.registry, settings_of(request))
+
+
+@router.post("/route-weather/check")
+async def check_route_weather(body: RouteCheckIn, request: Request, _: User = Adult, db: AsyncSession = Depends(get_db)) -> dict:
+    """Look again now, for example with another leaving time. Also for a trip in the coming days."""
+    s, reg = settings_of(request), request.app.state.registry
+    if not s.route_weather:
+        raise HTTPException(409, "Route weather is turned off in the settings of the Trips module.")
+    try:
+        await route_weather.refresh(db, reg, s, telemetry.now(), leave=body.leave_at, reset=body.reset)
+    except AdapterError as exc:
+        raise HTTPException(502, str(exc)) from None
+    return await route_weather.view(db, reg, s)
+
+
 DEMO_STOPS = [  # fictional names along a real-looking route; clearly marked as demos
     ("Demo: Hill Country RV Resort", 30.0852, -97.8403, 40, 33),
     ("Demo: Big Bend overlook", 29.2498, -103.2502, 32, 27),
@@ -380,11 +459,12 @@ async def remove_demo(user: User = Depends(require_role(Role.admin)), db: AsyncS
 
 
 manifest = ModuleManifest(
-    id="trips", name="Trips", version="0.7.0",
+    id="trips", name="Trips", version="0.8.0",
     description="Places stayed and the routes between them on a map, logged from the GPS automatically.",
     depends_on=("location",), settings_model=TripSettings,
     nav=[NavEntry(id="trips.map", label="Trips", path="/trips", icon="map")],
     cards=[CardSpec(id="trips.map", title="Trip map", default_order=45)],
-    router=router, jobs=[JobSpec(name="track", interval_seconds=60, run=run_job, interval_setting="check_seconds")],
+    router=router, jobs=[JobSpec(name="track", interval_seconds=60, run=run_job, interval_setting="check_seconds"),
+                         JobSpec(name="route_weather", interval_seconds=60, run=run_route_weather)],
     event_handlers={"reservation.updated": _on_stay_changed},
 )

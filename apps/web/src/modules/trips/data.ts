@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../../core/api";
-import type { StayVisit, TripOverview } from "./types";
+import type { RouteWeather, StayVisit, TripOverview } from "./types";
 
 // Live updates: useControlCenterLiveSync() refreshes ["trips"] on trip events and new GPS positions.
 export const useTripOverview = (days?: number, enabled = true) =>
@@ -10,6 +10,10 @@ export const useTripOverview = (days?: number, enabled = true) =>
     refetchInterval: 120_000,
     enabled,
   });
+
+/** The weather along the drive to the next stay. */
+export const useRouteWeather = () =>
+  useQuery<RouteWeather>({ queryKey: ["trips", "route-weather"], queryFn: () => api("/api/trips/route-weather"), refetchInterval: 120_000 });
 
 /** The visit the trip log saw for each stay, by stay id. */
 export const useStayVisits = (enabled: boolean) =>

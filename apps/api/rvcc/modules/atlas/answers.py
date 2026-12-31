@@ -343,6 +343,8 @@ async def humidity(a: Ask, i: Intent) -> Part:
 async def weather(a: Ask, i: Intent) -> Part:
     if not a.on("weather"):
         return _off("Weather")
+    if i.detail == "route":
+        return await _route_weather(a)
     v = await _weather_view(a)
     if v is None:
         return Part("I have no weather information right now.", known=False)
@@ -390,6 +392,24 @@ async def weather(a: Ask, i: Intent) -> Part:
         return Part("I have no weather information right now.", known=False)
     first = said[0] + "."
     return Part(old + ". ".join(said) + ".", facts, "answer.attention" if warnings and not old else None, brief=first if not old else "")
+
+
+async def _route_weather(a: Ask) -> Part:
+    """The report the Trips module keeps for the drive to the next stay."""
+    if not a.on("trips"):
+        return _off("Trips")
+    from rvcc.modules.trips import TripSettings, route_weather
+
+    v = await route_weather.view(a.session, a.registry, TripSettings.model_validate(a.registry.settings_for("trips")), a.now)
+    r = v["report"]
+    if r is None:
+        return Part({"none": "No next stop is planned, so I have no route to look at.",
+                     "no_coordinates": "The next stay has no place on the map, so I can't work out the route."}.get(
+            v["state"], "I have no weather report for the route yet. You can ask for one on the Trips page."), known=False)
+    old = f"This report is from {_ago(r['built_at'], a.now)}. " if r["old"] else ""
+    when = "" if r["travel_day"] else f"For {words.date_words(date.fromisoformat(r['on']), a.today)}: "
+    facts = [_fact(f"To {r['name']}", r["summary"])] + [_fact("On the way", h["text"]) for h in r["hazards"] if h["level"]][:3]
+    return Part(old + when + _spoken(route_weather.telling(r)), facts, "answer.attention" if r["level"] and not old else None, brief="")
 
 
 def _day(a: Ask, d: dict, label: str, old: str, i: Intent) -> Part:

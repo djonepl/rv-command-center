@@ -4,6 +4,19 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.57.0] - 2026-12-31
+Weather along the route on travel days. Set-up: nothing new when the RV has a GPS position and Weather uses Open-Meteo, see [docs/CONTROL-CENTER.md](docs/CONTROL-CENTER.md#weather-along-the-route-on-a-travel-day). No migration.
+
+### Added
+- **Route weather:** on the day of a trip RVCC looks up the driving route from the RV to the next stay and shows the forecast for places along it, each at the time you are expected to pass: temperature, rain, gusts and whether they come from the side. Gusts, storms, ice, snow, heavy rain, fog and official US alerts on the way stand out at the top. It is renewed every 30 minutes, also while driving.
+- It is on the Trips page, and in short on the Trip map card on the travel day. The leaving time is the check-out time and can be changed. For a trip in the coming week, look at it with a button.
+- One message in the morning of a travel day, and another only if it gets worse. *Trips* settings turn it off.
+- Atlas answers "What's the weather on the route?".
+- The route is chosen for the RV's height and width from *Equipment*, from OpenStreetMap data. It does not replace RV navigation or signs.
+
+### Changed
+- The planned line on the trip map follows the road on the travel day.
+
 ## [0.55.0] - 2026-12-31
 Awnings: how far off an estimated position may be, and how good the estimates were. Monitoring only, nothing here can move an awning. No migration.
 
