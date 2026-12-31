@@ -6,7 +6,7 @@ import { Icon } from "../../core/Icon";
 import { atLeast } from "../../core/types";
 import { Modal } from "../smart_devices/DeviceViews";
 import { useNow } from "../tbb_power/cards";
-import { certain, CONFIDENCE, CONNECTION, headline, livePosition, MOTOR, percent, secs, serverNow, useConfirm, weatherProblem, when } from "./data";
+import { certain, CONFIDENCE, CONNECTION, errorText, headline, livePosition, MOTOR, percent, secs, serverNow, useConfirm, weatherProblem, when } from "./data";
 import type { Awning, AwningWeather, ConfirmBody } from "./types";
 
 /** Whether a weather warning is about this awning. */
@@ -44,7 +44,7 @@ export function Facts({ rows }: { rows: [string, ReactNode][] }) {
 
 /** The number, the words and the bar. */
 export function Position({ a, w, now }: { a: Awning; w: AwningWeather; now: number }) {
-  const p = livePosition(a, now), c = CONFIDENCE[a.confidence];
+  const p = livePosition(a, now), c = CONFIDENCE[a.confidence], off = errorText(a);
   return (
     <>
       <div className="aw-now">
@@ -55,6 +55,7 @@ export function Position({ a, w, now }: { a: Awning; w: AwningWeather; now: numb
         </span>
       </div>
       <div className={`aw-bar aw-${a.status}`} style={{ "--p": `${p ?? 0}%` } as CSSProperties} aria-hidden="true"><i /></div>
+      {off && <p className="small muted aw-why">{off}</p>}
       {(a.confidence === "uncertain" || a.confidence === "unknown") && (
         <p className="small notice aw-why">{a.reason_text}{a.last_estimate !== null && ` The last estimate was ${Math.round(a.last_estimate)}%.`}</p>
       )}
@@ -84,12 +85,12 @@ export function Contact({ a, tz, now }: { a: Awning; tz: string; now: number }) 
 /** Record what somebody sees. It never moves anything. */
 function ConfirmForm({ a, onClose }: { a: Awning; onClose: () => void }) {
   const [kind, setKind] = useState<ConfirmBody["kind"] | null>(null);
-  const [pct, setPct] = useState(Math.round(a.position ?? a.last_estimate ?? 50));
+  const [pct, setPct] = useState(50); // not the estimate: what is entered here is compared with it
   const act = useConfirm(a.key);
   const save = () => kind && act.mutate(kind === "custom" ? { kind, position: pct } : { kind }, { onSuccess: onClose });
   const options: [ConfirmBody["kind"], string, string][] = [
     ["retracted", "Fully retracted", "Rolled in completely, against the wall."], ["extended", "Fully extended", "Out as far as it goes."],
-    ["custom", "Partly extended", "About as far as you can judge."], ["unknown", "Position unknown", "Start again from not knowing."],
+    ["custom", "Partly extended", "About as far as you can judge, without looking at the estimate."], ["unknown", "Position unknown", "Start again from not knowing."],
   ];
   return (
     <>

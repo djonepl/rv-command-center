@@ -40,7 +40,7 @@ from rvcc.modules.homeassistant import MODULE as HA
 from rvcc.modules.homeassistant import NotSetUp, connection_info, history_points
 from rvcc.modules.homeassistant import cache as ha_cache
 
-from . import control, control_api, engine, protect
+from . import accuracy, control, control_api, engine, protect
 from .models import AwningCycle, AwningEvent, AwningMovement, AwningProfile, AwningState
 
 log = logging.getLogger("rvcc.awnings")
@@ -290,10 +290,15 @@ def _combined_out(c: engine.Combined, cycles: list[AwningCycle]) -> dict:
             "review": sum(1 for x in cycles if x.choice == "auto" and {"outlier", "disagree"} & set(c.flags[str(x.id)]))}
 
 
+def _share(p: AwningProfile | None) -> float:
+    """How much of a distance the travel time may be wrong by."""
+    return engine.SHARE_FEW if p is None or p.samples < 3 else max(engine.SHARE, p.spread)
+
+
 def config_for(s: AwningSettings, key: str, prof: dict) -> engine.Config:
     a, b = prof.get((key, engine.OPENING)), prof.get((key, engine.CLOSING))
     return engine.Config(a.seconds if a else None, b.seconds if b else None, not any(p and p.quality == "inconsistent" for p in (a, b)),
-                         s.grace_seconds, s.max_moves)
+                         s.grace_seconds, s.max_moves, _share(a), _share(b))
 
 
 async def _observe(session: AsyncSession, registry, s: AwningSettings, key: str, st: engine.State, cfg: engine.Config,
@@ -440,6 +445,7 @@ REASONS = {
     "missed": "A movement may have been missed.", "start_not_seen": "It was already moving when RVCC started watching.",
     "start_unknown": "It moved from a position that was not known.", "not_calibrated": "Calibrate it to estimate its position.",
     "ran_past_end": "The motor ran longer than the calibration allows.", "calibration_varies": "The calibration cycles differed too much.",
+    "error_grown": "Too many partial movements since somebody last looked. The estimate may be far off.",
     "many_moves": "Many movements since somebody last looked.", "unverified_code": "The motor reports a code RVCC does not know.",
 }
 
@@ -514,6 +520,8 @@ def awning_out(p: Picture, key: str) -> dict:
     full = p.cfgs[key].full(v.motor) if moving else None
     return {
         "key": key, "name": s.name, "size": s.width_text, "status": v.status, "position": v.position, "confidence": v.confidence,
+        # Points either way. may_be_in: fully retracted is within that range, which still is no confirmation.
+        "error": v.error, "may_be_in": v.status == "partial" and v.error is not None and v.confidence == engine.ESTIMATED and v.position <= v.error,
         "reason": v.reason, "reason_text": REASONS.get(v.reason, ""), "exposure": v.exposure,
         # The last estimate, for a position that is uncertain. It must not be shown as the position.
         "last_estimate": _r(st.position) if v.confidence == engine.UNCERTAIN else None,
@@ -717,10 +725,13 @@ class Confirm(BaseModel):
 
 
 async def _confirm(db: AsyncSession, key: str, row: AwningState, st: engine.State, kind: str, position: float | None, user: User, now: datetime) -> None:
+    said = {"estimate": st.position} if kind != "unknown" and st.confidence == engine.ESTIMATED and st.position is not None else {}
     _store(db, key, engine.confirm(st, now, kind, position, user.display_name))
-    row.data, _saved[key] = st.dump(), now
     db.add(AwningEvent(id=uuid.uuid4(), at=now, awning=key, kind="confirmed" if kind != "unknown" else "marked_unknown",
-                       data={"position": st.position, "as": kind}, user_id=user.id))
+                       data={"position": st.position, "as": kind, **said}, user_id=user.id))
+    await db.flush()
+    st.error_scale = (await _accuracy(db, key)).scale
+    row.data, _saved[key] = st.dump(), now
     audit.record(db, "awnings.confirmed", actor_id=user.id, target=f"awning:{key}", detail={"as": kind, "position": st.position})
 
 
@@ -891,6 +902,64 @@ async def _calibrations(db: AsyncSession, key: str) -> dict:
 async def calibrations(key: Key, _: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict:
     """Every measured cycle, what they say together, and every travel time that was ever in use."""
     return await _calibrations(db, key)
+
+
+async def _looks(db: AsyncSession, key: str) -> tuple[list[accuracy.Look], int]:
+    """Every look at the awning with the movements since the one before, oldest first, from the whole history."""
+    e = select(AwningEvent, User.display_name).outerjoin(User, User.id == AwningEvent.user_id)
+    e = e.where(AwningEvent.awning == key, AwningEvent.kind.in_(("confirmed", "marked_unknown", "confidence", "resumed"))).order_by(AwningEvent.at)
+    events = (await db.execute(e)).all()
+    moves = list((await db.execute(select(AwningMovement).where(AwningMovement.awning == key).order_by(AwningMovement.ended_at))).scalars())
+    cycles = {x for x in (await db.execute(select(AwningCycle.at).where(AwningCycle.awning == key))).scalars()}
+    grace = settings_from(_registry).grace_seconds
+    out, before, broken, not_seen, n = [], None, False, 0, 0
+    for ev, who in events:
+        if ev.kind == "confidence":  # something went unseen. What only follows from the estimate itself does not matter here
+            broken = broken or ev.data.get("reason") in UNSEEN
+            continue
+        if ev.kind == "resumed":
+            broken = broken or (ev.data.get("seconds") or 0) > grace
+            continue
+        since = []
+        while n < len(moves) and moves[n].ended_at <= ev.at:
+            since.append(moves[n])
+            n += 1
+        seen = ev.data.get("position") if ev.kind == "confirmed" else None
+        if before is not None and seen is not None and since:
+            if broken or any(m.seconds is None for m in since):
+                not_seen += 1
+            else:
+                last = since[-1]
+                said = ev.data.get("estimate", last.to_position if last.confidence == engine.ESTIMATED else None)
+                out.append(accuracy.Look(ev.at, before, seen, [accuracy.Leg(m.direction, m.seconds) for m in since],
+                                         ev.data.get("as") != "custom", ev.at in cycles, said, who))
+        before, broken = seen, False
+    return out, not_seen
+
+
+UNSEEN = ("lost_while_moving", "contact_lost", "missed", "start_not_seen", "unverified_code")
+
+
+async def _accuracy(db: AsyncSession, key: str) -> accuracy.Report:
+    looks, not_seen = await _looks(db, key)
+    return accuracy.report(looks, config_for(settings_from(_registry), key, await profiles(db)), not_seen)
+
+
+def _figures_out(f: accuracy.Figures) -> dict:
+    return {"count": f.count, "bias": _r(f.bias), "typical": _r(f.typical), "worst": _r(f.worst), "within": f.within}
+
+
+@router.get("/{key}/accuracy")
+async def accuracy_report(key: Key, _: User = Depends(current_user), db: AsyncSession = Depends(get_db)) -> dict:
+    """The estimate against what people saw. A report only: nothing is corrected by it."""
+    r = await _accuracy(db, key)
+    items = [{"at": c.look.at, "by": c.look.by, "seen": _r(c.look.seen), "exact": c.look.exact, "said": _r(c.look.said), "estimate": _r(c.estimate),
+              "error": _r(c.error), "margin": _r(c.margin * r.scale), "movements": len(c.look.legs),
+              "seconds": {name: round(sum(x.seconds for x in c.look.legs if x.direction == d), 2) for d, name in DIRECTIONS.items()},
+              "note": "calibration" if c.look.calibration else "at_end" if c.at_end else None} for c in reversed(r.compared)]
+    return {"items": items[:100], "all": _figures_out(r.all), "extend": _figures_out(r.extend), "retract": _figures_out(r.retract), "both": _figures_out(r.both),
+            "not_seen": r.not_seen, "scale": round(r.scale, 2),
+            "travel": {DIRECTIONS[d]: {"points": c.points, "needed": c.needed, "result": c.result, "bulge": _r(c.bulge)} for d, c in r.curves.items()}}
 
 
 class Choice(BaseModel):

@@ -15,7 +15,7 @@ switch counts for what it was.
 """
 
 import statistics
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import datetime, timedelta
 
 VISUAL, ESTIMATED, UNCERTAIN, UNKNOWN = "visual", "estimated", "uncertain", "unknown"
@@ -24,6 +24,12 @@ OPENING, CLOSING, STOPPED, UNAVAILABLE, UNVERIFIED = "opening", "closing", "stop
 MOVING = (OPENING, CLOSING)
 OVERRUN = 25.0  # percent of travel past an end before the estimate is taken to have been wrong
 EDGE = 2.0  # closer than this to an end counts as the end
+# How far off an estimate may be, in points of the full travel. Every push adds the time the motor takes to start and stop, and
+# every distance adds what the travel time itself may be wrong by. Rules of thumb: accuracy.py checks them against what people see.
+PUSH_SECONDS = 0.2
+SHARE, SHARE_FEW = 0.03, 0.05  # of the distance. FEW: fewer than three measurements, or a time entered by hand
+EYE = 5.0  # a partial position judged by looking
+MAX_ERROR = 25.0  # an estimate that may be off by more is not one any more
 
 
 @dataclass
@@ -33,6 +39,8 @@ class Config:
     reliable: bool = True  # False: the calibration cycles disagreed
     grace_seconds: float = 5  # a shorter silence cannot hide a movement that matters
     max_moves: int = 12  # estimated movements in a row before the position needs a look
+    extend_share: float = SHARE_FEW
+    retract_share: float = SHARE_FEW
 
     def full(self, direction: str) -> float | None:
         return self.extend_seconds if direction == OPENING else self.retract_seconds
@@ -60,6 +68,8 @@ class State:
     move_start_known: bool = True
     move_quality: str = UNKNOWN  # the confidence the running movement began with
     moves: int = 0  # since somebody last looked
+    error: float | None = None  # how far off the position may be, in points, before error_scale. None: from before 0.55.0
+    error_scale: float = 1.0  # how much larger the errors turned out to be when somebody looked. See accuracy.scale
     gap_since: datetime | None = None  # the motor's state has been unknown since then
     confirmed_position: float | None = None
     confirmed_kind: str | None = None  # retracted, extended, custom
@@ -120,6 +130,24 @@ def travelled(st: State, direction: str, seconds: float, cfg: Config) -> tuple[f
     return pos, abs(raw - pos)
 
 
+def growth(direction: str, distance: float, cfg: Config) -> float:
+    """What one movement over this distance (points) adds to the possible error."""
+    full = cfg.full(direction)
+    share = cfg.extend_share if direction == OPENING else cfg.retract_share
+    return (PUSH_SECONDS / full * 100 if full else 0.0) + share * distance
+
+
+def margin(st: State, at: datetime, cfg: Config) -> float | None:
+    """How far off the position may be right now, in points either way. It says nothing about movements nobody saw."""
+    pos = now_at(st, at, cfg)
+    if pos is None:
+        return None
+    known = st.error if st.error is not None else st.moves * SHARE_FEW * 50  # an older state: about half a travel each
+    if st.motor in MOVING and st.move_started is not None and st.position is not None:
+        known += growth(st.motor, abs(pos - st.position), cfg)
+    return min(100.0, known * st.error_scale)
+
+
 def now_at(st: State, at: datetime, cfg: Config) -> float | None:
     """The estimate for this moment, also while it moves."""
     if st.motor in MOVING and st.move_started is not None:
@@ -145,6 +173,7 @@ def _end(st: State, at: datetime, cfg: Config, out: list, *, seen: bool) -> None
     whole = seen and st.move_start_known
     pos, over = travelled(st, direction, seconds, cfg) if whole else (None, 0.0)
     before = st.move_quality
+    st.error = margin(replace(st, error_scale=1.0), at, cfg) if whole else None
     st.position, st.move_started, st.last_move_at = pos, None, at
     st.moves += 1
     if not seen:
@@ -161,6 +190,8 @@ def _end(st: State, at: datetime, cfg: Config, out: list, *, seen: bool) -> None
         grade, why = UNCERTAIN, "ran_past_end"  # it moved much longer than there was room for: something was off
     elif not cfg.reliable:
         grade, why = UNCERTAIN, "calibration_varies"
+    elif st.error is not None and st.error * st.error_scale > MAX_ERROR:
+        grade, why = UNCERTAIN, "error_grown"
     elif st.moves >= cfg.max_moves:
         grade, why = UNCERTAIN, "many_moves"
     else:
@@ -236,13 +267,13 @@ def confirm(st: State, at: datetime, kind: str, position: float | None, by: str 
     if st.motor in MOVING:  # the last thing heard before contact was lost. Somebody is looking at it now
         st.motor, st.motor_since = STOPPED, at
     if kind == "unknown":
-        st.position, st.intact = None, False
+        st.position, st.intact, st.error = None, False, None
         st.confirmed_position = st.confirmed_kind = st.confirmed_at = st.confirmed_by = None
         _trust(st, UNKNOWN, "marked_unknown", at, out)
         return out
     st.position = {"retracted": 0.0, "extended": 100.0}.get(kind, position)
     st.confirmed_position, st.confirmed_kind, st.confirmed_at, st.confirmed_by = st.position, kind, at, by
-    st.moves, st.intact = 0, True
+    st.moves, st.intact, st.error = 0, True, 0.0 if kind in ("retracted", "extended") else EYE
     if st.gap_since is not None:
         st.gap_since = at  # what happened before does not matter any more, what happens from now on is still not seen
     st.seen_at = max(st.seen_at, at) if st.seen_at else at
@@ -261,6 +292,7 @@ class View:
     status: str  # confirmed_retracted, estimated_retracted, partial, extended, moving, unknown
     exposure: str  # safe, probably_in, out, unsure
     contact: bool
+    error: float | None = None  # points either way. None where there is no position
 
 
 def view(st: State, at: datetime, cfg: Config, *, contact: bool) -> View:
@@ -291,7 +323,8 @@ def view(st: State, at: datetime, cfg: Config, *, contact: bool) -> View:
     exposure = ("out" if moving or status in ("extended", "partial") else "safe" if status == "confirmed_retracted"
                 else "probably_in" if status == "estimated_retracted"
                 else "out" if conf == UNCERTAIN and pos is not None and pos > 10 else "unsure")
-    return View(motor, None if pos is None else round(pos, 1), conf, why, status, exposure, contact)
+    error = margin(st, at, cfg) if pos is not None and conf != UNCERTAIN else None
+    return View(motor, None if pos is None else round(pos, 1), conf, why, status, exposure, contact, None if error is None else round(error, 1))
 
 
 # ---- calibration ---------------------------------------------------------------------------------------------------

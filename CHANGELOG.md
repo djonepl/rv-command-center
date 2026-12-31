@@ -4,6 +4,18 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 
 ## [Unreleased]
 
+## [0.55.0] - 2026-12-31
+Awnings: how far off an estimated position may be, and how good the estimates were. Monitoring only, nothing here can move an awning. No migration.
+
+### Added
+- **Possible error** next to every estimated position. It grows with each push and with the distance, for extending and retracting separately, until somebody looks. When the awning may already be in, RVCC says so and asks for a look. It never calls an awning retracted by itself.
+- **How good the estimate is** under *Awnings › Compare measurements*: every confirmation against the estimate, over time and by direction, also from the history so far. It widens the stated error when the awning proves less predictable, and says when the travel looks uneven.
+- The history shows what the estimate was when somebody confirmed a position.
+
+### Changed
+- An estimate that may be off by more than 25 points counts as uncertain, also before 12 movements.
+- *Partly extended* starts at 50% in the confirmation, no longer at the estimate, so that it does not suggest the answer.
+
 ### Documentation
 - Awnings: what is confirmed about this RV's motor gateway, what is still unknown, and that faults are only tested with a lamp in place of the motor.
 

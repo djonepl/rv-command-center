@@ -41,14 +41,23 @@ The motors only report *Opening*, *Closing* or *Stopped*. There is no position s
 | Confidence | Meaning |
 |---|---|
 | **Visually confirmed** | Somebody looked, and it has not moved since. |
-| **Estimated** (≈) | Worked out from the running time since then. |
+| **Estimated** (≈) | Worked out from the running time since then, with how far off it may be. |
 | **Uncertain** | A movement may have been missed, the calibration varies, or it moved many times since somebody looked. |
 | **Unknown** | Nobody has confirmed it yet, or contact was lost while it moved. |
+
+**How far off an estimate may be.** Every push adds 0.2 seconds of travel for starting and stopping, and every distance adds 3% of itself (5% with fewer than three measurements or times entered by hand, more when the measurements vary more). These are rules of thumb. A look ends it: 0 when fully retracted or extended, 5 points for a position judged by eye. Above 25 points the position becomes *uncertain*. When fully retracted is within the range, the page says that it may be in and that only a look can tell. The estimate stays what it is, and warnings and travel go on counting the awning as out.
 
 - *Stopped* never means retracted. An estimate of 0% is shown as **Probably retracted**, never as confirmed.
 - Every change Home Assistant sends is used at once, also pushes shorter than a second, from whichever switch, with no browser open.
 - After a restart of RVCC, or a gap in the connection, the missed movements are read from Home Assistant's history. If the history cannot tell, the position becomes uncertain.
 - A code the integration does not know counts as *not known*, not as stopped.
+
+### How good the estimate is
+**Awnings › Compare measurements** compares the estimate with what people saw, each time somebody confirmed the position, also from before 0.55.0. It uses the travel times in use today, and shows what was said at that time when that differs. Extending, retracting and both ways have their own figures. Not counted: runs that are part of a calibration, and runs that went on to the end of the travel, because the estimate cannot go past an end.
+
+- When at least three looks show larger errors than stated, the stated error is widened, up to three times. It is never made smaller than the rule.
+- **Uneven speed:** the fabric's roll changes its thickness, so an awning may move faster at one end. Extend from fully retracted in one push, stop on the way, and confirm what you see, at four or more places spread over the travel. The same from fully extended for the way back. RVCC says what it finds and does not use it for the position.
+- The report never changes a position, a travel time or a confirmation.
 
 ## Wind and weather
 RVCC uses its own weather for the RV's position: wind and gusts now, the forecast for the next hours, thunderstorms, heavy rain, quickly rising wind, and the National Weather Service's alerts (US).
@@ -107,7 +116,9 @@ What is known about this RV (diagnostics of December 31, 2026):
 | Front awning / rear awning | 04:07 / 04:06 |
 | Slide-outs, never to be moved | 04:05, 04:04, 04:1a, 04:03 |
 | Position | Never reported |
-| Does a command expire by itself? | **Not known.** The "about one second" in the integration's source is about CAN gateways |
+| Normal operation of the factory app (Bluetooth recording, December 31, 2026) | Repeats the command about every 0.57 s, one gap was 1.207 s. Sends STOP on release, once twice. Direction and stopped are reported |
+| RVCC's timing against the gateway's reports | Within 35 ms in three movements |
+| Does a command expire by itself? | **Not known.** The recording shows normal operation only. The "about one second" in the integration's source is about CAN gateways |
 | Factory switches | Lippert's Compass Connect manual (CCD-0003913, page 11) says manual switches are locked out while somebody has the function open in the app, and that pressing any manual switch ends the lockout. Whether that first press also stops a running motor is **not known** |
 
 Not offered: movement started by weather, by voice, by presence, by a single tap or with nobody there. Atlas has no tool for any of it. Voice requests and emergency retraction are a long-term goal and depend on the three points above. **Never, under any setting:** slide-outs, leveling, landing gear, hydraulics, stabilizers or unidentified motors.

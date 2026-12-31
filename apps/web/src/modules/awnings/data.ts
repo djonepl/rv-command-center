@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, post, put } from "../../core/api";
-import type { Awning, AwningsNow, AwningWeather, Calibrations, Combined, ConfirmBody, Consistency, Cycle, Direction, HistoryItem, Key, Place, Profile, Quality, Readiness, WizardAction } from "./types";
+import type { Accuracy, Awning, AwningsNow, AwningWeather, Calibrations, Combined, ConfirmBody, Consistency, Cycle, Direction, Figures, HistoryItem, Key, Place, Profile, Quality, Readiness, WizardAction } from "./types";
 
 /** How far this device's clock is behind the server's. Movements are timed by the server. */
 let skew = 0;
@@ -34,6 +34,7 @@ function useAct<T>(fn: (v: T) => Promise<AwningsNow>) {
       qc.setQueryData(["awnings", "current"], note(d));
       qc.invalidateQueries({ queryKey: ["awnings", "history"] });
       qc.invalidateQueries({ queryKey: ["awnings", "calibrations"] });
+      qc.invalidateQueries({ queryKey: ["awnings", "accuracy"] });
       qc.invalidateQueries({ queryKey: ["awnings", "readiness"] });
     },
   });
@@ -44,6 +45,8 @@ export const useTimes = (key: Key) => useAct((body: { extend_seconds?: number; r
 export const useApply = (key: Key) => useAct((body: { extend_seconds?: number; retract_seconds?: number }) => post<AwningsNow>(`/api/awnings/${key}/calibrations/apply`, body));
 export const useCalibrations = (key: Key | null) =>
   useQuery<Calibrations>({ queryKey: ["awnings", "calibrations", key], queryFn: () => api(`/api/awnings/${key}/calibrations`), enabled: key !== null });
+export const useAccuracy = (key: Key | null) =>
+  useQuery<Accuracy>({ queryKey: ["awnings", "accuracy", key], queryFn: () => api(`/api/awnings/${key}/accuracy`), enabled: key !== null });
 export function useChoice(key: Key) {
   const qc = useQueryClient();
   return useMutation({
@@ -65,6 +68,27 @@ export const certain = (a: Awning) => a.confidence === "visual";
 export function percent(a: Awning, now?: number): string {
   const p = livePosition(a, now);
   return p === null ? "?" : `${certain(a) && a.status !== "moving" ? "" : "≈ "}${Math.round(p)}%`;
+}
+
+/** "May be off by about 5 points". Nothing for a position somebody has seen or nobody knows. */
+export function errorText(a: Awning): string | null {
+  if (a.status === "moving" || a.confidence !== "estimated" || a.error === null) return null;
+  const off = `May be off by about ${Math.max(1, Math.round(a.error))} points either way.`;
+  return a.may_be_in ? `${off} It may already be fully retracted, but only a look can tell.` : off;
+}
+export const signed = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(1)}`;
+
+export function figuresText(f: Figures): string {
+  if (!f.count) return "No comparison yet";
+  if (f.count === 1) return `Off by ${signed(f.bias!)} points, seen once`;
+  const lean = Math.abs(f.bias!) < 1 ? "" : f.bias! > 0 ? ", mostly further in" : ", mostly further out";
+  return `Usually off by ${f.typical!.toFixed(1)} points, at most ${f.worst!.toFixed(1)}${lean}`;
+}
+/** What the looks on the way say about an even speed. */
+export function travelText(t: Accuracy["travel"]["extend"]): string {
+  if (t.result === "too_few") return `Not known yet: ${t.points} of ${t.needed} looks on the way, spread over the travel`;
+  if (t.result === "even") return `No sign of uneven speed in ${t.points} looks`;
+  return `Looks uneven: halfway through the time it is about ${Math.abs(t.bulge!).toFixed(0)} points ${t.bulge! > 0 ? "further" : "less far"} than estimated`;
 }
 
 export function headline(a: Awning): string {
@@ -168,7 +192,7 @@ export function eventText(e: HistoryItem): string {
   const p = (v: number | null | undefined) => (v == null ? "?" : `${Math.round(v)}%`);
   switch (e.type) {
     case "movement": return `${e.direction === "extend" ? "Extended" : "Retracted"}${e.seconds == null ? ", time not known" : ` for ${e.seconds.toFixed(1)} s`}, ${p(e.from)} to ${p(e.to)}`;
-    case "confirmed": return `${e.as === "retracted" ? "Confirmed fully retracted" : e.as === "extended" ? "Confirmed fully extended" : `Position set to ${p(e.position)}`}`;
+    case "confirmed": return `${e.as === "retracted" ? "Confirmed fully retracted" : e.as === "extended" ? "Confirmed fully extended" : `Position set to ${p(e.position)}`}${e.estimate == null ? "" : `, the estimate was ${p(e.estimate)}`}`;
     case "marked_unknown": return "Position marked as unknown";
     case "calibrated": return `Travel times saved${e.extend ? `, extend ${secs(e.extend.seconds)}` : ""}${e.retract ? `, retract ${secs(e.retract.seconds)}` : ""}`;
     case "confidence": return e.text || "The position is less certain now.";

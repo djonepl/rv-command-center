@@ -24,6 +24,14 @@ export interface Calibrations {
   cycles: Cycle[]; combined: Record<Direction, Combined & { in_use: Profile | null; differs: boolean }>;
   profiles: (Profile & { id: string; direction: Direction; active: boolean; by: string | null })[];
 }
+/** What RVCC estimated against what somebody saw. Errors in points of the full travel, above 0: further in than estimated. */
+export interface Figures { count: number; bias: number | null; typical: number | null; worst: number | null; within: number }
+export interface Accuracy {
+  items: { at: string; by: string | null; seen: number; exact: boolean; said: number | null; estimate: number; error: number; margin: number; movements: number;
+    seconds: Record<Direction, number>; note: "calibration" | "at_end" | null }[];
+  all: Figures; extend: Figures; retract: Figures; both: Figures; not_seen: number; scale: number;
+  travel: Record<Direction, { points: number; needed: number; result: "too_few" | "even" | "uneven"; bulge: number | null }>;
+}
 export interface Wizard {
   id: string; step: "confirm_retracted" | "extend" | "confirm_extended" | "retract" | "review"; by: string; started_at: string;
   /** Measured so far in this step, without the run that is going on. */
@@ -32,6 +40,8 @@ export interface Wizard {
 }
 export interface Awning {
   key: Key; name: string; size: string; status: Status; position: number | null; confidence: Confidence; reason: string; reason_text: string;
+  /** How far off the position may be, in points either way. may_be_in: fully retracted is within that range. */
+  error: number | null; may_be_in: boolean;
   exposure: "safe" | "probably_in" | "out" | "unsure"; last_estimate: number | null; motor: Motor; moving_since: string | null;
   start_position: number | null; full_seconds: number | null; connection: "connected" | "unavailable" | "ha_down" | "not_found" | "not_set"; connected: boolean;
   silent_since: string | null; last_moved_at: string | null; last_direction: string | null; last_retracted_at: string | null;
@@ -53,7 +63,7 @@ export interface AwningsNow {
 export interface HistoryItem {
   id: string; at: string; type: string; awning: Key | null; by?: string | null; text?: string; title?: string; severity?: string;
   direction?: Direction; seconds?: number | null; from?: number | null; to?: number | null; confidence?: Confidence; complete?: boolean;
-  position?: number | null; as?: string; extend?: { seconds: number }; retract?: { seconds: number };
+  position?: number | null; as?: string; estimate?: number; extend?: { seconds: number }; retract?: { seconds: number };
 }
 export interface Readiness {
   ready: boolean; required: boolean; since: string | null;
