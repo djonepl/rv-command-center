@@ -14,9 +14,12 @@ Read by rvcc5 on Argus, in read-only mode: 21 checks passed, none failed, one st
 | Address | 04:07 | 04:06 |
 | Function, instance | 379, 0 | 139, 0 |
 | Hardware row | `020a210100e8000000363746` | `020a210200e8000000363746` |
-| Longest silence at rest | 4.062 s | 4.178 s |
+| Longest silence at rest, first check | 4.062 s | 4.178 s |
+| Longest silence at rest, 315 reports each | **4.550 s** | **4.931 s** |
 
-Two connections were lost while starting, before the healthy one.
+In the first check two connections were lost while starting, before the healthy one. **Later the same day**, after several restarts of Argus, all of it was exactly the same: 21 checks passed, none failed, no connection lost, no motor command sent.
+
+The longest silence grew with the number of reports, so it is not an upper limit. The code allows 6 seconds and one missed report.
 
 **What the rows say.** They differ in one byte, `01` and `02`. The rest, with the address `000000363746`, is the same, so both awnings appear to be outputs 1 and 2 of one controller. This reading of the bytes is an assumption from the format. If it is right, the row recognizes a replaced controller and swapped output numbers. It **cannot** show which physical awning is wired to an output. Only moving each one with the factory switch does (A6 in [VALIDATION.md](VALIDATION.md)).
 

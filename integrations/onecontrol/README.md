@@ -8,6 +8,7 @@ A patch for the Home Assistant integration [OneControl 1.0.62](https://github.co
 | `patches/0002-…` | Its tests |
 | `patches/0003-…` | Revision rvcc5: STOP confirmation, with tests |
 | `patches/0004-…` | Revision rvcc6: baseline of this RV, STOP at its reporting rate, with tests |
+| `patches/0005-…` | Revision rvcc7: fixed deadline for an unacknowledged STOP, with tests |
 | `stock-1.0.62.sha256`, `patched-….sha256`, `earlier-….sha256` | Checksums of every file: published, this revision, earlier ones |
 | `build.sh` | Gets the published 1.0.62, checks it, applies the patches, makes the file for Argus |
 | `argus.sh` | `check`, `install` and `rollback` on Argus |
@@ -20,11 +21,21 @@ A patch for the Home Assistant integration [OneControl 1.0.62](https://github.co
 |---|---|
 | **rvcc4** | Patches 1 and 2 |
 | **rvcc5** | Adds patch 3, after an independent review. **Installed on Argus**, read-only |
-| **rvcc6** | Adds patch 4, after the first check on Argus. Also read-only. No need to install it for the current checks |
+| **rvcc6** | Adds patch 4, after the first check on Argus. Also read-only |
+| **rvcc7** | Adds patch 5, after the independent review of rvcc6. Also read-only. No need to install it for the current checks |
 
 rvcc5 corrects how a STOP is confirmed. rvcc4 could take a *stopped* report from **before** the acknowledgment as confirmation. rvcc4 sends no motor command, so the fault has no effect there. rvcc5 also records how often a motor at rest reports, and its `argus.sh` installs only when exactly one valid, enabled OneControl configuration says that all cover options are off. The script of rvcc4 also says *off* when it finds no configuration, so look at the options yourself there.
 
-rvcc6 corrects how long a STOP waits. A motor at rest reports only about every 4.2 seconds, and rvcc5 gave up after 3, so it would have called working STOPs unconfirmed. Now it waits up to 10 seconds once the controller has acknowledged, repeats STOP only once a second meanwhile, and still reports an error after 3 seconds without an acknowledgment. It also compares the RV with the recorded baseline.
+rvcc6 corrects how long a STOP waits. A motor at rest reports only about every 4.2 seconds, and rvcc5 gave up after 3, so it would have called working STOPs unconfirmed. It waits up to 10 seconds once the controller has acknowledged, repeats STOP only once a second meanwhile, and still reports an error after 3 seconds without an acknowledgment. It also compares the RV with the recorded baseline.
+
+rvcc7 corrects when an unacknowledged STOP is reported. rvcc6 counted its tries, so slow Bluetooth writes delayed the error: 3.00 s with instant writes, 5.40 s with 200 ms and 8.88 s with 490 ms.
+- **The error now comes 3 seconds after the request**, by a monotonic clock, with slow writes, stuck writes, writes that ignore being cancelled, and any number of tries. A stuck write does not hold up the next STOP either.
+- **STOP goes on in the background** after the error, without an end: up to four times a second for 15 seconds, then every 5 seconds. After a lost connection it goes out first and starts quickly again. rvcc6 gave up after five rounds, and did not go on at all after a STOP for an awning that this copy had not moved.
+- **Nothing can start until that STOP is confirmed**, for either awning, also after a reconnection. A restart of Home Assistant forgets it.
+- A movement command stuck in Bluetooth may still arrive, so no STOP counts as confirmed until that write has ended.
+- After an acknowledgment it waits up to 13 seconds for the *stopped* report. The longest silence at rest is now 4.931 s, and two of those no longer fitted into 10 seconds.
+
+The price: while a STOP stays unconfirmed, the one every 5 seconds could interrupt somebody who moves that awning with the factory panel. Whether it does is part of C6 in [VALIDATION.md](VALIDATION.md). The read-only copy sends no STOP, so this cannot happen now.
 
 Every diagnostic build keeps movement off, and `build.sh` refuses to build anything else.
 
@@ -70,7 +81,7 @@ Home Assistant restarts, so Compass lights, tanks and awning states are missing 
    ```
 6. Check that the lights, tanks and both awning sensors are back, and that **Awnings** in RVCC says *Connected*. Then go on with part A of [VALIDATION.md](VALIDATION.md#a-read-only-on-argus).
 
-**From rvcc4 or rvcc5:** the same steps. `check` then says *an earlier test copy*, and the published version saved the first time stays the way back. Each revision comes with its own `argus.sh`, so unpack it over the old folder.
+**From rvcc4, rvcc5 or rvcc6:** the same steps. `check` then says *an earlier test copy*, and the published version saved the first time stays the way back. Each revision comes with its own `argus.sh`, so unpack it over the old folder.
 
 `install` saves the published version in `/config/rvcc-onecontrol/stock` first. It never restarts Home Assistant, changes an option or touches another integration.
 
