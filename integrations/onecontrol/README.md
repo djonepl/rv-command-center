@@ -32,8 +32,9 @@ A patch for the Home Assistant integration [OneControl 1.0.62](https://github.co
 | **rvcc7** | Adds patch 5, after the independent review of rvcc6. Also read-only |
 | **rvcc8** | Adds patch 6, after the factory switch check (A6). Also read-only |
 | **rvcc9** | Adds patch 7, after the independent decoding of the Bluetooth recording (A11). Also read-only. It measures one thing more, see below |
-| **rvcc10** | Adds patches 8 to 10. Also read-only. It records more, and decides nothing by it. **Installed on Argus** |
-| **rvcc11** | Adds patch 11, after A15. Also read-only. **The one to install next** |
+| **rvcc10** | Adds patches 8 to 10. Also read-only. It records more, and decides nothing by it. |
+| **rvcc11** | Adds patch 11, after A15. Also read-only. **Installed on Argus** |
+| **rvcc12** | Adds patch 12, after the file of January 1, 2027. Also read-only. **The one to install next** |
 
 rvcc5 corrects how a STOP is confirmed. rvcc4 could take a *stopped* report from **before** the acknowledgment as confirmation. rvcc4 sends no motor command, so the fault has no effect there. rvcc5 also records how often a motor at rest reports, and its `argus.sh` installs only when exactly one valid, enabled OneControl configuration says that all cover options are off. The script of rvcc4 also says *off* when it finds no configuration, so look at the options yourself there.
 
@@ -72,6 +73,10 @@ rvcc11 follows A15. No limit and no movement code changes.
 - **Every longer silence of the gateway is kept,** with time, motor, direction and how late Home Assistant itself was (`observed › silences`). Why: [VALIDATION.md](VALIDATION.md#the-silence-of-2366-seconds).
 - **The two awning sensors carry their last five finished runs** in the attribute `recent_runs`: load, voltage, time and direction. RVCC reads it for its *Motor load* page. No slide-out has it, no entity is added, and Home Assistant does not write it to its database.
 - The figures of A15 are tests now, also the two short stops: a hold would end at the first *stopped* report and not go on.
+
+rvcc12 follows the file of January 1, 2027, where every message came three times after two reconnections. No limit and no movement code changes, and nothing is removed from what Home Assistant itself receives.
+- **Each motor report and voltage is recorded once.** The copies had filled the recorder and cut off the end of a run.
+- **The copies are counted** for each subscription to the gateway's messages (`observed › subscriptions`), and whether they came through an old one. That tells whether this side never closed the old one, or whether the gateway or the system's Bluetooth service repeats them.
 
 **Why the limit for motor reports stays at 5 seconds.** When the gateway goes on talking but no longer about the motor, a hold ends 5 seconds after the last *retracting* report: at 5.65 seconds in the independent simulation, now a test. The full runs (A14) brought the longest gap to **4.781 seconds**, so only 0.219 seconds are left. The limit was not raised:
 - **A report that is late costs little.** The hold ends with STOP and the awning stays partly out until STOP is confirmed and somebody presses again. The tests show it: a gap of 4.781 or 4.9 seconds passes, one of 5.179 seconds, the longest at rest, ends the hold.
@@ -125,7 +130,7 @@ Home Assistant restarts, so Compass lights, tanks and awning states are missing 
    ```
 6. Check that the lights, tanks and both awning sensors are back, and that **Awnings** in RVCC says *Connected*. Then go on with part A of [VALIDATION.md](VALIDATION.md#a-read-only-on-argus).
 
-**From rvcc5, or any from rvcc4 to rvcc10:** the same steps. Download the diagnostics first, because the restart clears what the old revision measured. `check` then says *an earlier test copy*, and the published version saved the first time stays the way back. Each revision comes with its own `argus.sh`, so unpack it over the old folder.
+**From rvcc5, or any from rvcc4 to rvcc11:** the same steps. Download the diagnostics first, because the restart clears what the old revision measured. `check` then says *an earlier test copy*, and the published version saved the first time stays the way back. Each revision comes with its own `argus.sh`, so unpack it over the old folder.
 
 `install` saves the published version in `/config/rvcc-onecontrol/stock` first. It never restarts Home Assistant, changes an option or touches another integration.
 

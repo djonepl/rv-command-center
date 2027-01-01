@@ -44,7 +44,7 @@ On December 31, 2026 every first run took longer than the ones right after it, b
 - First runs are compared with first runs, so that a normal morning is not reported as a slower motor.
 - The rest is only known as far as RVCC saw the movements. Otherwise the run counts as a repeated one.
 
-RVCC does not use a separate travel time for first runs yet. That needs about three of them per direction, on different days.
+Battery voltage is probably a part of it: on January 1, 2027 the front awning took 9 to 11% longer after the night, at 13.1 instead of 13.9 V. RVCC does not use a separate travel time for first runs yet. That needs about three of them per direction, on different days.
 
 ### Motor load
 **Awnings › Motor load** shows what the controller reported about the motor in each run: the load over time, the RV's voltage below it, and the run before in the same direction for comparison. It needs revision rvcc11 or later of the [OneControl test copy](../integrations/onecontrol/README.md) on Argus. RVCC takes the finished runs from the awning sensor and keeps them for good. The sensor carries the last five, so more than five runs of one awning while RVCC is off leave a gap. Runs from before rvcc11 are not there.

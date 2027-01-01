@@ -44,22 +44,22 @@ entries false
 echo "# edit" >> "$live/cover.py"; refuses install "a changed file"; refuses rollback "nothing saved"
 git -C "$built/source" archive HEAD custom_components | tar -x -C "$HA_CONFIG"
 touch "$live/extra.py"; refuses install "an added file"; rm "$live/extra.py"
-mv "$pack"/*.tar.gz "$work/good"; echo x > "$pack/onecontrol-1.0.62+rvcc11.tar.gz"; refuses install "a damaged archive"
-mv "$work/good" "$pack/onecontrol-1.0.62+rvcc11.tar.gz"
+mv "$pack"/*.tar.gz "$work/good"; echo x > "$pack/onecontrol-1.0.62+rvcc12.tar.gz"; refuses install "a damaged archive"
+mv "$work/good" "$pack/onecontrol-1.0.62+rvcc12.tar.gz"
 mkdir -p "$live/__pycache__"; touch "$live/__pycache__/x.pyc"
-a install >/dev/null; says "test copy 1.0.62+rvcc11, complete"; says "saved and complete"
+a install >/dev/null; says "test copy 1.0.62+rvcc12, complete"; says "saved and complete"
 a install | grep -q Already
 [ "$(ls "$HA_CONFIG/custom_components")" = ha_onecontrol ] || { echo "FAILED: a second copy would be loaded"; exit 1; }
 echo "# damage" >> "$live/cover.py"; says "NOT 1.0.62"
 a rollback >/dev/null; says "published 1.0.62, unchanged"
 a install >/dev/null; a rollback >/dev/null; a rollback | grep -q already
 
-# From rvcc4 to rvcc10: only with the published version saved, which stays the way back.
+# From rvcc4 to rvcc11: only with the published version saved, which stays the way back.
 old() { git -C "$built/source" archive HEAD custom_components | tar -x -C "$HA_CONFIG"
-  (cd "$HA_CONFIG" && for p in $(case $1 in rvcc10) ls "$here"/patches/000*.patch "$here"/patches/0010-*.patch;; *) ls "$here"/patches/000[$1]-*.patch;; esac); do git apply --include='custom_components/*' --whitespace=nowarn "$p"; done); }
-for patches in 1 1-3 1-4 1-5 1-6 1-7 rvcc10; do
+  (cd "$HA_CONFIG" && for p in $(case $1 in rvcc10) ls "$here"/patches/000*.patch "$here"/patches/0010-*.patch;; rvcc11) ls "$here"/patches/000*.patch "$here"/patches/001[01]-*.patch;; *) ls "$here"/patches/000[$1]-*.patch;; esac); do git apply --include='custom_components/*' --whitespace=nowarn "$p"; done); }
+for patches in 1 1-3 1-4 1-5 1-6 1-7 rvcc10 rvcc11; do
   rm -rf "$live"; old $patches; says "an earlier test copy, complete"
-  a install >/dev/null; says "test copy 1.0.62+rvcc11, complete"; says "saved and complete"
+  a install >/dev/null; says "test copy 1.0.62+rvcc12, complete"; says "saved and complete"
   rm -rf "$live"; old $patches; a rollback >/dev/null; says "published 1.0.62, unchanged"
 done
 rm -rf "$live" "$HA_CONFIG/rvcc-onecontrol"; old 1-3; refuses install "an earlier copy without the saved version"

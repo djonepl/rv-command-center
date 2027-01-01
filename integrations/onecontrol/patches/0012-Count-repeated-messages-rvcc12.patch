@@ -1,0 +1,307 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RVCC <rvcc@localhost>
+Date: Fri, 1 Jan 2027 16:39:00 +0000
+Subject: [PATCH] Count repeated messages, and keep each report once (rvcc12)
+
+---
+ .../ha_onecontrol/coordinator.py              |   4 +-
+ custom_components/ha_onecontrol/manifest.json |   2 +-
+ .../ha_onecontrol/motor_validation.py         |  56 +++++++-
+ tests/fixtures/jan1_runs.json                 |   9 ++
+ tests/test_motor_reports.py                   |   4 +-
+ tests/test_repeated_messages.py               | 121 ++++++++++++++++++
+ 6 files changed, 189 insertions(+), 7 deletions(-)
+ create mode 100644 tests/fixtures/jan1_runs.json
+ create mode 100644 tests/test_repeated_messages.py
+
+diff --git a/custom_components/ha_onecontrol/coordinator.py b/custom_components/ha_onecontrol/coordinator.py
+index e0cc996..5fa0e3c 100755
+--- a/custom_components/ha_onecontrol/coordinator.py
++++ b/custom_components/ha_onecontrol/coordinator.py
+@@ -5385,7 +5385,9 @@ class OneControlCoordinator(DataUpdateCoordinator[dict[str, Any]]):
+         retried, rather than leaving a connected link that never recovers.
+         """
+         try:
+-            await client.start_notify(DATA_READ_CHAR_UUID, self._on_data_read)
++            await client.start_notify(
++                DATA_READ_CHAR_UUID, self.motor_guard.observer.subscription(self._on_data_read)
++            )
+             _LOGGER.warning("Subscribed to DATA_READ (0x0034)")
+         except BleakError as exc:
+             raise BleakError(f"Failed to subscribe DATA_READ: {exc}") from exc
+diff --git a/custom_components/ha_onecontrol/manifest.json b/custom_components/ha_onecontrol/manifest.json
+index caed779..09d7737 100644
+--- a/custom_components/ha_onecontrol/manifest.json
++++ b/custom_components/ha_onecontrol/manifest.json
+@@ -33,5 +33,5 @@
+     "bleak-retry-connector>=3.1.0",
+     "ha-ble-pinning>=0.1.0,<1"
+   ],
+-  "version": "1.0.62+rvcc11"
++  "version": "1.0.62+rvcc12"
+ }
+diff --git a/custom_components/ha_onecontrol/motor_validation.py b/custom_components/ha_onecontrol/motor_validation.py
+index d15e06a..d4718b8 100644
+--- a/custom_components/ha_onecontrol/motor_validation.py
++++ b/custom_components/ha_onecontrol/motor_validation.py
+@@ -50,6 +50,7 @@ SAMPLES = 80  # reports kept as they came, per run
+ NOTED = {"running_s": 1.0, "at_rest_s": 3.0}
+ TICK_S = 0.1  # how often Home Assistant's own delay is measured while a motor runs
+ RECENT = 5  # finished runs that the awning sensors carry
++COPY_S = 0.5  # the same report of the same motor again within this time is a copy
+ _KINDS = 20  # different reports kept per motor at rest
+ 
+ 
+@@ -95,6 +96,14 @@ class MotorObserver:
+         self.at_rest: dict[str, dict[str, int]] = {}  # motor -> report as it came -> how many
+         self._stopped_at: dict[tuple[int, int], float] = {}  # end of a run that was seen
+         self._supply: dict[str, float | None] | None = None  # voltage and temperature, latest
++        self._supply_at = float("-inf")
++        # Each subscription to the gateway's messages, and what came through it.  Seen on 2027-01-01:
++        # after two reconnections every message came three times.
++        self.subscriptions: deque[dict[str, Any]] = deque(maxlen=50)
++        self._opened = 0
++        self._through: dict[str, Any] | None = None  # the one the current message came through
++        self._first: dict[tuple[int, int], tuple[bytes, float]] = {}  # latest report that is no copy
++        self._copies: set[tuple[int, int]] = set()  # motors whose current report is a copy
+ 
+     def on_report(self, frame: bytes) -> None:
+         """A state report as it came. Comes just before ``on_status`` for the same one."""
+@@ -102,12 +111,45 @@ class MotorObserver:
+             return
+         kind = f"0x{frame[0]:02x}, {len(frame)} bytes"
+         self.lengths[kind] = self.lengths.get(kind, 0) + 1
+-        self._report[(frame[1], frame[2])] = bytes(frame[3:])
++        address, report, now = (frame[1], frame[2]), bytes(frame[3:]), time.monotonic()
++        self._report[address] = report
++        seen = self._first.get(address)
++        copy = seen is not None and seen[0] == report and now - seen[1] <= COPY_S
++        if copy:
++            self._copies.add(address)
++        else:
++            self._first[address] = (report, now)
++        if self._through is not None:
++            self._through["copies" if copy else "motor_reports"] += 1
++
++    def subscription(self, handler: Any) -> Any:
++        """``handler`` unchanged, for a new subscription.  Only notes which one a message came through.
++
++        Copies through an old subscription: it was never closed on this side.  Copies through the
++        latest one: they come from the gateway or from the system's Bluetooth service.
++        """
++        self._opened += 1
++        mine = {"number": self._opened, "at": _now(), "messages": 0, "after_a_newer_one": 0,
++                "motor_reports": 0, "copies": 0}
++        self.subscriptions.append(mine)
++
++        def received(characteristic: Any, data: bytearray) -> None:
++            mine["messages"] += 1
++            mine["after_a_newer_one"] += mine["number"] != self._opened
++            self._through = mine
++            try:
++                handler(characteristic, data)
++            finally:
++                self._through = None
++
++        return received
+ 
+     def on_supply(self, volts: float | None, temperature: float | None) -> None:
+         """The gateway's own voltage and temperature, which come when they come."""
+-        self._supply = {"volts": volts, "temperature_f": temperature}
+-        now = time.monotonic()
++        now, supply = time.monotonic(), {"volts": volts, "temperature_f": temperature}
++        if supply == self._supply and now - self._supply_at <= COPY_S:
++            return
++        self._supply, self._supply_at = supply, now
+         for run in self._open.values():
+             if len(run["supply"]) < SAMPLES:
+                 run["supply"].append({"s": round(now - run["_start"], 3), **self._supply})
+@@ -162,6 +204,11 @@ class MotorObserver:
+     def on_status(self, table_id: int, device_id: int, status: int) -> None:
+         address, now = (table_id, device_id), time.monotonic()
+         before = self._state.get(address)
++        if address in self._copies:
++            self._copies.discard(address)
++            self._report.pop(address, None)
++            if before is not None and before[0] == status:
++                return  # counted once
+         self._state[address] = (status, now)
+         run = self._open.get(address)
+         report = self._report.pop(address, None)
+@@ -229,6 +276,8 @@ class MotorObserver:
+             self._close(address, "link lost, real end not known", now)
+         self._state.clear()
+         self._report.clear()
++        self._first.clear()
++        self._copies.clear()
+         self._stopped_at.clear()  # it may have run meanwhile
+         self._frame_at = None
+         self._seen_now.clear()
+@@ -256,6 +305,7 @@ class MotorObserver:
+             "reports_at_rest": dict(self.idle),
+             "longest_silence": dict(self.silence),
+             "silences": {kind: list(ones) for kind, ones in self.silences.items()},
++            "subscriptions": [dict(one) for one in self.subscriptions],
+             "report_lengths": dict(self.lengths),
+             # Everything from the state byte on: state, position, and what nobody has confirmed here.
+             "reports_at_rest_as_received": {motor: dict(kinds) for motor, kinds in self.at_rest.items()},
+diff --git a/tests/fixtures/jan1_runs.json b/tests/fixtures/jan1_runs.json
+new file mode 100644
+index 0000000..9d51ea4
+--- /dev/null
++++ b/tests/fixtures/jan1_runs.json
+@@ -0,0 +1,9 @@
++[
++  {"device": "04:07", "state": "extending", "at": "2027-01-01T15:43:09.901+00:00", "seconds": 25.861, "rested_s": null, "longest_gap_s": 4.953, "start_seen": true, "ended_by": "stopped", "complete": true, "reports": [[0.0, "c2ff00050000"], [0.271, "c2ff04330000"], [0.564, "c2ff03020000"], [0.779, "c2ff02d10000"], [4.998, "c2ff02150000"], [6.871, "c2ff01fe0000"], [7.349, "c2ff02010000"], [7.639, "c2ff01fa0000"], [11.67, "c2ff01c60000"], [15.714, "c2ff01b70000"], [20.671, "c2ff01a20000"], [23.75, "c2ff01630000"], [25.861, "c0ff011e0000"]], "volts": [[null, 13.3125], [0.057, 13.25], [1.59, 13.125], [3.059, 13.125], [4.75, 13.1875], [6.096, 13.1875], [7.591, 13.1875], [9.284, 13.1875], [10.589, 13.1875], [12.1, 13.1875], [13.599, 13.1875], [15.088, 13.1875], [16.589, 13.1875], [18.122, 13.1875], [20.648, 13.1875], [22.77, 13.1875], [24.12, 13.1875], [25.619, 13.1875]]},
++  {"device": "04:07", "state": "retracting", "at": "2027-01-01T15:43:41.160+00:00", "seconds": 32.551, "rested_s": 5.4, "longest_gap_s": 4.053, "start_seen": true, "ended_by": "stopped", "complete": false, "reports": [[0.0, "c3ff00060000"], [0.474, "c3ff06390000"], [2.515, "c3ff05d70000"], [6.332, "c3ff055a0000"], [6.765, "c3ff04f00000"], [7.021, "c3ff05240000"], [7.297, "c3ff04e00000"], [7.593, "c3ff05050000"], [7.86, "c3ff04be0000"], [10.507, "c3ff05010000"], [10.778, "c3ff04ba0000"], [14.792, "c3ff048b0000"], [18.855, "c3ff04500000"], [20.791, "c3ff03fa0000"], [21.212, "c3ff04290000"], [23.193, "c3ff03f80000"], [23.431, "c3ff041f0000"], [23.732, "c3ff03d40000"], [25.351, "c3ff04030000"], [25.592, "c3ff03f90000"], [25.83, "c3ff04060000"], [26.101, "c3ff03e40000"], [29.942, "c3ff02fa0000"], [30.331, "c3ff03020000"], [32.122, "c3ff043c0000"], [32.16, "c3ff08230000"], [32.282, "c3ff0e5a0000"]], "volts": [[null, 13.3125], [0.499, 13.0625], [1.92, 13.0], [3.393, 13.0], [5.149, 13.0625], [6.421, 13.0625], [7.922, 13.0625], [9.422, 13.0625], [10.924, 13.0625], [12.422, 13.0625], [13.92, 13.0625], [15.423, 13.0625], [16.923, 13.0625], [18.452, 13.0625], [19.953, 13.0625], [21.601, 13.0625], [22.983, 13.0625], [24.453, 13.0625], [25.958, 13.0625], [27.513, 13.0625], [28.98, 13.125], [30.481, 13.125], [32.152, 13.0625]]},
++  {"device": "04:06", "state": "extending", "at": "2027-01-01T15:44:16.175+00:00", "seconds": 25.346, "rested_s": null, "longest_gap_s": 4.028, "start_seen": true, "ended_by": "stopped", "complete": true, "reports": [[0.0, "c2ff00060000"], [0.124, "c2ff05110000"], [0.538, "c2ff03400000"], [0.594, "c2ff02f20000"], [4.627, "c2ff02530000"], [8.636, "c2ff02300000"], [12.655, "c2ff02240000"], [14.725, "c2ff01fa0000"], [14.996, "c2ff02040000"], [15.266, "c2ff01fb0000"], [15.547, "c2ff02010000"], [15.926, "c2ff01fe0000"], [16.197, "c2ff02040000"], [16.66, "c2ff01fe0000"], [17.126, "c2ff02010000"], [17.399, "c2ff01ee0000"], [19.444, "c2ff02000000"], [19.706, "c2ff01f00000"], [22.256, "c2ff02020000"], [22.501, "c2ff01fb0000"], [25.346, "c0ff014d0000"]], "volts": [[null, 13.25], [0.01, 13.3125], [1.5, 13.125], [2.995, 13.125], [4.495, 13.125], [5.996, 13.125], [7.755, 13.125], [9.007, 13.3125], [10.525, 13.5625], [12.027, 13.8125], [13.524, 14.0], [15.041, 14.0], [16.525, 14.0], [18.262, 14.0], [19.555, 14.0], [21.054, 14.0], [22.556, 14.0], [24.056, 14.0]]},
++  {"device": "04:06", "state": "retracting", "at": "2027-01-01T15:44:47.017+00:00", "seconds": 25.853, "rested_s": 5.5, "longest_gap_s": 4.049, "start_seen": true, "ended_by": "stopped", "complete": true, "reports": [[0.0, "c3ff00060000"], [0.232, "c3ff05270000"], [0.505, "c3ff061e0000"], [1.045, "c3ff05fa0000"], [1.673, "c3ff06010000"], [1.912, "c3ff059f0000"], [5.965, "c3ff05710000"], [10.014, "c3ff05560000"], [14.034, "c3ff05370000"], [14.396, "c3ff04ff0000"], [14.668, "c3ff05380000"], [15.423, "c3ff04ff0000"], [15.677, "c3ff050f0000"], [15.925, "c3ff04f80000"], [16.193, "c3ff05380000"], [16.824, "c3ff04f10000"], [17.124, "c3ff050b0000"], [17.338, "c3ff04e30000"], [21.385, "c3ff04810000"], [22.86, "c3ff03ff0000"], [23.096, "c3ff04120000"], [23.701, "c3ff03fd0000"], [23.995, "c3ff040d0000"], [24.307, "c3ff03aa0000"], [25.853, "c0ff03500000"]], "volts": [[null, 14.125], [0.728, 13.875], [2.245, 13.875], [3.744, 13.875], [5.244, 13.875], [6.768, 13.875], [8.964, 13.8125], [9.745, 13.875], [11.63, 13.875], [12.772, 13.875], [14.276, 13.875], [15.78, 13.875], [17.306, 13.875], [18.804, 13.875], [20.538, 13.875], [21.832, 13.875], [23.306, 13.9375], [24.847, 13.9375]]},
++  {"device": "04:06", "state": "retracting", "at": "2027-01-01T15:45:13.141+00:00", "seconds": 5.532, "rested_s": 0.3, "longest_gap_s": 1.765, "start_seen": true, "ended_by": "stopped", "complete": true, "reports": [[0.0, "c3ff002d0000"], [0.242, "c3ff04920000"], [0.518, "c3ff036c0000"], [1.471, "c3ff02fd0000"], [1.71, "c3ff03060000"], [2.042, "c3ff02c70000"], [3.564, "c3ff03010000"], [5.361, "c3ff04130000"], [5.439, "c3ff0b0d0000"], [5.456, "c3ff0ff50000"], [5.532, "c0ff01430000"]], "volts": [[null, 13.9375], [0.18, 14.125], [1.691, 13.9375], [3.22, 14.0], [5.398, 13.9375]]},
++  {"device": "04:07", "state": "extending", "at": "2027-01-01T15:54:02.278+00:00", "seconds": 4.123, "rested_s": 588.6, "longest_gap_s": 2.859, "start_seen": true, "ended_by": "stopped", "complete": true, "reports": [[0.0, "c2ff00050000"], [0.266, "c2ff04670000"], [0.537, "c2ff02da0000"], [3.417, "c2ff01fd0000"], [4.123, "c0ff01700000"]], "volts": [[null, 14.1875], [0.297, 14.1875], [1.795, 14.0], [3.294, 14.0]]},
++  {"device": "04:07", "state": "retracting", "at": "2027-01-01T15:54:09.683+00:00", "seconds": 7.072, "rested_s": 3.3, "longest_gap_s": 2.163, "start_seen": true, "ended_by": "stopped", "complete": true, "reports": [[0.0, "c3ff00050000"], [0.27, "c3ff04790000"], [0.529, "c3ff03d50000"], [2.698, "c3ff02fe0000"], [3.474, "c3ff03270000"], [4.202, "c3ff040f0000"], [4.471, "c3ff07d00000"], [4.739, "c3ff0ed20000"], [4.993, "c3ff11220000"], [6.738, "c3ff10ff0000"], [7.072, "c0ff013c0000"]], "volts": [[null, 14.1875], [0.414, 14.1875], [1.893, 13.9375], [3.542, 13.9375], [4.922, 13.6875], [6.427, 13.375]]}
++]
+diff --git a/tests/test_motor_reports.py b/tests/test_motor_reports.py
+index 0e74cd4..4cc524b 100644
+--- a/tests/test_motor_reports.py
++++ b/tests/test_motor_reports.py
+@@ -112,8 +112,8 @@ def test_the_store_has_a_limit(rig) -> None:  # noqa: F811
+         for n in range(mv.SAMPLES * 2):
+             rig.c._process_frame(frame(FRONT, STOPPED, n / 256))
+         for n in range(mv.SAMPLES * 2):
+-            rig.c._process_frame(frame(FRONT, EXTEND))
+-            rig.c._process_frame(supply(13))
++            rig.c._process_frame(frame(FRONT, EXTEND, n / 256))
++            rig.c._process_frame(supply(13 + n % 2))
+         rig.c._process_frame(frame(FRONT, STOPPED))
+ 
+     run(go())
+diff --git a/tests/test_repeated_messages.py b/tests/test_repeated_messages.py
+new file mode 100644
+index 0000000..8841743
+--- /dev/null
++++ b/tests/test_repeated_messages.py
+@@ -0,0 +1,121 @@
++"""The file of 2027-01-01: every message three times after two reconnections, and a long stall.
++
++Simulated clock and gateway only.
++"""
++
++from __future__ import annotations
++
++import asyncio
++import json
++from pathlib import Path
++
++import pytest
++
++from custom_components.ha_onecontrol import motor_guard as mg, motor_validation as mv
++
++from .test_a15_measurements import _replay
++from .test_factory_switches import Finger, status
++from .test_motor_guard import FRONT, REAR, T, approve, rig, run  # noqa: F401
++from .test_motor_reports import RETRACT, STOPPED, frame, quiet, report, supply  # noqa: F401
++
++RUNS = json.loads((Path(__file__).parent / "fixtures" / "jan1_runs.json").read_text())
++
++
++@pytest.mark.parametrize("times", [1, 2, 3])
++def test_copies_change_nothing_in_the_record(rig, times) -> None:  # noqa: F811
++    async def go():
++        real = rig.c._process_frame
++        rig.c._process_frame = lambda raw: [real(raw) for _ in range(times)]
++        for motor in (FRONT, REAR):
++            rig.c._process_frame(frame(motor, STOPPED))
++        for one in RUNS:
++            await asyncio.sleep(one["rested_s"] or 4)
++            await _replay(rig, one)
++            if not one["complete"]:  # the end was cut off in the file: only its time is known
++                await asyncio.sleep(one["seconds"] - one["reports"][-1][0])
++                rig.c._process_frame(frame(FRONT, STOPPED))
++
++    run(go())
++    found = report(rig)["runs"]
++    assert len(found) == len(RUNS) == 7
++    for seen, was in zip(found, RUNS):
++        assert seen["seconds"] == pytest.approx(was["seconds"], abs=0.002) and seen["ended_by"] == "stopped"
++        assert seen["reports"] == len(was["reports"]) + (not was["complete"])
++        assert [x for _, x in seen["as_received"]][: len(was["reports"])] == [x for _, x in was["reports"]]
++        assert len(seen["supply"]) == len(was["volts"]) or seen is found[0]
++        assert all(fault == 0 for _, _, fault in seen["unverified"])
++    assert rig.writes == []
++
++
++def test_the_long_stall_ended_as_a_plain_stop() -> None:
++    """17 A for at least 2 s, then "stopped" without the fault bit 0x20 and without a fault code."""
++    last = RUNS[-1]
++    high = [t for t, raw in last["reports"] if int(raw[4:8], 16) / 256 > 15]
++    assert last["seconds"] - high[0] > 2
++    assert last["reports"][-1] == [7.072, "c0ff013c0000"]
++
++
++def test_a_report_that_comes_again_later_is_no_copy(rig) -> None:  # noqa: F811
++    async def go():
++        rig.c._process_frame(frame(FRONT, STOPPED))
++        for _ in range(3):
++            rig.c._process_frame(frame(FRONT, RETRACT, 5))
++            await asyncio.sleep(mv.COPY_S + 0.1)
++
++    run(go())
++    rig.c.motor_guard.observer.on_link_lost()
++    assert report(rig)["runs"][0]["reports"] == 3
++
++
++def test_it_is_known_through_which_subscription_a_copy_came(rig) -> None:  # noqa: F811
++    observer = rig.c.motor_guard.observer
++    send = lambda _char, raw: rig.c._process_frame(raw)  # noqa: E731
++    old, new = observer.subscription(send), observer.subscription(send)
++
++    async def go():
++        for n in range(3):
++            raw = frame(FRONT, STOPPED, n)
++            new(None, raw)
++            new(None, raw)
++            old(None, raw)
++            await asyncio.sleep(4)
++
++    run(go())
++    first, second = report(rig)["subscriptions"]
++    assert (first["messages"], first["after_a_newer_one"], first["copies"], first["motor_reports"]) == (3, 3, 3, 0)
++    assert (second["messages"], second["after_a_newer_one"], second["copies"], second["motor_reports"]) == (6, 0, 3, 3)
++
++
++def test_an_error_still_comes_out_of_a_subscription(rig) -> None:  # noqa: F811
++    def broken(_char, _data):
++        raise ValueError
++
++    with pytest.raises(ValueError):
++        rig.c.motor_guard.observer.subscription(broken)(None, b"")
++    assert rig.c.motor_guard.observer._through is None
++
++
++@pytest.mark.parametrize("motor", [FRONT, REAR])
++def test_a_fault_ends_a_hold_and_blocks_the_next(rig, monkeypatch, motor) -> None:  # noqa: F811
++    """As another RV reported a tripped software fuse: 0xE0 with code 0x0653.  That is not "stopped" here."""
++    approve(rig, monkeypatch)
++    finger = Finger(rig, motor)
++    finger.quiet = True
++
++    async def go():
++        held = asyncio.ensure_future(finger.hold(20))
++        await asyncio.sleep(0.05)
++        for _ in range(4):
++            status(rig, motor, RETRACT)
++            await asyncio.sleep(0.4)
++        assert not held.done()
++        moves = None
++        for _ in range(40):
++            rig.c._process_frame(frame(motor, 0xE0, 1.2, 0x0653))
++            await asyncio.sleep(0.5)
++            moves = moves or len(rig.moves(0x83))
++        assert held.done() and rig.moves(0x80) and len(rig.moves(0x83)) == moves
++        with pytest.raises(mg.MotorDenied):
++            await rig.c.async_cover_hold(T, motor, 2, 1.0)
++
++    run(go())
+-- 
+2.43.0
+
