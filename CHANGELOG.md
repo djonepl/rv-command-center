@@ -17,6 +17,12 @@ Automations pause while the RV is moving. Set-up: nothing when Location uses the
 - Alert rules below critical don't switch lights or plugs or start scripts on the road. Alerts themselves, spoken messages, and everything for critical alerts keep working.
 - *Automations* says when they are paused, and when RVCC can't tell whether the RV is moving. *Settings › Location* turns the pause off or changes the 5 minutes.
 
+## [0.63.1] - 2026-12-31
+No migration.
+
+### Fixed
+- **Light dialog on the floor plan** (stair lights and color lights): the On/Off button no longer touches the close button above it.
+
 ## [0.63.0] - 2026-12-31
 RV tires on the Equipment page. No migration.
 
