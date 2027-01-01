@@ -37,9 +37,9 @@ def test_an_interrupted_one_shows_no_rise(seconds, last):
     assert analyzed(run(seconds=seconds, end=last)).rise is False
 
 
-def real():
-    """Every run of A15 as the sensor would have carried it."""
-    file = Path(__file__).parents[3] / "integrations" / "onecontrol" / "measurements" / "2026-12-31-a15.json"
+def real(day="2026-12-31-a15"):
+    """Every run of that day as the sensor would have carried it."""
+    file = Path(__file__).parents[3] / "integrations" / "onecontrol" / "measurements" / f"{day}.json"
     return [{**{k: x[k] for k in ("at", "state", "seconds", "rested_s", "longest_gap_s", "start_seen", "ended_by")}, "device": x["device"], "volts": x["volts"],
              "amps_unverified": [[t, int(raw[4:8], 16) / 256] for t, raw in x["reports"]]} for x in json.loads(file.read_text())]
 
@@ -53,6 +53,11 @@ def test_the_measured_runs():
     assert [round(a.end, 2) for _, _, a in runs if a.rise] == [16.17, 15.55, 17.19, 16.74]
     # 13.375 V came before the second rear extension, left from the high load right before it.
     assert (min(a.volts[0] for _, _, a in runs), max(a.volts[1] for _, _, a in runs)) == (13.75, 14.125)
+
+
+def test_a_long_hold_at_the_end_is_a_rise_and_nothing_more():
+    last = analyzed(real("2027-01-01")[-1])
+    assert (last.rise, last.peak, last.end, last.volts) == (True, 17.1328125, 16.99609375, (13.375, 14.1875))
 
 
 def test_what_cannot_be_told_stays_open():

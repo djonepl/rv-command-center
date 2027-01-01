@@ -113,6 +113,25 @@ Recorded by rvcc10 on December 31, 2026, 19:11 to 19:15 UTC, all movements with 
 
 What follows from it is in [CONTROLLER.md](CONTROLLER.md#what-a15-showed) and [VALIDATION.md](VALIDATION.md#the-silence-of-2366-seconds).
 
+
+### The next day, and a long hold at the end
+Recorded by rvcc11, switch only, read-only. Seven runs are kept in [measurements/2027-01-01.json](measurements/2027-01-01.json), each report once. In the file every message came three times, see [VALIDATION.md](VALIDATION.md#every-message-three-times).
+
+| Run, 15:43 to 15:54 UTC | Time | Voltage while running | End |
+|---|---|---|---|
+| Front extending, after the night | 25.861 s | 13.13 to 13.25 V | no rise |
+| Front retracting | 32.551 s | 13.00 to 13.13 V | 14.35 A, then the recorder was full |
+| Rear extending | 25.346 s | 13.13, from 9 s on rising to 14.0 V | no rise |
+| Rear retracting, first part | 25.853 s | 13.81 to 13.94 V | no rise, 0.27 s pause |
+| Rear retracting, second part | 5.532 s | 13.94 to 14.13 V | 15.96 A |
+| Front extending, a short way | 4.123 s | 14.0 to 14.19 V | no rise |
+| **Front retracting, held on at the end** | **7.072 s** | 14.19 V, **13.375 V at 6.43 s** | **14.82 A at 4.739 s, 17.13 at 4.993, 17.00 at 6.738, then `c0ff013c0000`: stopped, 1.23 A, no fault** |
+
+- **No report of this file has a fault bit or a fault code,** nearly 190,000 motor reports counted, copies included.
+- **Lower voltage, slower motor:** the two front runs after the night took 9 to 11% longer than on the day before, at a voltage about 6% lower. So the battery voltage probably explains a part of the slower first runs. One morning does not show how much.
+- Longest silence while a motor ran: 0.759 s. Two lost connections at rest, back after about 10 s with the same identity.
+
+
 **What the rows say.** They differ in one byte, `01` and `02`. The rest, with the address `000000363746`, is the same, so both awnings appear to be outputs 1 and 2 of one controller. This reading of the bytes is an assumption from the format. A second project describes the same layout, see [CONTROLLER.md](CONTROLLER.md). If it is right, the row recognizes a replaced controller and swapped output numbers. It **cannot** show which physical awning is wired to an output. Only moving each one with the factory switch does (A6 in [VALIDATION.md](VALIDATION.md)).
 
 **How it is used.** The values are in `motor_approval.py` as `BASELINE`. That is a record, **not an approval**: movement stays off, and no awning is approved. From rvcc6 on, the diagnostics compare the RV with it, and an approval that differs from it is ignored.
