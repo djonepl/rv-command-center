@@ -104,7 +104,7 @@ function ColorLightDialog({ d, presets, onClose, onError }: { d: DeviceNow; pres
   const { on } = shownState(d);
   return (
     <Modal title={d.name} onClose={onClose}>
-      <div className="row">
+      <div className="row fp-dialog-power">
         <span className="grow small muted">{d.room}</span>
         <button type="button" className={on ? "primary" : ""} disabled={!d.can_control} onClick={() => cmd.mutate({ key: d.key, action: on ? "off" : "on" })}>{on ? "On" : "Off"}</button>
       </div>

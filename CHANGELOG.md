@@ -7,6 +7,12 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 ### Added
 - `integrations/onecontrol`: patch for the OneControl integration on Argus, with installation, rollback and a validation checklist. It only watches the motors and checks the identity of the awnings, and sends no motor command. Revision rvcc5 corrects the STOP confirmation for a later build and the configuration check before installing. Revision rvcc6 records the identities of this RV and waits for its real reporting rate. Revision rvcc7 reports an unacknowledged STOP after a fixed time, however slow Bluetooth is, and keeps sending it until it is confirmed. Revision rvcc8 adds the measurements with the factory switches and ends a hold that no report confirms. Revision rvcc9 no longer waits for answers to movement commands, which the gateway does not give while a motor runs. RVCC itself does not change. Revision rvcc10 records motor reports as received, with voltage and rest time, to find out whether they carry the motor current. Revision rvcc11 keeps each longer silence of the gateway with motor and direction, and gives the awning sensors their last runs.
 
+## [0.63.1] - 2026-12-31
+No migration.
+
+### Fixed
+- **Light dialog on the floor plan** (stair lights and color lights): the On/Off button no longer touches the close button above it.
+
 ## [0.63.0] - 2026-12-31
 RV tires on the Equipment page. No migration.
 
