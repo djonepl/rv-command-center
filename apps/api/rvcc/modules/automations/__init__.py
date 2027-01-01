@@ -24,6 +24,7 @@ from rvcc.core.models import Role, User
 from rvcc.db import db as database
 from rvcc.db import get_db
 from rvcc.modules.homeassistant import cache as ha_cache
+from rvcc.modules.location import motion
 
 from . import engine, sun
 from .models import Automation
@@ -290,6 +291,16 @@ async def sun_info(db: AsyncSession, reg) -> dict:
 @router.get("/sun")
 async def sun_now(request: Request, _: User = Depends(require_role(Role.admin)), db: AsyncSession = Depends(get_db)) -> dict:
     return await sun_info(db, request.app.state.registry)
+
+
+@router.get("/pause")
+async def pause(request: Request, _: User = Depends(require_role(Role.admin)), db: AsyncSession = Depends(get_db)) -> dict:
+    """Are automations waiting because the RV is travelling? watching: is there a GPS that can tell?"""
+    reg = request.app.state.registry
+    h = await motion.hold(db, reg, engine.now_utc())
+    s = (reg.settings_for("location") or {}) if reg.is_enabled("location") else {}
+    return {"paused": h is not None, "moving": h is not None and h.moving, "until": h.until if h else None,
+            "turned_on": bool(s.get("pause_while_moving", True)), "watching": s.get("provider") in motion.SOURCES}
 
 
 manifest = ModuleManifest(

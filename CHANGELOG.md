@@ -7,6 +7,16 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 ### Added
 - `integrations/onecontrol`: patch for the OneControl integration on Argus, with installation, rollback and a validation checklist. It only watches the motors and checks the identity of the awnings, and sends no motor command. Revision rvcc5 corrects the STOP confirmation for a later build and the configuration check before installing. Revision rvcc6 records the identities of this RV and waits for its real reporting rate. Revision rvcc7 reports an unacknowledged STOP after a fixed time, however slow Bluetooth is, and keeps sending it until it is confirmed. Revision rvcc8 adds the measurements with the factory switches and ends a hold that no report confirms. Revision rvcc9 no longer waits for answers to movement commands, which the gateway does not give while a motor runs. RVCC itself does not change. Revision rvcc10 records motor reports as received, with voltage and rest time, to find out whether they carry the motor current. Revision rvcc11 keeps each longer silence of the gateway with motor and direction, and gives the awning sensors their last runs.
 
+## [0.64.0] - 2027-01-01
+Automations pause while the RV is moving. Set-up: nothing when Location uses the router's GPS or Starlink. No migration.
+
+### Added
+- **No automation runs while the RV is moving**, whatever its trigger, and *Try it* says so too. They start again after 5 minutes of standing still, so a red light changes nothing. What was missed on the road is not caught up on.
+- An automation that is running when the RV drives off is stopped: lights and plugs it had switched on go off, and its *Afterwards* is not done.
+- Outlet schedules and timers that switch on are skipped on the road. A timer that switches off still runs.
+- Alert rules below critical don't switch lights or plugs or start scripts on the road. Alerts themselves, spoken messages, and everything for critical alerts keep working.
+- *Automations* says when they are paused, and when RVCC can't tell whether the RV is moving. *Settings › Location* turns the pause off or changes the 5 minutes.
+
 ## [0.63.1] - 2026-12-31
 No migration.
 

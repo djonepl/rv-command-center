@@ -12,6 +12,8 @@
 * Actions run in the background, one automation at a time, and go through the same allow-listed Home
   Assistant calls as everything else. Lights are commanded through the lighting registry, so a Compass
   light still waits for a healthy gateway and a light whose control is set to "nobody" is left alone.
+* While the RV is moving (location/motion.py) nothing starts. What is running is stopped: lights and plugs it had
+  switched on go off, nothing else is sent. Triggers keep learning, so nothing is caught up on afterwards.
 """
 
 import asyncio
@@ -22,10 +24,12 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from rvcc.db import db as database
+
+from rvcc.modules.location import motion
 
 from . import sun
 from .models import Automation
@@ -53,6 +57,7 @@ def _lock() -> asyncio.Lock:
 
 
 _running: dict[uuid.UUID, asyncio.Task] = {}  # an automation's actions in progress
+_before: dict[uuid.UUID, dict] = {}  # how the lights were before those actions
 _bg: set[asyncio.Task] = set()
 _sleep = asyncio.sleep  # replaced in tests
 
@@ -309,6 +314,9 @@ async def evaluate(session: AsyncSession, registry, now: datetime | None = None,
     """Check every enabled automation's triggers (only those watching `changed` entities, when given)."""
     now = now or now_utc()
     async with _lock():
+        paused = await motion.hold(session, registry, now)
+        if paused is not None:
+            await _halt_all(session, registry, now)
         rows = await _enabled(session)
         parsed = []
         for a in rows:
@@ -324,12 +332,13 @@ async def evaluate(session: AsyncSession, registry, now: datetime | None = None,
         ctx = await context(session, registry, ids, now)
         dirty = False
         for a, body in parsed:
-            dirty |= await _check(session, registry, a, body, ctx, timed=changed is None)
+            dirty |= await _check(session, registry, a, body, ctx, timed=changed is None, paused=paused is not None)
         if dirty:
             await session.commit()
 
 
-async def _check(session: AsyncSession, registry, a: Automation, body: AutomationIn, ctx: Ctx, *, timed: bool) -> bool:
+async def _check(session: AsyncSession, registry, a: Automation, body: AutomationIn, ctx: Ctx, *, timed: bool,
+                 paused: bool = False) -> bool:
     rt = {k: (dict(v) if isinstance(v, dict) else v) for k, v in (a.runtime or {}).items()}
     states = {k: dict(v) for k, v in (rt.get("triggers") or {}).items()}
     before = (repr(rt), a.active_since, a.last_checked_at)
@@ -353,11 +362,13 @@ async def _check(session: AsyncSession, registry, a: Automation, body: Automatio
                     a.runtime = rt
                     await end(session, registry, a, ctx.now, _went_back(t, ctx))
                     rt = {k2: (dict(v) if isinstance(v, dict) else v) for k2, v in (a.runtime or {}).items()}
+            if paused and st["on"]:
+                st["fired"] = True  # seen, but not acted on: not now and not after the drive
             if st["on"] and not st["fired"] and ctx.now - datetime.fromisoformat(st["since"]) >= timedelta(seconds=t.for_seconds):
                 st["fired"] = True
                 fire = i if fire is None else fire
         elif timed and t.type in ("sun", "time"):
-            if due(t, ctx, a.last_checked_at) is not None:
+            if not paused and due(t, ctx, a.last_checked_at) is not None:
                 fire = i if fire is None else fire
     if timed:
         a.last_checked_at = ctx.now
@@ -390,6 +401,8 @@ async def on_alert(session: AsyncSession, registry, alert: dict, now: datetime |
                 hits.append((a, body, i))
                 break
         if not hits:
+            return
+        if await motion.hold(session, registry, now) is not None:
             return
         ctx = await context(session, registry, set().union(*(entity_ids(b) for _, b, _ in hits)), now)
         for a, body, i in hits:
@@ -448,6 +461,7 @@ async def start(session: AsyncSession, registry, a: Automation, body: Automation
     a.runtime = rt
     await session.commit()
     info = {"automation": a.name, "trigger": why, "asked": manual, **(info or {})}
+    _before[a.id] = saved
     _running[a.id] = _spawn(_run_list(registry, a.id, body.actions, info, saved, activation=a.last_fired_at))
     return a.last_result
 
@@ -467,6 +481,39 @@ async def end(session: AsyncSession, registry, a: Automation, now: datetime, why
     a.last_result = f"Ended ({why})."
     await session.commit()
     _spawn(_finish(registry, a.id, body, saved, why))
+
+
+async def _halt_all(session: AsyncSession, registry, now: datetime) -> None:
+    """The RV started moving: stop everything in progress. Only switches off what was switched on; no Afterwards."""
+    busy = [aid for aid, task in _running.items() if not task.done()]
+    rows = (await session.execute(select(Automation).where(
+        or_(Automation.active_since.is_not(None), Automation.id.in_(busy))))).scalars().all()
+    for a in rows:
+        rt = dict(a.runtime or {})
+        saved = rt.pop("saved", None) or _before.get(a.id) or {}
+        for k in ("fired_by", "ends_at", "why"):
+            rt.pop(k, None)
+        a.runtime, a.active_since, a.last_ended_at = rt, None, now
+        a.last_result = "Stopped (the RV is moving)."
+        await session.commit()
+        _spawn(_halt(registry, a.id, saved))
+
+
+async def _cancel(aid: uuid.UUID) -> None:
+    _before.pop(aid, None)
+    task = _running.pop(aid, None)
+    if task is not None and not task.done():
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await task
+
+
+async def _halt(registry, aid: uuid.UUID, saved: dict) -> None:
+    await _cancel(aid)
+    were_off = {"lights": {k: st for k, st in (saved.get("lights") or {}).items() if st.get("is_on") is False},
+                "switches": {k: v for k, v in (saved.get("switches") or {}).items() if v == "off"}}
+    if were_off["lights"] or were_off["switches"]:
+        await _restore(registry, aid, were_off, "the RV is moving")
 
 
 def targets(registry, actions: list[Action]) -> tuple[set[str], set[str]]:
@@ -489,11 +536,7 @@ def targets(registry, actions: list[Action]) -> tuple[set[str], set[str]]:
 
 
 async def _finish(registry, aid: uuid.UUID, body: AutomationIn, saved: dict, why: str) -> None:
-    task = _running.pop(aid, None)
-    if task is not None and not task.done():
-        task.cancel()
-        with contextlib.suppress(asyncio.CancelledError, Exception):
-            await task
+    await _cancel(aid)
     if body.end == "restore":
         await _restore(registry, aid, saved, why)
     elif body.end == "actions":
@@ -675,6 +718,9 @@ async def _restore(registry, aid: uuid.UUID, saved: dict, why: str) -> None:
 # ---- manual run / stop ---------------------------------------------------------------------------
 async def run_now(session: AsyncSession, registry, a: Automation) -> str:
     async with _lock():
+        paused = await motion.hold(session, registry, now_utc())
+        if paused is not None:
+            return f"Not run: {paused.reason}."
         body = parse(a)
         ctx = await context(session, registry, entity_ids(body), now_utc())
         return await start(session, registry, a, body, ctx, "manual", "Run by hand", manual=True)
