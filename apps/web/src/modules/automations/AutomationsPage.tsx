@@ -26,6 +26,7 @@ export function AutomationsPage() {
   return (
     <section className="au-page">
       <PageHeader title="Automations" />
+      <PauseLine />
       {opts && <SunLine opts={opts} />}
       <div className="row al-tabs" role="tablist">
         <button role="tab" className={`chip ${tab === "rules" ? "on" : ""}`} aria-selected={tab === "rules"} onClick={() => setTab("rules")}>Automations</button>
@@ -34,6 +35,21 @@ export function AutomationsPage() {
       {tab === "rules" ? <AutomationList /> : <ScenesPanel />}
     </section>
   );
+}
+
+interface Pause { paused: boolean; moving: boolean; until: string | null; turned_on: boolean; watching: boolean }
+
+/** Automations wait while the RV is travelling (Settings › Location). */
+function PauseLine() {
+  const p = useQuery<Pause>({ queryKey: ["automations", "pause"], queryFn: () => api("/api/automations/pause"), refetchInterval: 10_000 }).data;
+  if (!p) return null;
+  if (p.paused) {
+    const at = p.until && new Date(p.until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    return <p className="notice">{p.moving ? "Paused: the RV is moving. No automation runs until it has stopped." : `Still paused: the RV only just stopped. Automations start again${at ? ` at ${at}` : " soon"} if it stays put.`}</p>;
+  }
+  if (!p.turned_on) return <p className="notice small">Automations also run while the RV is moving. You can change that in Settings › Location.</p>;
+  if (!p.watching) return <p className="notice small">RV Central can't tell when the RV is moving, so automations won't pause on the road. Choose the router's GPS or Starlink in Settings › Location.</p>;
+  return null;
 }
 
 function SunLine({ opts }: { opts: Options }) {

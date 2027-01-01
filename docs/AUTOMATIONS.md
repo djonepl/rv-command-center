@@ -27,6 +27,21 @@
 * *Try it* runs the actions immediately without checking *Only if*.
 * Sensor triggers are read every few seconds (the Home Assistant fast watch); sun, time and "for at least" are checked every 5 seconds (module setting).
 
+## While the RV is moving (0.64.0)
+
+No automation starts while the RV is moving, whatever its trigger, also not one that reacts to a leak or a critical alert. The alert itself still comes.
+
+* Moving means 5 km/h (3 mph) or more by the router's GPS or the Starlink dish. Typed coordinates and a phone's position can't tell. The GPS is read every 30 seconds by default, so the pause begins up to about half a minute after driving off.
+* Automations start again after the RV has stood still for 5 minutes. When the GPS is lost on the road (a tunnel), the pause stays, for up to an hour after the last moving position.
+* What happened on the road is not caught up on: a hatch that opened, or a sunset, does nothing on arrival. The next change counts again.
+* An automation that is running when the RV drives off is stopped. Lights and plugs that were off before it go off. Nothing is switched on, and its *Afterwards* is not done.
+* Outlet schedules, and outlet timers that switch on, are skipped. A timer that switches off still runs.
+* Alert rules below critical make their announcements, but don't switch anything or start scripts. Rules for critical alerts do everything.
+* Anything a person taps (a light, a scene, an outlet) works as always.
+* Home Assistant's own automations, such as the stair light schedule, are not RV Central's and are not paused.
+
+*Settings › Location* has the switch and the minutes.
+
 ## Scenes
 
 The *Scenes* tab edits the lighting scenes (also shown on the Lighting page and dashboard). Each light in a scene is on or off, with a brightness, and color lights can have a color (presets or any color) or a white temperature. A white temperature is kept within the light's own range. Scenes are stored in the Compass/lighting settings, so the older editor under Settings › Compass still works.

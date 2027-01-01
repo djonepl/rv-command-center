@@ -34,6 +34,8 @@ from rvcc.db import get_db
 from rvcc.modules.control_center import telemetry
 from rvcc.modules.control_center.providers import polling_job
 
+from . import motion
+
 log = logging.getLogger("rvcc.location")
 
 ENTITY = "location.fix"
@@ -67,6 +69,10 @@ class LocationSettings(BaseModel):
     timezone: str = Field("America/Chicago", title="Time zone when it can't be looked up (IANA name)")
     map_link: Literal["google", "apple", "openstreetmap"] = Field("google", title="Map link opens")
     poll_seconds: int = Field(30, ge=5, le=3600, title="Update every (seconds)")
+    pause_while_moving: bool = Field(True, title="Pause automations while the RV is moving",
+                                     description="Needs the position from the router's GPS or Starlink. Also holds outlet schedules and "
+                                                 "the switching done by alert rules below critical. Alerts themselves keep working.")
+    moving_resume_minutes: int = Field(5, ge=1, le=120, title="Automations start again after standing still for (minutes)")
 
 
 def haversine_km(a: dict, b: dict) -> float:
@@ -215,7 +221,10 @@ async def poll(ctx: JobContext, db: AsyncSession) -> list[telemetry.Reading]:
             if current is None or current.source != "gpsd":
                 await telemetry.write(db, "location", await enrich(s, db, await compute(s, db)))
             raise
-    return await enrich(s, db, await compute(s, db, fix))
+    readings = await compute(s, db, fix)
+    for r in readings:
+        await motion.record(db, r)  # before the place lookup, which can take a while on the road
+    return await enrich(s, db, readings)
 
 
 async def test_connection(settings: dict) -> TestResult:

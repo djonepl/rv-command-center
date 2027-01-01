@@ -602,8 +602,13 @@ def _summary(r: dict) -> str:
 
 
 async def run_due(session: AsyncSession, registry, now: datetime | None = None) -> list[str]:
-    """Carry out due countdown timers and schedules. Returns what ran (for logs and tests)."""
+    """Carry out due countdown timers and schedules. Returns what ran (for logs and tests).
+
+    While the RV is moving, schedules and timers that switch on are skipped for good. A timer that switches off runs."""
+    from rvcc.modules.location import motion
+
     now = now or ha_cache.now()
+    paused = await motion.hold(session, registry, now)
     s = settings_from(registry)
     ran: list[str] = []
     timers = (await session.execute(select(OutletTimer).where(OutletTimer.status == "pending", OutletTimer.due_at <= now)
@@ -612,6 +617,10 @@ async def run_due(session: AsyncSession, registry, now: datetime | None = None) 
         late = (now - t.due_at).total_seconds()
         if late > s.schedule_grace_minutes * 60:
             t.status, t.result, t.finished_at = "expired", f"Skipped: the server was not running at {t.due_at:%H:%M} UTC.", now
+            await session.commit()
+            continue
+        if paused is not None and t.action != "off":
+            t.status, t.result, t.finished_at = "expired", f"Skipped: {paused.reason}.", now
             await session.commit()
             continue
         try:
@@ -632,6 +641,9 @@ async def run_due(session: AsyncSession, registry, now: datetime | None = None) 
             at, _reason = logic.fire_time(sc.trigger, sc.at, sc.offset_minutes, today, tz, pos)
             run = runs.get(f"schedule:{sc.key}")
             if not logic.is_due(at, now, run.last_run_on if run else None, today, s.schedule_grace_minutes):
+                continue
+            if paused is not None:
+                await _run(session, f"schedule:{sc.key}", today, f"Skipped: {paused.reason}")
                 continue
             await _run(session, f"schedule:{sc.key}", today, "Running")  # once per day even if a command hangs
             r = await send_many(session, registry, group_outlets(s, sc.groups, sc.outlets), sc.action, user=None,

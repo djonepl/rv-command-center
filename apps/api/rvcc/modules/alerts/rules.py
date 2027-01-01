@@ -294,14 +294,22 @@ def _register_override() -> None:
 _register_override()
 
 
-async def run_actions(registry, rule_id: uuid.UUID, alert: dict) -> str:
-    """Run one rule's actions with its own database session. Returns and stores a short result."""
+async def run_actions(registry, rule_id: uuid.UUID, alert: dict, *, asked: bool = False) -> str:
+    """Run one rule's actions with its own database session. Returns and stores a short result.
+
+    While the RV is moving only announcements are made, unless the alert is critical or a person asked (a test)."""
+    from rvcc.modules.location import motion
+
     async with database.session() as session:
         rule = await session.get(AlertRule, rule_id)
         if rule is None:
             return "Rule deleted."
         actions = [Action(**a) for a in rule.actions or []]
         errors: list[str] = []
+        waiting = 0
+        if not asked and alert.get("severity") != "critical" and await motion.hold(session, registry) is not None:
+            waiting = sum(a.type != "announce" for a in actions)
+            actions = [a for a in actions if a.type == "announce"]
         for a in actions:
             try:
                 await run_action(session, registry, a, alert)
@@ -309,6 +317,8 @@ async def run_actions(registry, rule_id: uuid.UUID, alert: dict) -> str:
                 log.warning("alert rule %s action %s failed: %s", rule_id, a.type, exc)
                 errors.append(f"{a.type} {a.entity_id or ','.join(a.destinations) or 'all speakers'}: {str(exc)[:160]}")
         result = ("Failed: " + "; ".join(errors)) if errors else f"Ran {len(actions)} action{'s' if len(actions) != 1 else ''}."
+        if waiting:
+            result += f" {waiting} not run because the RV is moving."
         rule = await session.get(AlertRule, rule_id)  # call_service may have committed
         if rule is not None:
             rule.last_result = result[:1000]
@@ -360,7 +370,7 @@ async def test_rule(registry, rule: AlertRule) -> str:
     """Run a rule's actions now, as if it had fired (admin 'Test actions')."""
     alert = {"key": rule_key(rule.id), "title": f"Test: {rule.name}", "detail": "Test from RV Command Center",
              "severity": rule.severity, "module": MODULE}
-    return await run_actions(registry, rule.id, alert)
+    return await run_actions(registry, rule.id, alert, asked=True)
 
 
 async def all_rules(session: AsyncSession) -> list[AlertRule]:
